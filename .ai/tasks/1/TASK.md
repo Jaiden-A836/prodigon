@@ -2,7 +2,7 @@
 
 <!-- Rendered from task.json. Change it with `dotfiles ai task`, not by editing this file. -->
 
-Status: active · started 2026-12-25 20:42 · updated 2026-12-25 20:42
+Status: done · started 2026-12-25 20:42 · updated 2026-12-25 23:36
 
 ## Goal
 
@@ -54,21 +54,23 @@ Status: active · started 2026-12-25 20:42 · updated 2026-12-25 20:42
 
 ## Steps
 
-1. [ ] MDL limits: 2048 tris, 1024/2000 verts (limits vary by engine), skin height 480. The original Shambler is 284 tris. Other per-monster tri counts and skin sizes: **unconfirmed**; budget about 200–600 t · draft
-2. [ ] 8-bit palette skins, front/back projected halves. Vertices are quantised to bytes per axis, which gives slight wobble (mem) · draft
-3. [ ] Collision boxes (W×D×H): grunt/knight 32×32×64; ogre/fiend/shambler 64×64×88; dog 64×64×64. Player 32×32×56, eye 22 above origin (mem) · draft
-4. [ ] Style (my interpretation): forward hunch, bent knees, big hands, forearms and weapons, small heads. Grunt: armoured trooper with shotgun. Dog: lean, low. Knight: armour and sword. Ogre: squat, fat, bl · draft
-5. [ ] Skins: paint shadows into creases, edge highlights, blotchy noise, rust and blood; nearest-neighbour filtering · draft
-6. [ ] 10 Hz vertex frames, no interpolation (renderer draws one frame) · draft
-7. [ ] Per-frame stride is uneven (dog 16–64 u), giving a lurching gait · draft
-8. [ ] Pain lockout: grunt 0.6/1.1 s, knight/fiend 1 s, ogre 1–2 s, shambler 2 s · draft
-9. [ ] Gib: head plus 3 chunks. Velocity x,y ±100, z 200–300; ×0.7 if health > -50, ×2 if > -200, else ×10. Spin up to 600°/s, bouncing, removed after 10–20 s. Player gibs below -40 · draft
-10. [ ] **Movement:** walk 200, run 320 cap, accelerate 10, friction 4, stopspeed 100, gravity 800; jump 270 and step 18 (mem) · draft
-11. [ ] **Weapons (damage, refire):** axe 20, 0.5 s; shotgun 6×4, spread .04, 0.5 s; super 14×4, .14×.08, 0.7 s; nails 9/18 at 1000 u/s, ~10/s; grenade 600 forward +200 up, 2.5 s fuse, 0.6 s; rocket 1000 u/s, · draft
-12. [ ] **Leaps:** fiend 600 forward +250 up, 40–50 damage; dog 300 +200, 10–20 · draft
+1. [x] Simulation: hit reactions, gibs, barrels, slag, waves, chain scoring
+2. [x] Quake-style monster models with painted skins
+3. [x] Stepped 10 Hz animation with pain, death, corpses and gibs
+4. [x] Particles, decals, dynamic lights and screen feedback
+5. [x] Richer level textures, torches, slag and sky
+6. [x] Detailed weapon viewmodels
+7. [x] Status bar and pixel font
+8. [x] Layered synthesized SFX with reverb, variants and positioning
+9. [x] Fully dynamic generative music
+10. [x] Tune pacing with a bot playtest and fix bugs found
+11. [x] Verify with tests, captures and rendered audio
 
 ## Handoff
 
-- Done: 0 of 12 steps.
-- Next: step 1, MDL limits: 2048 tris, 1024/2000 verts (limits vary by engine), skin height 480. The original Shambler is 284 tris. Other per-monster tri counts and skin sizes: **unconfirmed**; budget about 200–600 t
-- Steps marked draft were split from the prompt; replace them with `dotfiles ai task plan ...`.
+- Done: 11 of 11 steps.
+
+## Log
+
+- 2026-12-25 20:45 prompt: side note: ensure you add Quake 1 designs and art styles etc into ./docs or some place safe so that Me and otheragnets dont ever forget. jus
+- 2026-12-25 23:22 prompt: I hit my usage limit while you were working, but it has reset now. Please continue from where you left off.
