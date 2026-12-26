@@ -512,19 +512,25 @@ pub fn think(
                 {
                     enemy.attack = enemy.choose_attack(distance);
                     enemy.enter(AiState::Approach);
-                    events.write(SimEvent::EnemyWindup {
-                        entity,
-                        role: enemy.role,
-                        attack: enemy.attack,
-                        pos: body.center(),
-                    });
                 }
             }
             AiState::Approach => {
+                // Until the wind-up starts, the attack follows the distance.
+                if poll && enemy.windup <= 0.0 {
+                    enemy.attack = enemy.choose_attack(distance);
+                }
                 let attack = enemy.attack.spec();
                 if !director.gate_open(enemy.gate) {
                     enemy.enter(AiState::Idle);
                 } else if distance <= attack.commit_range || enemy.windup > 0.0 {
+                    if enemy.windup <= 0.0 {
+                        events.write(SimEvent::EnemyWindup {
+                            entity,
+                            role: enemy.role,
+                            attack: enemy.attack,
+                            pos: body.center(),
+                        });
+                    }
                     enemy.windup += DT;
                     if enemy.attack == Attack::Bolt && distance < DUELIST_BAND.0 {
                         wish = -toward;
@@ -614,8 +620,9 @@ pub fn think(
             };
             body.pos += wish.cross(Vec3::Y) * side * speed * DT * 0.5;
         }
-        body.pos.x = body.pos.x.clamp(-HALF, HALF);
-        body.pos.z = body.pos.z.clamp(-HALF, HALF);
+        let edge = HALF - body.radius;
+        body.pos.x = body.pos.x.clamp(-edge, edge);
+        body.pos.z = body.pos.z.clamp(-edge, edge);
     }
 }
 

@@ -20,7 +20,10 @@ use super::{
     textures::{Tex, Textures, image},
     world,
 };
-use crate::{flow::Screen, palette};
+use crate::{
+    flow::{Screen, world_moving},
+    palette,
+};
 
 /// Most bodies left lying around before the oldest is cleared.
 const MAX_CORPSES: usize = 18;
@@ -863,13 +866,13 @@ impl Plugin for ActorPlugin {
                     (
                         spawn_monsters,
                         monster_events,
-                        animate_monsters,
-                        animate_gibs,
+                        animate_monsters.run_if(world_moving),
+                        animate_gibs.run_if(world_moving),
                     )
                         .chain(),
                     dress_projectiles,
-                    telegraphs,
-                    move_projectiles,
+                    telegraphs.run_if(world_moving),
+                    move_projectiles.run_if(world_moving),
                 ),
             )
             // A new arena starts clean, whether by restart or by moving on.

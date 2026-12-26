@@ -59,9 +59,19 @@ fn feedback(
     state: Res<State<Screen>>,
     mut events: MessageReader<SimEvent>,
     mut feedback: ResMut<Feedback>,
+    arena: Res<Arena>,
 ) {
     if keys.just_pressed(KeyCode::Tab) && *state.get() == Screen::InGame {
         feedback.telemetry = !feedback.telemetry;
+    }
+    // A new arena means a new run or sector: nothing carries over.
+    if arena.is_changed() {
+        let telemetry = feedback.telemetry;
+        *feedback = Feedback {
+            telemetry,
+            banner: 3.0,
+            ..default()
+        };
     }
     if matches!(state.get(), Screen::MainMenu | Screen::Intro) {
         let telemetry = feedback.telemetry;

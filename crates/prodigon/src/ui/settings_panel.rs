@@ -30,6 +30,8 @@ pub struct Draft {
     pub settings: Settings,
     pub tab: Tab,
     waiting: Option<Action>,
+    /// Whether the pointer rests on the field that is waiting for a binding.
+    over_field: bool,
 }
 
 /// The settings panel shared by the main and pause menus.
@@ -73,6 +75,11 @@ fn capture_binding(
         return;
     };
     if keys.just_pressed(KeyCode::Escape) {
+        draft.waiting = None;
+        return;
+    }
+    // A click anywhere else gives up, so it cannot be bound by mistake.
+    if mouse.get_just_pressed().next().is_some() && !draft.over_field {
         draft.waiting = None;
         return;
     }
@@ -297,7 +304,7 @@ fn audio(ui: &mut Ui, body: Rect, s: &mut Settings, sounds: &mut Vec<Sfx>) {
         percent,
     );
     gauge_row(ui, body, 1, "SFX / COMBAT", &mut s.sfx, (0.0, 1.0), percent);
-    gauge_row(ui, body, 2, "MUSIC", &mut s.ambient, (0.0, 1.0), percent);
+    gauge_row(ui, body, 2, "MUSIC", &mut s.music, (0.0, 1.0), percent);
     toggle_row(ui, body, 4, "MUTE AUDIO", &mut s.mute, sounds);
 }
 
@@ -366,6 +373,9 @@ fn controls(ui: &mut Ui, body: Rect, draft: &mut Draft, sounds: &mut Vec<Sfx>) {
                     Vec2::new(width, 30.0),
                 );
                 let waiting = draft.waiting == Some(action);
+                if waiting {
+                    draft.over_field = ui.rect_contains_pointer(rect);
+                }
                 let text = if waiting {
                     "...".to_string()
                 } else {

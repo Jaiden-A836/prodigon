@@ -106,6 +106,10 @@ fn main() -> AppExit {
             ui::UiPlugin,
         ));
     if let Some(directory) = options.capture {
+        if let Err(error) = std::fs::create_dir_all(&directory) {
+            eprintln!("cannot create {}: {error}", directory.display());
+            return AppExit::error();
+        }
         app.add_plugins(capture::CapturePlugin { directory });
     }
     app.run()

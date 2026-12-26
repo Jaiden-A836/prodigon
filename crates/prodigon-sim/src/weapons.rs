@@ -176,7 +176,10 @@ pub fn arsenal(
                 player.arsenal.secondary[slot] = spec.secondary_cooldown * haste;
                 for (entity, _, body) in &enemies {
                     let to = body.center() - eye;
-                    if to.length() < 5.0 && to.normalize_or_zero().dot(*look) > 0.6 {
+                    if to.length() < 5.0
+                        && to.normalize_or_zero().dot(*look) > 0.6
+                        && arena.line_of_sight(eye, body.center())
+                    {
                         add(
                             entity,
                             Hit {
@@ -309,8 +312,12 @@ pub fn arsenal(
 
     if input.pressed(|b| b.grenade) && player.arsenal.grenade <= 0.0 {
         player.arsenal.grenade = grenade::COOLDOWN;
+        // Never spawn beyond a wall the thrower is pressed against.
+        let ahead = arena
+            .raycast(eye, look, 0.65)
+            .map_or(0.5, |hit| (hit - 0.15).max(0.0));
         commands.spawn(Grenade {
-            pos: eye + *look * 0.5,
+            pos: eye + *look * ahead,
             velocity: *look * grenade::SPEED + Vec3::Y * grenade::LIFT,
             fuse: grenade::FUSE,
         });

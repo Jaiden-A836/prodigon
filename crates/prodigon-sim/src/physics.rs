@@ -32,6 +32,7 @@ pub fn move_body(
     dt: f32,
 ) -> Moved {
     let mut moved = Moved::default();
+    depenetrate(arena, pos, radius, height);
 
     for axis in [0, 2] {
         let delta = velocity[axis] * dt;
@@ -81,6 +82,33 @@ pub fn move_body(
     moved
 }
 
+/// Puts a body that was shoved into a block back out by the shortest way, so
+/// that the sweep below never mistakes it for a head-on hit and snaps it to the
+/// far end of a wall.
+fn depenetrate(arena: &Arena, pos: &mut Vec3, radius: f32, height: f32) {
+    for block in &arena.blocks {
+        if !overlaps(*pos, radius, height, block.min, block.max) {
+            continue;
+        }
+        let rise = block.max.y - pos.y;
+        let top = *pos + Vec3::Y * (rise + SKIN);
+        if rise <= STEP_HEIGHT && !collides(arena, top, radius, height) {
+            *pos = top;
+            continue;
+        }
+        let exits = [
+            (0, block.min.x - radius - SKIN - pos.x),
+            (0, block.max.x + radius + SKIN - pos.x),
+            (2, block.min.z - radius - SKIN - pos.z),
+            (2, block.max.z + radius + SKIN - pos.z),
+        ];
+        let (axis, shift) = exits
+            .into_iter()
+            .fold(exits[0], |a, b| if b.1.abs() < a.1.abs() { b } else { a });
+        pos[axis] += shift;
+    }
+}
+
 /// Whether a body at this spot would overlap any block.
 pub fn collides(arena: &Arena, pos: Vec3, radius: f32, height: f32) -> bool {
     arena
@@ -96,4 +124,22 @@ fn overlaps(pos: Vec3, radius: f32, height: f32, min: Vec3, max: Vec3) -> bool {
         && pos.z - radius < max.z
         && pos.y + height > min.y
         && pos.y < max.y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A body shoved into a wall slides along it and stays inside the arena.
+    #[test]
+    fn a_shoved_body_stays_in_the_arena() {
+        let arena = Arena::for_sector(1);
+        let mut pos = Vec3::new(-2.0, 0.0, -19.75);
+        let mut velocity = Vec3::new(7.0, 0.0, 0.0);
+        for _ in 0..13 {
+            move_body(&arena, &mut pos, &mut velocity, 0.35, 1.8, 1.0 / 60.0);
+        }
+        assert!(pos.x > -2.0 && pos.x < 0.0, "ended at {pos}");
+        assert!(!collides(&arena, pos, 0.35, 1.8));
+    }
 }

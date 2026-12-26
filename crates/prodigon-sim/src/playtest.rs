@@ -71,7 +71,11 @@ fn think(app: &mut App, routes: &mut NavField, tick: u32) {
             held.fire = true;
             held.melee = distance < 2.2;
             held.grenade = distance > 7.0 && tick.is_multiple_of(240);
-            held.weapon = [distance > 9.0 || distance < 2.2, distance <= 9.0, false];
+            held.weapon = [
+                (distance > 9.0 && distance <= 16.0) || distance < 2.2,
+                (2.2..=9.0).contains(&distance),
+                distance > 16.0,
+            ];
             // Back away when crowded, circle otherwise.
             let strafe = if (tick / 90).is_multiple_of(2) {
                 1.0

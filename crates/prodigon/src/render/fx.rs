@@ -22,7 +22,7 @@ use super::{
     actors::linear,
     textures::{Tex, Textures, image},
 };
-use crate::flow::Screen;
+use crate::flow::{Screen, world_moving};
 
 const MAX_PARTICLES: usize = 4000;
 const MAX_DECALS: usize = 240;
@@ -930,7 +930,17 @@ impl Plugin for FxPlugin {
             .init_resource::<Flashes>()
             .init_resource::<Feel>()
             .add_systems(Startup, setup)
-            .add_systems(Update, (react, ambient, advance, hitstop, draw).chain())
+            .add_systems(
+                Update,
+                (
+                    react,
+                    ambient.run_if(world_moving),
+                    advance.run_if(world_moving),
+                    hitstop,
+                    draw,
+                )
+                    .chain(),
+            )
             // A new arena starts clean, whether by restart or by moving on.
             .add_systems(
                 Update,

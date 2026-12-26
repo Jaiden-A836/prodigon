@@ -39,6 +39,54 @@ impl Intensity {
     }
 }
 
+/// Which piece is playing: the fight follows the danger, every other screen has
+/// a piece of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Theme {
+    #[default]
+    Battle,
+    Menu,
+    Intro,
+    Paused,
+    /// The sector is won and the terminal is waiting.
+    Cleared,
+    Death,
+}
+
+impl Theme {
+    pub const ALL: [Self; 6] = [
+        Self::Battle,
+        Self::Menu,
+        Self::Intro,
+        Self::Paused,
+        Self::Cleared,
+        Self::Death,
+    ];
+
+    fn bpm(self) -> f32 {
+        match self {
+            Self::Battle => BPM,
+            Self::Menu => 84.0,
+            Self::Intro => 70.0,
+            Self::Paused => 60.0,
+            Self::Cleared => 96.0,
+            Self::Death => 56.0,
+        }
+    }
+}
+
+/// The menu tune: eight bars of bell notes as (step, scale degree).
+const MENU_TUNE: [&[(u32, i32)]; 8] = [
+    &[(0, 7), (6, 8), (10, 7)],
+    &[(0, 4), (8, 5)],
+    &[(0, 7), (6, 8), (10, 9)],
+    &[(0, 11), (8, 8)],
+    &[(0, 9), (4, 8), (8, 7)],
+    &[(0, 5), (8, 4)],
+    &[(0, 3), (6, 4), (12, 1)],
+    &[(0, 0)],
+];
+
 /// The sampled instruments.
 struct Kit {
     kick: Arc<[f32]>,
@@ -148,6 +196,9 @@ struct Note {
     rate: f32,
     left: f32,
     right: f32,
+    /// Loudness, lowered by `fade` every sample once the theme changes.
+    level: f32,
+    fade: f32,
 }
 
 /// Composes and mixes the soundtrack sample by sample.
@@ -155,6 +206,7 @@ pub struct Music {
     kit: Kit,
     rng: fastrand::Rng,
     notes: Vec<Note>,
+    theme: Theme,
     /// What the game is asking for.
     wanted: Intensity,
     /// What is being played.
@@ -195,6 +247,7 @@ impl Music {
             kit: Kit::new(),
             rng: fastrand::Rng::with_seed(seed),
             notes: Vec::new(),
+            theme: Theme::Battle,
             wanted: Intensity::Calm,
             playing: Intensity::Calm,
             key: 0,
@@ -210,10 +263,32 @@ impl Music {
         music
     }
 
-    /// Sets the danger level and the key to play in.
-    pub fn direct(&mut self, wanted: Intensity, key: i32) {
+    /// Sets the piece, the danger level and the key to play in.
+    pub fn direct(&mut self, theme: Theme, wanted: Intensity, key: i32) {
+        if theme != self.theme {
+            self.change(theme);
+        }
         self.wanted = wanted;
         self.key = key;
+    }
+
+    /// Fades what is sounding and starts the new piece from its first bar.
+    fn change(&mut self, theme: Theme) {
+        // A new run after the menu or a death starts from quiet; a pause keeps
+        // the fight's level.
+        if matches!(self.theme, Theme::Menu | Theme::Death | Theme::Intro) {
+            self.playing = Intensity::Calm;
+        }
+        self.theme = theme;
+        self.step = 0;
+        self.bar = 0;
+        self.until_step = 0.0;
+        self.crash_due = false;
+        // Down to a tenth in about a third of a second.
+        let fade = 0.1f32.powf(3.0 / RATE as f32);
+        for note in &mut self.notes {
+            note.fade = fade;
+        }
     }
 
     /// The level currently being played.
@@ -260,6 +335,8 @@ impl Music {
             rate,
             left: gain * (1.0 - pan.max(0.0)),
             right: gain * (1.0 + pan.min(0.0)),
+            level: 1.0,
+            fade: 1.0,
         });
     }
 
@@ -289,6 +366,154 @@ impl Music {
                 self.compose();
             }
         }
+        match self.theme {
+            Theme::Battle => self.battle(step),
+            Theme::Menu => self.menu(step),
+            Theme::Intro => self.intro(step),
+            Theme::Paused => self.paused(step),
+            Theme::Cleared => self.cleared(step),
+            Theme::Death => self.death(step),
+        }
+    }
+
+    /// The main title: a slow march under a bell tune that rests every eighth bar.
+    fn menu(&mut self, step: u32) {
+        let phrase = (self.bar % 8) as usize;
+        for &(at, degree) in MENU_TUNE[phrase] {
+            if at == step {
+                let bell = self.kit.bell.clone();
+                self.play(&bell, self.pitch(degree, 0), 0.2, -0.15);
+                self.play(&bell, self.pitch(degree - 7, 0), 0.08, 0.3);
+            }
+        }
+        let root = [0, 0, 5, 1][(self.bar / 2 % 4) as usize];
+        if phrase < 7 && (step == 0 || step == 11) {
+            let bass = self.kit.bass.clone();
+            self.play(&bass, self.pitch(root, 0), 0.22, 0.0);
+        }
+        if phrase < 7 && (step == 0 || (step == 10 && phrase % 2 == 1)) {
+            let tom = self.kit.tom.clone();
+            self.play(&tom, self.pitch(0, -1), 0.3, 0.0);
+        }
+        if step == 0 && phrase.is_multiple_of(2) {
+            let pad = self.kit.pad.clone();
+            self.play(&pad, self.pitch(root, 0), 0.1, -0.4);
+            self.play(&pad, self.pitch(root + 4, 0), 0.07, 0.4);
+        }
+        if step == 8 && phrase % 4 == 3 {
+            let anvil = self.kit.anvil.clone();
+            self.play(&anvil, self.pitch(0, -1), 0.14, -0.5);
+        }
+    }
+
+    /// Waking up: a clock, a slow drum that grows and a swell underneath.
+    fn intro(&mut self, step: u32) {
+        let rise = (self.bar as f32 / 5.0).min(1.0);
+        if step == 0 {
+            let tom = self.kit.tom.clone();
+            self.play(&tom, self.pitch(0, -1), 0.12 + 0.3 * rise, 0.0);
+        }
+        if step == 4 || step == 12 {
+            let hat = self.kit.hat.clone();
+            self.play(&hat, 0.7, 0.05, if step == 4 { -0.5 } else { 0.5 });
+        }
+        if step == 0 && self.bar.is_multiple_of(2) {
+            let pad = self.kit.pad.clone();
+            let degree = [0, 1, 0, 3][(self.bar / 2 % 4) as usize];
+            self.play(&pad, self.pitch(degree, 0), 0.08 + 0.1 * rise, 0.0);
+        }
+        if step == 8 && self.bar % 2 == 1 {
+            let bass = self.kit.bass.clone();
+            self.play(&bass, self.pitch(1, 0), 0.18, 0.0);
+        }
+    }
+
+    /// Held breath: a faint pulse and a few far bells.
+    fn paused(&mut self, step: u32) {
+        if step == 0 || step == 3 {
+            let tom = self.kit.tom.clone();
+            self.play(
+                &tom,
+                self.pitch(0, -1),
+                if step == 0 { 0.1 } else { 0.06 },
+                0.0,
+            );
+        }
+        if self.bar.is_multiple_of(2) && (step == 0 || step == 10) {
+            let bell = self.kit.bell.clone();
+            let line = [4, 2, 3, 0, 5, 1][((self.bar + step / 10) % 6) as usize];
+            self.play(
+                &bell,
+                self.pitch(line, 0),
+                0.11,
+                if step == 0 { -0.4 } else { 0.4 },
+            );
+        }
+        if step == 0 && self.bar % 4 == 1 {
+            let pad = self.kit.pad.clone();
+            self.play(&pad, self.pitch(0, 0), 0.07, 0.0);
+        }
+    }
+
+    /// Relief after a fight: a rising figure, then room to breathe.
+    fn cleared(&mut self, step: u32) {
+        let answer = self.bar % 2 == 1;
+        let figure: &[(u32, i32)] = if answer {
+            &[(4, 11), (8, 9)]
+        } else {
+            &[(0, 0), (3, 4), (6, 7), (10, 9)]
+        };
+        for &(at, degree) in figure {
+            if at == step {
+                let bell = self.kit.bell.clone();
+                let pan = step as f32 / 16.0 - 0.3;
+                self.play(&bell, self.pitch(degree, 0), 0.14, pan);
+            }
+        }
+        if step == 0 && !answer {
+            let bass = self.kit.bass.clone();
+            self.play(&bass, self.pitch(0, 0), 0.2, 0.0);
+        }
+        if step == 0 && self.bar.is_multiple_of(4) {
+            let pad = self.kit.pad.clone();
+            self.play(&pad, self.pitch(5, 0), 0.09, -0.3);
+            self.play(&pad, self.pitch(7, 0), 0.07, 0.3);
+        }
+    }
+
+    /// The dirge: a blow, four falling tolls, then only a lone bell now and then.
+    fn death(&mut self, step: u32) {
+        if step != 0 {
+            return;
+        }
+        let bell = self.kit.bell.clone();
+        let bass = self.kit.bass.clone();
+        let pad = self.kit.pad.clone();
+        match self.bar {
+            0..4 => {
+                if self.bar == 0 {
+                    let crash = self.kit.crash.clone();
+                    let tom = self.kit.tom.clone();
+                    self.play(&crash, 0.6, 0.22, 0.0);
+                    self.play(&tom, self.pitch(0, -2), 0.5, 0.0);
+                    self.play(&pad, self.pitch(0, 0), 0.14, -0.3);
+                    self.play(&pad, self.pitch(1, 0), 0.1, 0.3);
+                }
+                let degree = [7, 5, 3, 1][self.bar as usize];
+                self.play(&bell, self.pitch(degree, -1), 0.24, 0.0);
+                self.play(&bass, self.pitch(degree, -1), 0.2, 0.0);
+            }
+            4 => {
+                self.play(&pad, self.pitch(0, -1), 0.2, 0.0);
+                self.play(&bell, self.pitch(0, -1), 0.22, 0.0);
+            }
+            bar if bar.is_multiple_of(4) => self.play(&bell, self.pitch(4, -1), 0.09, 0.2),
+            _ => {}
+        }
+    }
+
+    /// The fight's own score.
+    fn battle(&mut self, step: u32) {
         self.follow(step);
         let last_bar = self.bar % PHRASE == PHRASE - 1;
         let kit_kick = self.kit.kick.clone();
@@ -389,7 +614,7 @@ impl Music {
         if self.until_step <= 0.0 {
             self.sequence();
             self.step = self.step.wrapping_add(1);
-            self.until_step += RATE as f32 * 60.0 / BPM / 4.0;
+            self.until_step += RATE as f32 * 60.0 / self.theme.bpm() / 4.0;
         }
         self.until_step -= 1.0;
         if self.wanted < self.playing {
@@ -405,10 +630,11 @@ impl Music {
             };
             let b = note.data.get(i + 1).copied().unwrap_or(0.0);
             let sample = a + (b - a) * note.at.fract();
-            left += sample * note.left;
-            right += sample * note.right;
+            left += sample * note.left * note.level;
+            right += sample * note.right * note.level;
             note.at += note.rate;
-            true
+            note.level *= note.fade;
+            note.level > 0.001
         });
         (left * LEVEL, right * LEVEL)
     }
@@ -428,10 +654,10 @@ mod tests {
     #[test]
     fn the_score_follows_the_danger() {
         let mut music = Music::new(1);
-        music.direct(Intensity::Combat, 0);
+        music.direct(Theme::Battle, Intensity::Combat, 0);
         play(&mut music, 1.0);
         assert_eq!(music.playing(), Intensity::Combat);
-        music.direct(Intensity::Calm, 0);
+        music.direct(Theme::Battle, Intensity::Calm, 0);
         play(&mut music, 2.0);
         assert_eq!(music.playing(), Intensity::Combat);
         play(&mut music, 20.0);
@@ -448,5 +674,37 @@ mod tests {
             .filter(|c| c.iter().all(|s| s.abs() < 0.004))
             .count();
         assert!(quiet > 20, "only {quiet} quiet quarter seconds");
+    }
+
+    /// Every screen's piece makes sound, never clips and breathes between notes.
+    #[test]
+    fn every_theme_plays_and_breathes() {
+        for theme in Theme::ALL {
+            let mut music = Music::new(5);
+            music.direct(theme, Intensity::Calm, 0);
+            let samples = play(&mut music, 30.0);
+            let peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+            assert!(peak > 0.02 && peak < 1.0, "{theme:?} peaks at {peak}");
+            assert!(
+                samples.iter().any(|s| s.abs() < 0.004),
+                "{theme:?} never rests"
+            );
+        }
+    }
+
+    /// Leaving a pause keeps the fight's level; a new run after death does not.
+    #[test]
+    fn a_new_run_starts_quiet() {
+        let mut music = Music::new(2);
+        music.direct(Theme::Battle, Intensity::Combat, 0);
+        play(&mut music, 1.0);
+        music.direct(Theme::Paused, Intensity::Calm, 0);
+        play(&mut music, 1.0);
+        music.direct(Theme::Battle, Intensity::Combat, 0);
+        assert_eq!(music.playing(), Intensity::Combat);
+        music.direct(Theme::Death, Intensity::Calm, 0);
+        play(&mut music, 1.0);
+        music.direct(Theme::Battle, Intensity::Calm, 0);
+        assert_eq!(music.playing(), Intensity::Calm);
     }
 }

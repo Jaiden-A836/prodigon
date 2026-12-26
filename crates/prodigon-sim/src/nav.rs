@@ -65,7 +65,17 @@ impl NavField {
         let open = &self.open;
         let passable =
             |c: Cell| (0..CELLS).contains(&c.0) && (0..CELLS).contains(&c.1) && open[index(c)];
-        let reached = dijkstra_all(&goal, |&(x, y)| {
+        // A goal on top of something is reached by way of the nearest floor.
+        let start = if passable(goal) {
+            goal
+        } else {
+            (0..CELLS * CELLS)
+                .map(|i| (i % CELLS, i / CELLS))
+                .filter(|&c| passable(c))
+                .min_by_key(|c| (c.0 - goal.0).pow(2) + (c.1 - goal.1).pow(2))
+                .unwrap_or(goal)
+        };
+        let reached = dijkstra_all(&start, |&(x, y)| {
             let mut out = Vec::with_capacity(8);
             for dx in -1..=1 {
                 for dy in -1..=1 {

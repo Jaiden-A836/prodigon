@@ -13,7 +13,7 @@ use bevy::{
 };
 
 use super::{
-    music::{Intensity, Music},
+    music::{Intensity, Music, Theme},
     synth::RATE,
 };
 
@@ -32,6 +32,7 @@ pub enum Command {
         rate: f32,
     },
     Score {
+        theme: Theme,
         intensity: Intensity,
         key: i32,
     },
@@ -111,7 +112,11 @@ impl Mixer {
                         right,
                     });
                 }
-                Command::Score { intensity, key } => self.music.direct(intensity, key),
+                Command::Score {
+                    theme,
+                    intensity,
+                    key,
+                } => self.music.direct(theme, intensity, key),
                 Command::Volume { effects, music } => {
                     self.effects_volume = effects;
                     self.music_volume = music;

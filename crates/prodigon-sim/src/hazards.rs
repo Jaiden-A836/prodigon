@@ -183,9 +183,11 @@ pub fn grenades(
             }
         }
         g.fuse -= DT;
-        let touched = enemies
-            .iter()
-            .any(|(enemy, body)| !enemy.dead && body.center().distance(g.pos) < body.radius + 0.35);
+        let touched = enemies.iter().any(|(enemy, body)| {
+            let reach = body_aabb(body.pos, body.radius + 0.2, body.height + 0.2);
+            let (min, max) = (Vec3::from(reach.min), Vec3::from(reach.max));
+            !enemy.dead && g.pos.cmpge(min).all() && g.pos.cmple(max).all()
+        });
         if g.fuse > 0.0 && !touched {
             continue;
         }
@@ -391,8 +393,12 @@ pub fn areas(
     for (entity, mut wave) in &mut waves {
         wave.radius += wave.speed * DT;
         let distance = (player.pos - wave.center).xz().length();
-        if !wave.hit && (distance - wave.radius).abs() < 0.6 && player.pos.y < wave.center.y + 0.35
-        {
+        // The first moments also strike anyone standing inside the ring's birth,
+        // and only leaving the floor clears it.
+        let reached =
+            distance < wave.radius + 0.6 && (distance > wave.radius - 0.6 || wave.radius < 1.6);
+        let low = player.grounded || player.pos.y < wave.center.y + 0.35;
+        if !wave.hit && reached && low {
             wave.hit = true;
             events.write(SimEvent::Hurt { from: wave.center });
             player.hurt(wave.damage, Attack::Shockwave.cause(), &mut events);

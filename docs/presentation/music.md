@@ -4,6 +4,24 @@ The soundtrack is composed while you play by a small step sequencer, and follows
 the danger on screen. Code: `audio/music.rs`; the intensity rule is `direct` in
 `audio.rs`. There is deliberately no continuous drone.
 
+## Pieces
+
+Each screen has its own piece (`Theme` in `audio/music.rs`). The intensity levels
+below belong to the fight's piece.
+
+| Piece | Plays on | Tempo | Character |
+|---|---|---|---|
+| Battle | in game | 112 | follows the danger |
+| Menu | main menu and its settings | 84 | eight-bar bell tune over a slow march |
+| Intro | opening sequence | 70 | clock ticks and a drum that grows |
+| Paused | pause and its settings | 60 | faint pulse and far bells |
+| Cleared | sector won | 96 | rising figure |
+| Death | game over | 56 | a blow, four falling tolls, then a lone bell |
+
+Changing piece fades the old notes in about a third of a second. Resuming from
+pause keeps the fight's level; a new run starts from calm. `--render-audio` writes
+each piece as `music-<name>.wav`.
+
 ## Basics
 
 | Property | Value |
@@ -27,7 +45,7 @@ The cycle then repeats.
 
 | Level | Chosen when (first match from the top) |
 |---|---|
-| Calm | not in game, sector cleared, or no living enemies |
+| Calm | no living enemies |
 | Frenzy | 6 or more enemies within 14 units, or an anchor alive with 3 or more enemies |
 | Combat | any enemy within 14 units, 4 or more alive, or damaged in the last 3 s |
 | Alert | enemies alive but none of the above |

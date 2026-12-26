@@ -4,7 +4,7 @@ use bevy::{
     prelude::*,
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
-use prodigon_sim::{events::SimEvent, start_run};
+use prodigon_sim::{player::Player, start_run};
 
 use crate::{
     controls::Look,
@@ -76,6 +76,16 @@ pub fn transition(
         (S::Paused | S::GameOver, I::MainMenu) => FreshRun(S::MainMenu),
         _ => return None,
     })
+}
+
+/// Whether the world behind the screen is in motion; a paused or finished run
+/// holds still.
+pub fn world_moving(state: Res<State<Screen>>, origin: Res<SettingsOrigin>) -> bool {
+    match state.get() {
+        Screen::InGame | Screen::Intro | Screen::MainMenu => true,
+        Screen::Settings => origin.0 == Screen::MainMenu,
+        Screen::Paused | Screen::GameOver => false,
+    }
 }
 
 /// Seconds spent in the current screen.
@@ -152,13 +162,10 @@ fn accelerators(
     }
 }
 
-fn watch_death(
-    state: Res<State<Screen>>,
-    mut events: MessageReader<SimEvent>,
-    mut intents: MessageWriter<Intent>,
-) {
-    let died = events.read().any(|e| *e == SimEvent::PlayerDied);
-    if died && *state.get() == Screen::InGame {
+/// Ends the run once the player is dead, even if the death fell on the same
+/// frame as a pause.
+fn watch_death(state: Res<State<Screen>>, player: Res<Player>, mut intents: MessageWriter<Intent>) {
+    if *state.get() == Screen::InGame && !player.alive() {
         intents.write(Intent::Died);
     }
 }

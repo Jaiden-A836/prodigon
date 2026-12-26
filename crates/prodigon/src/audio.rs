@@ -16,9 +16,13 @@ use prodigon_sim::{
     weapons::Weapon,
 };
 
-use crate::{flow::Screen, render::monsters::Kind, settings::Settings};
+use crate::{
+    flow::{Screen, SettingsOrigin},
+    render::monsters::Kind,
+    settings::Settings,
+};
 use mixer::{Command, Inbox, Mixer, MixerStream};
-use music::{Intensity, Music};
+use music::{Intensity, Music, Theme};
 use synth::{RATE, render};
 
 pub use synth::Sfx;
@@ -243,6 +247,7 @@ struct Pacing {
 fn surroundings(
     time: Res<Time>,
     state: Res<State<Screen>>,
+    origin: Res<SettingsOrigin>,
     player: Res<Player>,
     enemies: Query<(&Enemy, &Body)>,
     mut cues: ResMut<Cues>,
@@ -263,7 +268,8 @@ fn surroundings(
         cues.own(Sfx::Heartbeat, 0.9);
     }
     pacing.ambience -= dt;
-    if pacing.ambience <= 0.0 && *state.get() != Screen::Paused {
+    let paused = theme_for(*state.get(), origin.0, false) == Theme::Paused;
+    if pacing.ambience <= 0.0 && !paused {
         pacing.ambience = 2.5 + fastrand::f32() * 6.0;
         let sfx = [Sfx::Drip, Sfx::Drip, Sfx::Groan, Sfx::Hiss, Sfx::Clunk][fastrand::usize(..5)];
         let angle = fastrand::f32() * std::f32::consts::TAU;
@@ -314,7 +320,7 @@ fn send(
     let Ok(mut inbox) = link.0.lock() else {
         return;
     };
-    let volume = (settings.sfx_volume(), settings.ambient_volume());
+    let volume = (settings.sfx_volume(), settings.music_volume());
     if volume != *last_volume {
         *last_volume = volume;
         inbox.push(Command::Volume {
@@ -347,19 +353,35 @@ fn send(
     });
 }
 
-/// Tells the soundtrack how dangerous things are.
+/// The piece that belongs to a screen; Settings keeps that of its origin.
+fn theme_for(screen: Screen, origin: Screen, cleared: bool) -> Theme {
+    match screen {
+        Screen::MainMenu => Theme::Menu,
+        Screen::Intro => Theme::Intro,
+        Screen::InGame if cleared => Theme::Cleared,
+        Screen::InGame => Theme::Battle,
+        Screen::Paused => Theme::Paused,
+        Screen::Settings if origin == Screen::MainMenu => Theme::Menu,
+        Screen::Settings => Theme::Paused,
+        Screen::GameOver => Theme::Death,
+    }
+}
+
+/// Tells the soundtrack which piece to play and how dangerous things are.
 fn direct(
     time: Res<Time>,
     state: Res<State<Screen>>,
+    origin: Res<SettingsOrigin>,
     director: Res<Director>,
     player: Res<Player>,
     enemies: Query<(&Enemy, &Body)>,
     link: Res<Link>,
-    mut told: Local<Option<(Intensity, i32)>>,
+    mut told: Local<Option<(Theme, Intensity, i32)>>,
     mut refresh: Local<f32>,
 ) {
     *refresh -= time.delta_secs();
-    let intensity = if *state.get() != Screen::InGame || director.cleared {
+    let theme = theme_for(*state.get(), origin.0, director.cleared);
+    let intensity = if theme != Theme::Battle {
         Intensity::Calm
     } else {
         let mut alive = 0;
@@ -384,12 +406,16 @@ fn direct(
         }
     };
     let key = [0, -2, 3, -4][(director.sector.max(1) as usize - 1) % 4];
-    if (*told != Some((intensity, key)) || *refresh <= 0.0)
+    if (*told != Some((theme, intensity, key)) || *refresh <= 0.0)
         && let Ok(mut inbox) = link.0.lock()
     {
-        *told = Some((intensity, key));
+        *told = Some((theme, intensity, key));
         *refresh = 1.0;
-        inbox.push(Command::Score { intensity, key });
+        inbox.push(Command::Score {
+            theme,
+            intensity,
+            key,
+        });
     }
 }
 
@@ -436,13 +462,25 @@ pub fn preview(dir: &Path) -> io::Result<()> {
         (Intensity::Frenzy, 14.0),
         (Intensity::Calm, 20.0),
     ] {
-        music.direct(intensity, 0);
+        music.direct(Theme::Battle, intensity, 0);
         for _ in 0..(seconds * RATE as f32) as usize {
             let (left, right) = music.frame();
             score.extend([left, right]);
         }
     }
     write_wav(&dir.join("music.wav"), 2, &score)?;
+
+    for theme in Theme::ALL.into_iter().filter(|&t| t != Theme::Battle) {
+        let mut music = Music::new(7);
+        music.direct(theme, Intensity::Calm, 0);
+        let mut piece = Vec::new();
+        for _ in 0..(30.0 * RATE as f32) as usize {
+            let (left, right) = music.frame();
+            piece.extend([left, right]);
+        }
+        let name = format!("music-{theme:?}.wav").to_lowercase();
+        write_wav(&dir.join(name), 2, &piece)?;
+    }
 
     let inbox = Inbox::default();
     let mut mixer = Mixer::new(inbox.clone());
@@ -475,6 +513,7 @@ pub fn preview(dir: &Path) -> io::Result<()> {
             music: 0.55,
         });
         queue.push(Command::Score {
+            theme: Theme::Battle,
             intensity: Intensity::Combat,
             key: 0,
         });

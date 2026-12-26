@@ -45,7 +45,8 @@ pub const RESOLUTIONS: [(u32, u32); 5] = [
 pub struct Settings {
     pub master: f32,
     pub sfx: f32,
-    pub ambient: f32,
+    #[serde(alias = "ambient")]
+    pub music: f32,
     pub mute: bool,
     pub display: DisplayMode,
     pub resolution: (u32, u32),
@@ -62,7 +63,7 @@ impl Default for Settings {
         Self {
             master: 0.6,
             sfx: 0.75,
-            ambient: 0.3,
+            music: 0.3,
             mute: false,
             display: DisplayMode::Windowed,
             resolution: (1280, 720),
@@ -85,12 +86,12 @@ impl Settings {
         }
     }
 
-    /// Effective volume of the hum after master and mute.
-    pub fn ambient_volume(&self) -> f32 {
+    /// Effective volume of the music after master and mute.
+    pub fn music_volume(&self) -> f32 {
         if self.mute {
             0.0
         } else {
-            self.master * self.ambient
+            self.master * self.music
         }
     }
 }
@@ -166,7 +167,17 @@ impl Plugin for SettingsPlugin {
 }
 
 /// Applies display mode, resolution and V-Sync to the window.
-fn apply_window(settings: Res<Settings>, mut windows: Query<&mut Window, With<PrimaryWindow>>) {
+fn apply_window(
+    settings: Res<Settings>,
+    mut windows: Query<&mut Window, With<PrimaryWindow>>,
+    mut applied: Local<Option<(DisplayMode, (u32, u32), bool)>>,
+) {
+    // Other changes must not undo a window the player resized by hand.
+    let wanted = (settings.display, settings.resolution, settings.vsync);
+    if *applied == Some(wanted) {
+        return;
+    }
+    *applied = Some(wanted);
     for mut window in &mut windows {
         window.mode = match settings.display {
             DisplayMode::Windowed => WindowMode::Windowed,

@@ -159,7 +159,13 @@ pub fn run(
         director.spawn_timer = SPAWN_INTERVAL;
         director.spawned += 1;
         let pos = if spawn.role == Role::Anchor {
-            arena.anchor_posts[director.spawned as usize % arena.anchor_posts.len()]
+            // Take the posts in turn, skipping any the player is standing near.
+            let posts = &arena.anchor_posts;
+            let first = director.spawned as usize % posts.len();
+            (0..posts.len())
+                .map(|i| posts[(first + i) % posts.len()])
+                .find(|post| post.distance(player.pos) > 6.0)
+                .unwrap_or(posts[first])
         } else {
             let points = &arena.gates[spawn.gate.min(arena.gates.len() - 1)];
             // Stay clear of the player: use the farthest of two candidates.
