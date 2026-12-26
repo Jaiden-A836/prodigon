@@ -10,7 +10,7 @@
   {
    "id": 1,
    "text": "Level foundation: seeds, tile maps, templates, grid, height-aware nav and physics, doors; 3 arenas converted",
-   "state": "todo",
+   "state": "done",
    "draft": false,
    "checks": {},
    "result": null
@@ -18,7 +18,7 @@
   {
    "id": 2,
    "text": "Generated missions: layout generator, 12 Foundry rooms, encounters, per-room rendering, Relight and Purge, extraction",
-   "state": "todo",
+   "state": "done",
    "draft": false,
    "checks": {},
    "result": null
@@ -26,7 +26,7 @@
   {
    "id": 3,
    "text": "Base and campaign: walkable base, mission table, armory, saving, death rule, Stub pistol, 4 slots; user playtest",
-   "state": "todo",
+   "state": "done",
    "draft": false,
    "checks": {},
    "result": null
@@ -34,7 +34,7 @@
   {
    "id": 4,
    "text": "Weapon system: parts, twists, generic firing, first 8 types, rewards, workbench, quartermaster",
-   "state": "todo",
+   "state": "done",
    "draft": false,
    "checks": {},
    "result": null
@@ -42,7 +42,7 @@
   {
    "id": 5,
    "text": "Enemies: species data, 8 new monsters, elite traits; user playtest",
-   "state": "todo",
+   "state": "done",
    "draft": false,
    "checks": {},
    "result": null
@@ -50,7 +50,7 @@
   {
    "id": 6,
    "text": "Places: props, 3 more regions, 36 rooms, remaining objectives, mutators, contracts",
-   "state": "todo",
+   "state": "done",
    "draft": false,
    "checks": {},
    "result": null
@@ -58,7 +58,7 @@
   {
    "id": 7,
    "text": "Remaining weapons, named weapons, bosses, the Pit, trophy hall, upgrades, music; user playtest",
-   "state": "todo",
+   "state": "done",
    "draft": false,
    "checks": {},
    "result": null
@@ -77,9 +77,32 @@
   {
    "at": 1798315864.38866,
    "text": "prompt: I've switched, start"
+  },
+  {
+   "at": 1798316839.368562,
+   "text": "prompt: <task-notification> <task-id>bl2of2nrj</task-id> <tool-use-id>toolu_01Nrr42XpMJHqZVGr7TXVReb</tool-use-id> <output-file>/private/tmp/claude-"
+  },
+  {
+   "at": 1798317093.484108,
+   "text": "prompt: Build missions"
+  },
+  {
+   "at": 1798317120.0378911,
+   "text": "prompt: NOTE: eplase cotlme all tasks fulyl autnmously, dont stop until your 100% done or if you have a serious diesgn question."
+  },
+  {
+   "at": 1798323142.193991,
+   "text": "edited 2: crates/prodigon/src/ui/stations.rs, crates/prodigon/src/render/props.rs"
+  },
+  {
+   "at": 1798324427.686969,
+   "text": "prompt: This is great great progress, some thigns I want you to fix before we move on (and yes, i just played it): there's some issues with the base"
   }
  ],
- "touched": [],
+ "touched": [
+  "crates/prodigon/src/ui/stations.rs",
+  "crates/prodigon/src/render/props.rs"
+ ],
  "start_head": "a7a41423e52954970393b71af57a38df81b5a233",
- "updated": 1798315864.388709
+ "updated": 1798324427.687055
 }

@@ -2,7 +2,7 @@
 
 <!-- Rendered from task.json. Change it with `dotfiles ai task`, not by editing this file. -->
 
-Status: active · started 2026-12-26 14:02 · updated 2026-12-26 14:11
+Status: active · started 2026-12-26 14:02 · updated 2026-12-26 16:33
 
 ## Goal
 
@@ -24,20 +24,26 @@ I storngly suggest you look up thigns about game design and from other video gam
 
 ## Steps
 
-1. [ ] Level foundation: seeds, tile maps, templates, grid, height-aware nav and physics, doors; 3 arenas converted
-2. [ ] Generated missions: layout generator, 12 Foundry rooms, encounters, per-room rendering, Relight and Purge, extraction
-3. [ ] Base and campaign: walkable base, mission table, armory, saving, death rule, Stub pistol, 4 slots; user playtest
-4. [ ] Weapon system: parts, twists, generic firing, first 8 types, rewards, workbench, quartermaster
-5. [ ] Enemies: species data, 8 new monsters, elite traits; user playtest
-6. [ ] Places: props, 3 more regions, 36 rooms, remaining objectives, mutators, contracts
-7. [ ] Remaining weapons, named weapons, bosses, the Pit, trophy hall, upgrades, music; user playtest
+1. [x] Level foundation: seeds, tile maps, templates, grid, height-aware nav and physics, doors; 3 arenas converted
+2. [x] Generated missions: layout generator, 12 Foundry rooms, encounters, per-room rendering, Relight and Purge, extraction
+3. [x] Base and campaign: walkable base, mission table, armory, saving, death rule, Stub pistol, 4 slots; user playtest
+4. [x] Weapon system: parts, twists, generic firing, first 8 types, rewards, workbench, quartermaster
+5. [x] Enemies: species data, 8 new monsters, elite traits; user playtest
+6. [x] Places: props, 3 more regions, 36 rooms, remaining objectives, mutators, contracts
+7. [x] Remaining weapons, named weapons, bosses, the Pit, trophy hall, upgrades, music; user playtest
 8. [ ] Tuning: pacing, balance, performance, docs
 
 ## Handoff
 
-- Done: 0 of 8 steps.
-- Next: step 1, Level foundation: seeds, tile maps, templates, grid, height-aware nav and physics, doors; 3 arenas converted
+- Done: 7 of 8 steps.
+- Next: step 8, Tuning: pacing, balance, performance, docs
+- Files touched: `crates/prodigon/src/ui/stations.rs`, `crates/prodigon/src/render/props.rs`
 
 ## Log
 
 - 2026-12-26 14:11 prompt: I've switched, start
+- 2026-12-26 14:27 prompt: <task-notification> <task-id>bl2of2nrj</task-id> <tool-use-id>toolu_01Nrr42XpMJHqZVGr7TXVReb</tool-use-id> <output-file>/private/tmp/claude-
+- 2026-12-26 14:31 prompt: Build missions
+- 2026-12-26 14:32 prompt: NOTE: eplase cotlme all tasks fulyl autnmously, dont stop until your 100% done or if you have a serious diesgn question.
+- 2026-12-26 16:12 edited 2: crates/prodigon/src/ui/stations.rs, crates/prodigon/src/render/props.rs
+- 2026-12-26 16:33 prompt: This is great great progress, some thigns I want you to fix before we move on (and yes, i just played it): there's some issues with the base
