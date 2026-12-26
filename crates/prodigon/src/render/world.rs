@@ -1,0 +1,437 @@
+//! The arena module with lighting baked into its vertices.
+
+use bevy::prelude::*;
+use prodigon_sim::{
+    arena::{Arena, BlockKind, HALF},
+    director::{Director, Mutator},
+};
+
+use super::{
+    Mood, RetroMaterial, RetroParams,
+    geometry::{Color4, Face, MeshBuilder, ring, unit_cube},
+    textures::{Tex, Textures},
+};
+use crate::{flow::Screen, intro::IntroClock, palette};
+
+const CEILING: f32 = 7.5;
+
+/// Everything built for the current module, replaced as a whole.
+#[derive(Component)]
+struct ArenaRoot;
+
+/// The Core Relay terminal screen.
+#[derive(Component)]
+struct TerminalScreen;
+
+/// One segment of the power conduit, numbered from the terminal.
+#[derive(Component)]
+struct Conduit(u32);
+
+#[derive(Component)]
+struct Dust(Vec3);
+
+/// Builds and animates the level.
+pub struct WorldPlugin;
+
+impl Plugin for WorldPlugin {
+    /// Registers level construction and animation.
+    fn build(&self, app: &mut App) {
+        app.add_systems(Startup, dust).add_systems(
+            Update,
+            (
+                rebuild.run_if(resource_exists_and_changed::<Arena>),
+                animate_relay,
+                drift,
+                light_mood,
+            ),
+        );
+    }
+}
+
+struct Light {
+    pos: Vec3,
+    color: Vec3,
+    range: f32,
+}
+
+fn linear(color: palette::Rgb) -> Vec3 {
+    LinearRgba::from(Color::srgb_u8(color[0], color[1], color[2])).to_vec3()
+}
+
+/// The light sources baked into a layout.
+fn lights(arena: &Arena) -> Vec<Light> {
+    let warm = Vec3::new(1.0, 0.82, 0.55);
+    let cold = Vec3::new(0.55, 0.66, 0.8);
+    let mut lights: Vec<Light> = [
+        (-12.0, -12.0, warm),
+        (11.0, -10.0, cold),
+        (-11.0, 7.0, cold),
+        (12.0, 9.0, warm),
+        (0.0, 0.0, warm),
+        (0.0, 15.0, cold),
+    ]
+    .into_iter()
+    .map(|(x, z, color)| Light {
+        pos: Vec3::new(x, 5.8, z),
+        color: color * 1.5,
+        range: 17.0,
+    })
+    .collect();
+    lights.push(Light {
+        pos: arena.terminal + Vec3::new(0.0, 2.0, 1.2),
+        color: linear(palette::SULFUR) * 2.2,
+        range: 9.0,
+    });
+    lights.extend(arena.vents.iter().map(|&v| Light {
+        pos: v + Vec3::Y * 0.6,
+        color: linear(palette::COPPER) * 1.3,
+        range: 6.0,
+    }));
+    lights
+}
+
+/// Static light, hard shadows and short range occlusion for one vertex.
+fn bake(arena: &Arena, lights: &[Light], point: Vec3, normal: Vec3) -> Color4 {
+    let from = point + normal * 0.06;
+    let mut total = Vec3::new(0.11, 0.12, 0.15);
+    for light in lights {
+        let delta = light.pos - from;
+        let distance = delta.length();
+        let facing = normal.dot(delta / distance.max(0.001));
+        let falloff = (1.0 - distance / light.range).max(0.0);
+        if facing <= 0.0 || falloff <= 0.0 {
+            continue;
+        }
+        let visible = if arena.line_of_sight(from, light.pos) {
+            1.0
+        } else {
+            0.15
+        };
+        total += light.color * (falloff * falloff * (0.35 + 0.65 * facing) * visible);
+    }
+    let (right, up) = normal.any_orthonormal_pair();
+    let blocked = [right, -right, up, -up]
+        .into_iter()
+        .filter(|&side| {
+            Dir3::new(normal + side).is_ok_and(|dir| arena.raycast(from, dir, 1.3).is_some())
+        })
+        .count();
+    total *= 1.0 - 0.13 * blocked as f32;
+    [total.x, total.y, total.z, 1.0]
+}
+
+fn texture_of(kind: BlockKind) -> Tex {
+    match kind {
+        BlockKind::Wall => Tex::Plate,
+        BlockKind::Pillar => Tex::Rust,
+        BlockKind::Crate => Tex::Crate,
+        BlockKind::Platform => Tex::Grate,
+    }
+}
+
+/// Replaces the level geometry when the layout changes.
+fn rebuild(
+    mut commands: Commands,
+    arena: Res<Arena>,
+    textures: Res<Textures>,
+    old: Query<Entity, With<ArenaRoot>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<RetroMaterial>>,
+    mut built: Local<Option<&'static str>>,
+) {
+    // A restart reinserts the same module; keep its baked mesh.
+    if *built == Some(arena.name) && !old.is_empty() {
+        return;
+    }
+    *built = Some(arena.name);
+    for entity in &old {
+        commands.entity(entity).despawn();
+    }
+
+    let lights = lights(&arena);
+    let lit = |p: Vec3, n: Vec3| bake(&arena, &lights, p, n);
+    let mut material = |tex: Tex| {
+        materials.add(RetroMaterial {
+            params: RetroParams::default(),
+            texture: textures.get(tex),
+        })
+    };
+
+    let root = commands
+        .spawn((ArenaRoot, Transform::default(), Visibility::default()))
+        .id();
+    let mut add = |commands: &mut Commands,
+                   mesh: Mesh,
+                   material: Handle<RetroMaterial>,
+                   transform: Transform| {
+        commands
+            .spawn((
+                Mesh3d(meshes.add(mesh)),
+                MeshMaterial3d(material),
+                transform,
+                ChildOf(root),
+            ))
+            .id()
+    };
+
+    let (low, high) = (Vec3::new(-HALF, -1.0, -HALF), Vec3::new(HALF, 0.0, HALF));
+    let mut floor = MeshBuilder::default();
+    floor.face(low, high, Face::Up, 1.0, 3.0, lit);
+    add(
+        &mut commands,
+        floor.build(),
+        material(Tex::Concrete),
+        default(),
+    );
+
+    let mut ceiling = MeshBuilder::default();
+    ceiling.face(
+        Vec3::new(-HALF, CEILING, -HALF),
+        Vec3::new(HALF, CEILING + 1.0, HALF),
+        Face::Down,
+        2.0,
+        4.0,
+        |p, n| lit(p, n).map(|c| c * 0.4),
+    );
+    add(
+        &mut commands,
+        ceiling.build(),
+        material(Tex::Plate),
+        default(),
+    );
+
+    for kind in [
+        BlockKind::Wall,
+        BlockKind::Pillar,
+        BlockKind::Crate,
+        BlockKind::Platform,
+    ] {
+        let mut mesh = MeshBuilder::default();
+        for block in arena.blocks.iter().filter(|b| b.kind == kind) {
+            for face in Face::ALL {
+                if face != Face::Down {
+                    mesh.face(block.min, block.max, face, 1.0, 2.0, lit);
+                }
+            }
+        }
+        add(
+            &mut commands,
+            mesh.build(),
+            material(texture_of(kind)),
+            default(),
+        );
+    }
+
+    // Overhead beams and lamp housings.
+    let mut beams = MeshBuilder::default();
+    for x in [-12.0, -4.0, 4.0, 12.0] {
+        beams.cuboid(
+            Vec3::new(x - 0.3, CEILING - 0.7, -HALF),
+            Vec3::new(x + 0.3, CEILING, HALF),
+            2.0,
+            2.0,
+            lit,
+        );
+    }
+    add(&mut commands, beams.build(), material(Tex::Rust), default());
+    let lamp = material(Tex::Flat);
+    let cube = unit_cube();
+    for light in lights.iter().take(6) {
+        add(
+            &mut commands,
+            cube.clone(),
+            lamp.clone(),
+            Transform::from_translation(light.pos + Vec3::Y * 0.5)
+                .with_scale(Vec3::new(1.4, 0.18, 0.5)),
+        );
+    }
+
+    // Vent grates.
+    let grate = material(Tex::Grate);
+    for &vent in &arena.vents {
+        add(
+            &mut commands,
+            ring(0.0),
+            grate.clone(),
+            Transform::from_translation(vent + Vec3::Y * 0.02).with_scale(Vec3::splat(3.0)),
+        );
+    }
+
+    // The Core Relay console against the north wall.
+    let relay = arena.terminal;
+    let mut console = MeshBuilder::default();
+    console.cuboid(
+        relay + Vec3::new(-1.3, 0.0, -0.6),
+        relay + Vec3::new(1.3, 1.1, 0.2),
+        0.5,
+        1.0,
+        lit,
+    );
+    console.cuboid(
+        relay + Vec3::new(-1.0, 1.1, -0.6),
+        relay + Vec3::new(1.0, 2.6, -0.3),
+        0.5,
+        1.0,
+        lit,
+    );
+    add(
+        &mut commands,
+        console.build(),
+        material(Tex::Plate),
+        default(),
+    );
+    let screen = add(
+        &mut commands,
+        cube.clone(),
+        material(Tex::Console),
+        Transform::from_translation(relay + Vec3::new(0.0, 1.85, -0.27))
+            .with_scale(Vec3::new(1.6, 1.1, 0.05)),
+    );
+    commands.entity(screen).insert(TerminalScreen);
+
+    for i in 0..16 {
+        let segment = add(
+            &mut commands,
+            cube.clone(),
+            material(Tex::Grime),
+            Transform::from_translation(relay + Vec3::new(0.0, 0.04, 0.9 + i as f32 * 1.1))
+                .with_scale(Vec3::new(0.22, 0.08, 0.95)),
+        );
+        commands.entity(segment).insert(Conduit(i));
+    }
+}
+
+fn glow(color: palette::Rgb, strength: f32) -> Vec4 {
+    (linear(color) * strength).extend(0.0)
+}
+
+/// The terminal and conduit light up when the sector is clear, and in the intro.
+fn animate_relay(
+    time: Res<Time>,
+    state: Res<State<Screen>>,
+    director: Res<Director>,
+    intro: Res<IntroClock>,
+    screens: Query<&MeshMaterial3d<RetroMaterial>, With<TerminalScreen>>,
+    conduit: Query<(&Conduit, &MeshMaterial3d<RetroMaterial>)>,
+    mut materials: ResMut<Assets<RetroMaterial>>,
+) {
+    let t = time.elapsed_secs();
+    let (on, pulse_from) = match state.get() {
+        Screen::Intro => (intro.powered(), intro.powered().then(|| intro.t - 6.4)),
+        Screen::InGame | Screen::Paused => (director.cleared, director.cleared.then_some(t)),
+        _ => (false, None),
+    };
+    let blink = if (t * 3.0).fract() < 0.6 { 1.0 } else { 0.3 };
+    let mut set = |handle: &Handle<RetroMaterial>, tint: f32, value: Vec4| {
+        let changed = materials
+            .get(handle)
+            .is_some_and(|m| m.params.glow != value || m.params.tint.x != tint);
+        if changed && let Some(mut material) = materials.get_mut(handle) {
+            material.params.glow = value;
+            material.params.tint = Vec3::splat(tint).extend(1.0);
+        }
+    };
+    for material in &screens {
+        if on {
+            set(&material.0, 1.4, glow(palette::SULFUR, 0.45 * blink));
+        } else {
+            set(&material.0, 0.12, Vec4::ZERO);
+        }
+    }
+    for (segment, material) in &conduit {
+        let lit = pulse_from.is_some_and(|start| {
+            // A pulse travelling away from the terminal.
+            let head = (start * 9.0).rem_euclid(22.0);
+            start >= 0.0 && (head - segment.0 as f32).abs() < 1.5
+        });
+        let value = if lit {
+            glow(palette::COPPER, 0.8)
+        } else {
+            Vec4::ZERO
+        };
+        set(&material.0, 0.16, value);
+    }
+}
+
+/// Scatters motes of dust through the room.
+fn dust(
+    mut commands: Commands,
+    textures: Res<Textures>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<RetroMaterial>>,
+) {
+    let mesh = meshes.add(unit_cube());
+    let material = materials.add(RetroMaterial {
+        params: RetroParams {
+            tint: Vec4::new(0.22, 0.2, 0.17, 1.0),
+            ..default()
+        },
+        texture: textures.get(Tex::Flat),
+    });
+    // A golden-ratio scatter is even without needing a random source.
+    let scatter = |i: f32, k: f32| (i * k).fract();
+    for i in 0..220 {
+        let i = i as f32;
+        let home = Vec3::new(
+            scatter(i, 0.618_034) * 24.0 - 12.0,
+            scatter(i, 0.754_878) * 5.0 + 0.4,
+            scatter(i, 0.569_84) * 24.0 - 18.0,
+        );
+        commands.spawn((
+            Dust(home),
+            Mesh3d(mesh.clone()),
+            MeshMaterial3d(material.clone()),
+            Transform::from_translation(home).with_scale(Vec3::splat(0.014)),
+        ));
+    }
+}
+
+/// Keeps the dust moving.
+fn drift(time: Res<Time>, mut dust: Query<(&Dust, &mut Transform)>) {
+    let t = time.elapsed_secs();
+    for (mote, mut transform) in &mut dust {
+        let phase = mote.0.x * 1.7 + mote.0.z;
+        transform.translation = mote.0
+            + Vec3::new(
+                (t * 0.13 + phase).sin() * 0.8,
+                (t * 0.09 + phase * 2.0).sin() * 0.4,
+                (t * 0.11 + phase).cos() * 0.8,
+            );
+    }
+}
+
+/// The blackout mutator and the death desaturation.
+fn light_mood(
+    time: Res<Time>,
+    state: Res<State<Screen>>,
+    director: Res<Director>,
+    intro: Res<IntroClock>,
+    mut mood: ResMut<Mood>,
+) {
+    let blackout = director.mutator == Some(Mutator::Blackout) && !director.cleared;
+    let (brightness, desaturate) = match state.get() {
+        Screen::Intro => (intro.brightness(), 0.0),
+        Screen::InGame => (if blackout { 0.45 } else { 1.0 }, 0.0),
+        Screen::Paused => (if blackout { 0.3 } else { 0.55 }, 0.85),
+        Screen::GameOver => (0.6, 1.0),
+        Screen::MainMenu => (0.9, 0.0),
+        // Settings keeps the look of whatever opened it.
+        Screen::Settings => (mood.brightness, mood.desaturate),
+    };
+    let ease = (time.delta_secs() * 10.0).min(1.0);
+    let step = |from: f32, to: f32| {
+        if (to - from).abs() < 0.01 {
+            to
+        } else {
+            from + (to - from) * ease
+        }
+    };
+    let next = (
+        step(mood.brightness, brightness),
+        step(mood.desaturate, desaturate),
+    );
+    if next != (mood.brightness, mood.desaturate) {
+        mood.brightness = next.0;
+        mood.desaturate = next.1;
+    }
+}

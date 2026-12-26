@@ -1,0 +1,5 @@
+/target
+.DS_Store
+.ai/*
+!.ai/tasks/
+!.ai/tools/

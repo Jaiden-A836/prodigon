@@ -1,0 +1,97 @@
+//! Prodigon: a retro first-person combat game.
+
+mod audio;
+mod capture;
+mod controls;
+mod flow;
+mod intro;
+mod palette;
+mod render;
+mod settings;
+mod ui;
+
+use std::{path::PathBuf, time::Duration};
+
+use bevy::{app::ScheduleRunnerPlugin, prelude::*, window::ExitCondition, winit::WinitPlugin};
+use bevy_egui::EguiPlugin;
+use prodigon_sim::{SimPlugin, tuning::TICK_HZ};
+
+const USAGE: &str = "usage: prodigon [--reset-save] [--capture <directory>]";
+
+#[derive(Default)]
+struct Options {
+    reset_save: bool,
+    capture: Option<PathBuf>,
+}
+
+/// Parses the command line.
+fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
+    let mut options = Options::default();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--reset-save" => options.reset_save = true,
+            "--capture" => {
+                let directory = args.next().ok_or("--capture needs a directory")?;
+                options.capture = Some(directory.into());
+            }
+            other => return Err(format!("unknown argument {other}")),
+        }
+    }
+    Ok(options)
+}
+
+fn main() -> AppExit {
+    let options = match options(std::env::args().skip(1)) {
+        Ok(options) => options,
+        Err(error) => {
+            eprintln!("{error}\n{USAGE}");
+            return AppExit::error();
+        }
+    };
+    let offscreen = options.capture.is_some();
+
+    let window = (!offscreen).then(|| Window {
+        title: "PRODIGON".into(),
+        resolution: (1280, 720).into(),
+        ..default()
+    });
+    let mut plugins = DefaultPlugins
+        .set(ImagePlugin::default_nearest())
+        .set(WindowPlugin {
+            primary_window: window,
+            exit_condition: if offscreen {
+                ExitCondition::DontExit
+            } else {
+                ExitCondition::OnPrimaryClosed
+            },
+            ..default()
+        });
+    let mut app = App::new();
+    if offscreen {
+        plugins = plugins.disable::<WinitPlugin>();
+        app.add_plugins(ScheduleRunnerPlugin::run_loop(Duration::from_secs_f64(
+            1.0 / TICK_HZ,
+        )));
+    }
+
+    app.insert_resource(Time::<Fixed>::from_hz(TICK_HZ))
+        .add_plugins((plugins, EguiPlugin::default(), SimPlugin))
+        .add_plugins((
+            settings::SettingsPlugin {
+                persist: !offscreen,
+                reset_save: options.reset_save,
+            },
+            controls::ControlsPlugin,
+            flow::FlowPlugin,
+            audio::SoundPlugin {
+                enabled: !offscreen,
+            },
+            render::RenderPlugin { offscreen },
+            intro::IntroPlugin,
+            ui::UiPlugin,
+        ));
+    if let Some(directory) = options.capture {
+        app.add_plugins(capture::CapturePlugin { directory });
+    }
+    app.run()
+}

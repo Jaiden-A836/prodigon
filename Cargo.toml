@@ -1,0 +1,31 @@
+[workspace]
+resolver = "3"
+members = ["crates/prodigon-sim", "crates/prodigon"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+repository = "https://github.com/Jaiden-A836/prodigon"
+publish = false
+
+[workspace.dependencies]
+prodigon-sim = { path = "crates/prodigon-sim" }
+bevy = { version = "0.20", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[workspace.lints.clippy]
+too_many_arguments = "allow"
+type_complexity = "allow"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
