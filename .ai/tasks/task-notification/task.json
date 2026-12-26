@@ -1,0 +1,77 @@
+{
+ "slug": "task-notification",
+ "title": "<task-notification>",
+ "goal": "<task-notification>\n<task-id>aa52793754282e00d</task-id>\n<tool-use-id>toolu_01Ewm8eDiSR7Y4yTxaNoUjp3</tool-use-id>\n<output-file>/private/tmp/claude-501/-Users-jaidenallen-Code-active-prodigon/ca8e92e4-8802-4e62-b86e-99a8782141d3/tasks/aa52793754282e00d.output</output-file>\n<status>completed</status>\n<summary>Agent \"Write gameplay reference docs\" finished</summary>\n<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>\n<result>Wrote `docs/game/{overview,combat,weapons,monsters,sectors,tuning}.md` from the current code. Links to `presentation/` and `engineering/` assume the other forks' files; not checked.\n\nCode quirks noticed in `enemy.rs`, documented as is:\n- `EnemyWindup` fires when an enemy starts approaching, not when wind-up starts, so its audio or visual cue can play well before the attack.\n- The attack is picked at that moment and never re-picked: a Warden that chose Lunge keeps chasing into lunge range even if you back far off.</result>\n<usage><subagent_tokens>177592</subagent_tokens><tool_uses>31</tool_uses><duration_ms>95377</duration_ms></usage>\n</task-notification>",
+ "status": "done",
+ "created": 1798295320.145735,
+ "source": "prompt",
+ "next_id": 5,
+ "steps": [
+  {
+   "id": 1,
+   "text": "Write gameplay, presentation and engineering reference docs",
+   "state": "done",
+   "draft": false,
+   "checks": {},
+   "result": null
+  },
+  {
+   "id": 2,
+   "text": "Add design specs and expand the style guide",
+   "state": "done",
+   "draft": false,
+   "checks": {},
+   "result": null
+  },
+  {
+   "id": 3,
+   "text": "Update the original designs, roadmap and index",
+   "state": "done",
+   "draft": false,
+   "checks": {},
+   "result": null
+  },
+  {
+   "id": 4,
+   "text": "Check links and facts",
+   "state": "done",
+   "draft": false,
+   "checks": {},
+   "result": null
+  }
+ ],
+ "notes": [],
+ "log": [
+  {
+   "at": 1798295329.462442,
+   "text": "edited 8: docs/game/overview.md, docs/game/combat.md, docs/game/weapons.md, docs/game/monsters.md, docs/game/sectors.md, docs/game/tuning.md, docs/engineering/architecture.md, docs/engineering/simulation-events.md"
+  },
+  {
+   "at": 1798295334.350739,
+   "text": "edited 3: docs/engineering/development.md, docs/engineering/testing.md, docs/engineering/adding-content.md"
+  },
+  {
+   "at": 1798295339.2853792,
+   "text": "prompt: <task-notification> <task-id>accdce1851bdf2ea5</task-id> <tool-use-id>toolu_01VZKmku9hKLqX15tSx56aAe</tool-use-id> <output-file>/private/tmp"
+  },
+  {
+   "at": 1798295373.8358881,
+   "text": "prompt: <task-notification> <task-id>a3f8e6f1265618832</task-id> <tool-use-id>toolu_01SN6qSdCvxcrsPdZSCjmS6p</tool-use-id> <output-file>/private/tmp"
+  }
+ ],
+ "touched": [
+  "docs/game/overview.md",
+  "docs/game/combat.md",
+  "docs/game/weapons.md",
+  "docs/game/monsters.md",
+  "docs/game/sectors.md",
+  "docs/game/tuning.md",
+  "docs/engineering/architecture.md",
+  "docs/engineering/simulation-events.md",
+  "docs/engineering/development.md",
+  "docs/engineering/testing.md",
+  "docs/engineering/adding-content.md"
+ ],
+ "start_head": "e2511eca0a2af20dbcdd8d82683cbf0afb47cc5e",
+ "updated": 1798295387.471385
+}
