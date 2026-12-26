@@ -46,6 +46,9 @@ Bindings can be changed under Settings.
 
 ## Audio
 
+The fight, main menu, intro, pause, cleared sector and game over each have their
+own generated music.
+
 All sound is synthesized. The music is composed while you play and follows the
 danger: sparse when calm, full drums and riffs in a fight.
 

@@ -10,11 +10,7 @@ could come next.
 
 ## Known gaps
 
-- The wind-up sound plays when a monster starts approaching, not when it winds up.
-- A monster keeps the attack it chose when it engaged, even if you move far away.
-- The playtest bot never uses the Lance, so its balance is not measured.
-- `--capture` does not create the output directory.
-- The music volume is still stored under the older name `ambient`.
+- Navigation is flat: enemies reach the top of platforms only by walking at you.
 
 ## Questions for the designer
 

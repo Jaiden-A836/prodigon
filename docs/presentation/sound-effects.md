@@ -110,7 +110,7 @@ with `try_lock` every 128 frames, so it never blocks.
 |---|---|
 | Master | everything |
 | SFX / Combat | effects |
-| Music | the soundtrack (saved as `ambient` in settings) |
+| Music | the soundtrack (saved as `music` in settings) |
 | Mute | everything |
 
 ## Listening without playing

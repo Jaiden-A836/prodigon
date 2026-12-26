@@ -52,6 +52,8 @@ A stagger cancels the current phase and sends the enemy into recovery.
 | Boiler shove | Same | Same | Never |
 | Sliding into it | While approaching or attacking | No effect | No effect |
 
+Pausing or losing the run freezes monsters, gore and effects in place.
+
 ## Bash
 
 | Property | Value |

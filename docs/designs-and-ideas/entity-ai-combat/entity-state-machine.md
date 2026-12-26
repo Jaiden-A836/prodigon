@@ -77,6 +77,5 @@ States are Idle, Approach, Execution, Recovery and Cooldown, as drawn in
 [monsters](../../game/monsters.md#state-machine).
 
 - Added: hit reactions (flinch), stagger from bash, shove and slide, and gibbing.
-- The attack is chosen when the enemy engages and is not re-picked.
-- The wind-up event is sent when the approach begins, so its cue can lead the
-  attack by some distance. See [open items](../roadmap.md#known-gaps).
+- The attack follows the distance while approaching and locks when the wind-up
+  starts, which is also when its cue sounds.

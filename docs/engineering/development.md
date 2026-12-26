@@ -50,7 +50,7 @@ An unknown argument prints the usage line and exits with an error.
 
 ## Screenshots
 
-Create the directory first; `--capture` does not create it.
+The directory is created if it does not exist.
 
 ```bash
 mkdir -p .ai/tmp/shots && cargo run -- --capture .ai/tmp/shots
@@ -104,7 +104,7 @@ a warning, and defaults are used.
 | V-Sync, vertex jitter | On |
 | Sensitivity | 1.25 |
 
-The music volume is stored as `ambient`. The resolution applies in windowed mode
+The music volume is stored as `music` (older files using `ambient` still load). The resolution applies in windowed mode
 only.
 
 ## Troubleshooting

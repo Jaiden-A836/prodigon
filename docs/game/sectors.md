@@ -78,6 +78,8 @@ the sector is cleared.
 | Atmospheric Venting | Every 8.5 s, three floor vents flood a 3 m circle: 0.8 s warning, then 2.5 s at 6 damage per second |
 | Blackout | The hall loses most of its light (visual only) |
 
+Anchors spawn at a post at least 6 m from you when one is free.
+
 ## Terminal
 
 Once the sector is cleared, walk to the terminal on the far wall and press

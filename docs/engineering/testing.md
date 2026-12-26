@@ -13,7 +13,8 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 ```
 
-There are 23 tests and one ignored report.
+There are 26 tests and one ignored report. The newest cover a body shoved into a
+wall, every screen's music, and the fight's level across pause and death.
 
 ## Simulation tests
 
@@ -55,7 +56,7 @@ These run the real schedule with no window.
 `crates/prodigon-sim/src/playtest.rs` plays the simulation through its ordinary
 input. It aims at the nearest visible enemy, fires the Riveter or Boiler by
 range, bashes, throws grenades, routes toward enemies it cannot see and uses the
-terminal when a sector is clear. It does not use the Lance.
+terminal when a sector is clear. It switches to the Lance for targets farther than 16 m.
 
 `a_bot_can_clear_every_arena` runs seeds 1 to 3 with the bot immortal. Each must
 reach sector 5 without going 45 seconds with no kill while a fight is on, which

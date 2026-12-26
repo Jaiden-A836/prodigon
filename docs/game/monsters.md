@@ -47,7 +47,8 @@ stateDiagram-v2
 
 - An enemy engages only if its wave's gate is open. Duelists and spitters also
   need line of sight.
-- The attack is chosen when the enemy engages, from the distance at that moment.
+- The attack follows the distance while approaching and locks when the wind-up
+  starts, which is also when its sound plays.
 - Wind-up only starts inside commit range, and continues once started.
 - Without line of sight, an approaching enemy follows the navigation field.
 
