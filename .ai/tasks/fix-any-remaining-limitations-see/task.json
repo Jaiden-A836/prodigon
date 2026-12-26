@@ -2,7 +2,7 @@
  "slug": "fix-any-remaining-limitations-see",
  "title": "Fix any remaining limitations you see in this",
  "goal": "fix any remaining limitations you see in this project (the next step is grealty debugging it, polishing it, etc)\n\n\n\nFeatures I want you to add afterwards:\nenhancing music; add seperate music for the game... the sound track is dynamic and good but I need serpate music for death, main menu, paused menu, etc you get the idea",
- "status": "active",
+ "status": "done",
  "created": 1798295611.676548,
  "source": "prompt",
  "next_id": 5,
@@ -10,7 +10,7 @@
   {
    "id": 1,
    "text": "Fix the known limitations (wind-up cue, attack re-pick, bot Lance, capture dir, music setting name)",
-   "state": "todo",
+   "state": "done",
    "draft": false,
    "checks": {},
    "result": null
@@ -18,7 +18,7 @@
   {
    "id": 2,
    "text": "Hunt for further bugs and fix them",
-   "state": "todo",
+   "state": "done",
    "draft": false,
    "checks": {},
    "result": null
@@ -26,7 +26,7 @@
   {
    "id": 3,
    "text": "Add separate music per screen",
-   "state": "todo",
+   "state": "done",
    "draft": false,
    "checks": {},
    "result": null
@@ -34,7 +34,7 @@
   {
    "id": 4,
    "text": "Verify and update docs",
-   "state": "todo",
+   "state": "done",
    "draft": false,
    "checks": {},
    "result": null
@@ -45,9 +45,13 @@
   {
    "at": 1798295768.5388741,
    "text": "prompt: <agent-message from=\"ab6c4ccfa506a3b68\"> [Subagent hand-back] The text below is the final report of a subagent this session delegated to. It"
+  },
+  {
+   "at": 1798295773.355573,
+   "text": "prompt: <agent-message from=\"ad2fd7d17b000531e\"> [Subagent hand-back] The text below is the final report of a subagent this session delegated to. It"
   }
  ],
  "touched": [],
  "start_head": "8950c8c6f5d216c1b04a75a019ac04ff1c43ac1d",
- "updated": 1798295768.539027
+ "updated": 1798295926.201154
 }
