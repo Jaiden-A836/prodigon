@@ -203,8 +203,8 @@ Reuses a single centered panel regardless of whether it is opened from the Main 
 
 What the current game does. The text above is the original intent.
 
-The HUD is now a full-width bottom status bar with health, plating, a reacting
-face, weapon slots and grenade, instead of two corner blocks. Sector, mutator and
+The HUD is now a full-width bottom status bar with health, plating, the Vanguard's
+helmet portrait, weapon slots and grenade, instead of two corner blocks. Sector, mutator and
 score sit in the top corners. The reticle opens when an execution is in bash
 reach. The third audio slider is labelled **Music**. See
 [UI and HUD](../../presentation/ui-and-hud.md).

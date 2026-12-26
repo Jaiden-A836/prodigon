@@ -14,14 +14,14 @@ hard drop shadow, so it stays pixelated at any size.
 ```text
 SECTOR 01                                                    000100
 ARENA NAME                                                   KILLS 4
-MUTATOR: ...               banner / objective
+                           banner / objective     MUTATOR: ...
 
                                   -+-
                                x4 CHAIN
 
 ┌──────────────────────────────────────────────────────────────────────┐
-│ [shield] ▮▮▮▮▮▮▮▮▮▮                  [1] [2] [3]   GRENADE           │
-│ [cross]  ▮▮▮▮▮▮▮▮▮▮▮▮  100  (face)    weapons       READY            │
+│ PLATING ▮▮▮▮▮▮▮▮▮▮                   [1*] [2] [3]   GRENADE          │
+│ HEALTH  ▮▮▮▮▮▮▮▮▮▮▮▮  100  (helmet)   weapon icons   READY           │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -30,7 +30,7 @@ MUTATOR: ...               banner / objective
 | Plating gauge | 10 segments, copper; pale while regenerating |
 | Health gauge and number | 20 segments; red at 30% or less, sulfur when just healed, with a `+N` |
 | Face | portrait of the player, see below |
-| Weapon slots | selected one in sulfur; bar shows the cooldown of slow weapons |
+| Weapon slots | side view of each weapon; selected one in sulfur and marked `*`; a bar shows the cooldown of slow weapons |
 | Grenade | `READY` or seconds left |
 | Reticle | opens and turns sulfur when a melee execution is in reach |
 | Hit and kill marks | diagonal ticks; kills are red and heavier |
@@ -42,15 +42,19 @@ MUTATOR: ...               banner / objective
 
 ### Face
 
-A 16 x 16 pixel portrait between the gauges and the weapons.
+A 24 x 24 pixel portrait of the Vanguard's sealed helmet between the gauges and
+the weapons, in the steel, rust, leather and olive of the held arms and weapons.
+Two lamps behind the visor stand for the eyes.
 
 | State | Look |
 |---|---|
-| Health above 75 / 50 / 25% / lower | progressively bloodier |
-| Just hurt | eyes shut, mouth open |
-| Recent kill or chain of 3 or more | grin |
-| Overdrive | sulfur eyes and grin |
-| Otherwise | glances around |
+| Health above 75 / 50 / 25% / lower | more visor cracks and blood |
+| Just hurt | lamps narrow and turn red |
+| Recent kill or chain of 3 or more | lamps widen |
+| Overdrive | wide sulfur lamps |
+| Otherwise | lamps drift from side to side |
+
+The health, plating and grenade readouts sit in bolted iron blocks.
 
 The rules behind health, plating and chains are in [combat](../game/combat.md).
 
