@@ -77,3 +77,19 @@ Accent colors exist purely for gameplay utility. They must never break the oppre
 ## Design Rationale (Preserved)
 
 The entire visual system exists to support the combat readability goals of the AI and control systems. High-contrast geometry, clear silhouettes, and limited accent colors ensure that telegraphs, recovery windows, and spatial threats remain legible even when the screen is filled with fodder and particle effects. The same visual language is carried into the Main Menu live camera, the title logo treatments, and the intro sequence.
+
+---
+
+## As Built
+
+What the current game does. The text above is the original intent.
+
+Nearest filtering, affine mapping, vertex jitter and baked vertex light are in,
+rendered to a low-resolution target. Differences from the spec:
+
+- A few short dynamic lights are used for muzzle flashes and explosions, where
+  the spec asks for none.
+- Fire, blood and power use bright accents beyond the two listed, following the
+  [style guide](../../quake-style-guide.md).
+
+Details: [rendering](../../presentation/rendering.md).

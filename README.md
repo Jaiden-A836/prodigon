@@ -54,6 +54,10 @@ danger: sparse when calm, full drums and riffs in a fight.
 The art, animation, combat and audio direction is in
 [docs/quake-style-guide.md](docs/quake-style-guide.md).
 
+## Documentation
+
+See [docs/README.md](docs/README.md).
+
 ## Layout
 
 - `crates/prodigon-sim`: headless, fixed-step game simulation.

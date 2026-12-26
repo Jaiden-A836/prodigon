@@ -106,3 +106,12 @@
 - Total unique assets required beyond existing game content: one Core Relay terminal model/emissive set, one power-conduit emissive animation, and the title logo texture.  
 - Everything else reuses the live player camera, HUD elements, weapon viewmodel, and Main Menu room node.  
 - The Plating lock-in chime is intentionally shared with the in-game regeneration completion sound so the audio identity is consistent from the first second of the experience.
+
+---
+
+## As Built
+
+What the current game does. The text above is the original intent.
+
+Four scenes over 20 seconds, played on the first run of a save; hold a skip
+button for 0.6 s to leave. See [UI and HUD](../../presentation/ui-and-hud.md).

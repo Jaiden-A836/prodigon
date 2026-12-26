@@ -196,3 +196,15 @@ Reuses a single centered panel regardless of whether it is opened from the Main 
 - Hover states should be immediate and high-contrast (bright border + indicator shift).  
 - The Plating bar uses the oxidized-copper accent color for both fill and regeneration feedback.  
 - Reticle expansion on gun-bash range is a subtle, non-distracting cue only.
+
+---
+
+## As Built
+
+What the current game does. The text above is the original intent.
+
+The HUD is now a full-width bottom status bar with health, plating, a reacting
+face, weapon slots and grenade, instead of two corner blocks. Sector, mutator and
+score sit in the top corners. The reticle opens when an execution is in bash
+reach. The third audio slider is labelled **Music**. See
+[UI and HUD](../../presentation/ui-and-hud.md).

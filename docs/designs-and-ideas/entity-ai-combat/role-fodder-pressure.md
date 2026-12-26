@@ -68,3 +68,12 @@ They are the “pressure valve” of every encounter. Their deaths are the prima
 - When multiple fodder are in APPROACH, slight randomization of sprint start times prevents perfect synchronization that looks robotic.  
 - Death animation should be fast and clean so that chip heals feel responsive.  
 - Because Plating regenerates only after a short damage-free window, dense Fodder packs that keep landing chip hits will keep the buffer suppressed—another reason aggressive clearing is rewarded.
+
+---
+
+## As Built
+
+What the current game does. The text above is the original intent.
+
+Two monsters fill this role: the **Gnasher** (bite) and the **Retcher** (three
+slow bolts). Numbers are in [monsters](../../game/monsters.md).

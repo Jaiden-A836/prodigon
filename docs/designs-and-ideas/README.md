@@ -6,34 +6,18 @@
 
 This package contains the fully expanded and reorganized design specifications for *Prodigon*. All original core systems, philosophies, and constraints have been preserved and elaborated. New systems (Regenerating Plating Buffer, Game States & Flow, UI/HUD Layouts, Title & Logo, Intro Sequence) have been integrated with matching depth and consistency.
 
-## Directory Structure (kebab-case, no numeric prefixes)
+## Documents
 
-```
-prodigon-design-docs/
-├── README.md
-├── core-architecture/
-│   └── game-architecture-overview.md
-├── entity-ai-combat/
-│   ├── entity-state-machine.md
-│   ├── role-fodder-pressure.md
-│   ├── role-duelist-precision.md
-│   └── role-anchor-area-denial.md
-├── visual-render/
-│   └── retro-render-pipeline.md
-├── controls-input/
-│   └── control-scheme-and-input-matrix.md
-├── global-systems/
-│   ├── threat-aggro-and-healing-rules.md
-│   └── regenerating-plating-buffer.md
-├── game-flow/
-│   └── game-states-and-flow.md
-├── ui-hud/
-│   └── ui-and-hud-layout.md
-├── branding/
-│   └── title-and-logo-design.md
-└── intro-sequence/
-    └── intro-sequence-spec.md
-```
+| Area | Specs |
+|---|---|
+| Overview | [design overview](overview.md), [roadmap](roadmap.md) |
+| Architecture | [core architecture](core-architecture/game-architecture-overview.md) |
+| Enemies and combat | [state machine](entity-ai-combat/entity-state-machine.md), [fodder](entity-ai-combat/role-fodder-pressure.md), [duelist](entity-ai-combat/role-duelist-precision.md), [anchor](entity-ai-combat/role-anchor-area-denial.md), [combat feel](entity-ai-combat/combat-feel-and-feedback.md), [future enemies](entity-ai-combat/future-enemy-concepts.md) |
+| Weapons | [arsenal](weapons/arsenal-design.md) |
+| Levels | [arena design](level-design/arena-design.md) |
+| Global systems | [threat and healing](global-systems/threat-aggro-and-healing-rules.md), [plating](global-systems/regenerating-plating-buffer.md) |
+| Flow and input | [game states](game-flow/game-states-and-flow.md), [controls](controls-input/control-scheme-and-input-matrix.md) |
+| Look and sound | [render pipeline](visual-render/retro-render-pipeline.md), [UI and HUD](ui-hud/ui-and-hud-layout.md), [intro](intro-sequence/intro-sequence-spec.md), [title and logo](branding/title-and-logo-design.md), [audio](audio/audio-design.md) |
 
 ## Design Pillars (Preserved & Extended)
 
@@ -52,4 +36,6 @@ All directories and files use kebab-case. Role names (Fodder, Duelist, Anchor) r
 
 ## How to Use These Specs
 
-Treat these documents as the source of truth. The short original constraints remain the invariants; the expanded text is the guidance, rationale, edge-case handling, and implementation notes around them.
+These are design intent. Most end with an **As Built** section noting what the
+game does today. The [style guide](../quake-style-guide.md) wins on look, feel
+and sound, and the [reference docs](../README.md) describe the code.

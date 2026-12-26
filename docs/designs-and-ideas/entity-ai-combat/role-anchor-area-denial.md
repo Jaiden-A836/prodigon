@@ -71,3 +71,12 @@ They are the “terrain” of an encounter. Removing an Anchor is a high-value o
 - Visual silhouette and audio should make an Anchor unmistakable even at distance.  
 - When multiple Anchors exist, their sectors should be designed so that the player cannot simply stand in a safe pocket forever; pressure from Fodder and Duelists forces movement between denial zones.  
 - Anchor executions are one of the two sources of major burst healing.
+
+---
+
+## As Built
+
+What the current game does. The text above is the original intent.
+
+The **Hulk** holds a post and uses a jumpable shockwave or a line of hazard
+patches. See [monsters](../../game/monsters.md#hulk-anchor).

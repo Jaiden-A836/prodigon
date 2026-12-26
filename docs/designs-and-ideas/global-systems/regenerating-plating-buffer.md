@@ -61,3 +61,13 @@ See the In-Game HUD wireframe in `ui-hud/ui-and-hud-layout.md` for exact placeme
 ## 6. Rationale Summary
 
 The Plating buffer exists so that a single stray Fodder bite or a late dodge on a Duelist projectile does not immediately punish the player with permanent health loss. At the same time, it is deliberately too thin and too easily suppressed to become a crutch. The only reliable way to stay alive remains the same as the original design: keep moving, keep killing, and collect the chip and burst heals that the combat system already provides.
+
+---
+
+## As Built
+
+What the current game does. The text above is the original intent.
+
+Plating is 25 against 100 health, refills after 3.5 s without damage and fills in
+0.8 s. All damage, including your own blasts and floor hazards, passes through
+it. See [combat](../../game/combat.md#health-and-plating).

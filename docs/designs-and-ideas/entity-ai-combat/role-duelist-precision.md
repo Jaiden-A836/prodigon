@@ -70,3 +70,12 @@ They are the “skill check” of an encounter. Successfully reading and punishi
 - If the player closes the gap aggressively, the Duelist may transition into a defensive gap-closer of its own, but still through the same three-phase cycle.  
 - Audio design is critical: the wind-up sound should be distinct and priority-mixed so it cuts through dense Fodder noise.  
 - A Duelist kill is one of the two sources of major burst healing; the other is Anchor execution.
+
+---
+
+## As Built
+
+What the current game does. The text above is the original intent.
+
+The **Warden** orbits and either fires one fast bolt or lunges. Its recovery is
+the main punish window. See [monsters](../../game/monsters.md#warden-duelist).

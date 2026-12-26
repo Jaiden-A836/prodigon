@@ -100,3 +100,40 @@ From id's published source and public write-ups, to guide tuning only: monster
 animations run 3 to 17 frames at 10 frames per second; muzzle lights last 0.1 s;
 explosions throw about 1000 particles for half a second to a second; view roll
 tops out at 2 degrees.
+
+## What Quake did
+
+Background for judging new work. These describe the original game; they are not
+assets to copy.
+
+| Area | What the original did | What we take from it |
+|---|---|---|
+| Image | software renderer at low resolution, one 256-colour palette | few colours, hard pixels, stepped shading |
+| World | heavy stone, metal and wood blocks, lit by baked light maps | thick architecture and strong light contrast |
+| Themes | military bases, castles and runic halls with a cosmic-horror mood | industry gone rotten, something wrong underneath |
+| Models | low polygon, textured, animated frame by frame at 10 Hz | angular shapes and snappy poses |
+| Effects | coloured square particles for blood, sparks, smoke and blasts | chunky particles, not soft sprites |
+| Music | dark ambient soundtrack by Trent Reznor and Nine Inch Nails | mood and texture over melody |
+| Interface | bottom status bar with a reacting face | information you read at a glance |
+| Play | fast movement, distinct monsters, weapons that feel heavy | speed, clarity and weight |
+
+### What its monsters teach
+
+| Idea | How it shows |
+|---|---|
+| One silhouette, one behaviour | you know the threat from its outline |
+| Mix of ranges | a charger, a lobber and a tank in one room forces movement |
+| A voice for each | monsters are heard before they are seen |
+| Messy endings | strong hits tear bodies apart and leave them on the floor |
+
+## Checking a change
+
+Before calling visual or audio work done:
+
+1. Capture screenshots and look at them at full size and at thumbnail size. See
+   [development](engineering/development.md).
+2. Is every enemy recognisable by outline alone?
+3. Can a wind-up be seen and heard with four enemies on screen?
+4. Do new colours fit the palette, with accents only for danger and power?
+5. Render the audio and listen: no constant tone, no clipping, no bare beeps.
+6. Is anything copied from another game? It must not be.

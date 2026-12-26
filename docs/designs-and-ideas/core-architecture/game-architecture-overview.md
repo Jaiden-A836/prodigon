@@ -63,3 +63,14 @@ A passive regenerating Plating buffer exists only as a thin safety net against s
 ## 7. Flow & Friction Philosophy (New Integration)
 
 State transitions (Main Menu → In-Game → Paused → Settings → Game Over) must be immediate. No heavy loading screens, lengthy animations, or duplicated option screens. Full state machine and transition rules live in `game-flow/game-states-and-flow.md`.
+
+---
+
+## As Built
+
+What the current game does. The text above is the original intent.
+
+- Simulation and presentation are separate crates; see [architecture](../../engineering/architecture.md).
+- Enemies run one state machine; targeting uses range, line of sight and wave gates only.
+- Every attack keeps its wind-up, execution and recovery.
+- Survivability is as described: heal by killing, thin self-refilling plating.

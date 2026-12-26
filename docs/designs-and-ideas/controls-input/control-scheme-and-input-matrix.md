@@ -73,3 +73,14 @@ Weapons are distinct tools with different optimal ranges and recovery profiles. 
 - Slide can be used both for profile reduction and as a short-distance repositioning tool.  
 - The absence of reload is intentional: it removes a common interruption and keeps focus on spatial decision-making.  
 - Hold-to-skip on the intro sequence reuses Space / Left Click / Left Shift so the same physical keys remain consistent.
+
+---
+
+## As Built
+
+What the current game does. The text above is the original intent.
+
+Every binding in the tables is the default, and all but Pause can be rebound.
+Secondary fire depends on the weapon, and E and F also move barrels. See
+[controls](../../game/overview.md#controls) and
+[weapons](../../game/weapons.md).

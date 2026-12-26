@@ -107,3 +107,12 @@ Each ASCII density tier represents how the final pixel/bitmap texture should be 
 - **Main Menu Placement:** Anchored above the left-aligned button stack, allowing the live 3D camera pan to remain unobstructed on the right half of the screen.  
 - **Intro Usage (Optional):** Slam the title onto a black screen paired with a single heavy metallic impact sound before crossfading directly into the live Main Menu camera.  
 - **Recommended Primary:** Variant A or Variant D for maximum Quake-era weight and readability against the live industrial background.
+
+---
+
+## As Built
+
+What the current game does. The text above is the original intent.
+
+The title is drawn in code as a bitmap logo in the menus and intro. See
+[UI and HUD](../../presentation/ui-and-hud.md).

@@ -74,3 +74,13 @@ Game Over ──(Main Menu / Escape)──────────► Main Menu
 - The intro sequence (see intro-sequence docs) plays only on a true New Game / first launch of a save. All Restart and Retry paths skip the intro and go straight into gameplay.  
 - Settings changes that affect rendering (Vertex Jitter, FOV, resolution, etc.) are applied immediately on “Apply / OK” and persist across sessions.  
 - No state ever runs combat simulation in the background while a menu is open.
+
+---
+
+## As Built
+
+What the current game does. The text above is the original intent.
+
+All the states exist, plus a separate Intro screen. Losing window focus also
+pauses. Game over shows kills, sector reached and cause of death, and ignores
+input for 0.8 s. See [overview](../../game/overview.md#screens).

@@ -66,3 +66,17 @@ This is the mechanical foundation of the “telegraph → punish” gameplay loo
 
 - Damage dealt during EXECUTION hits the player’s Plating buffer first (see regenerating-plating-buffer.md).  
 - Kill credit for chip/burst heals is awarded only on confirmed death, never during the Recovery or Cooldown states of the dying entity.
+
+---
+
+## As Built
+
+What the current game does. The text above is the original intent.
+
+States are Idle, Approach, Execution, Recovery and Cooldown, as drawn in
+[monsters](../../game/monsters.md#state-machine).
+
+- Added: hit reactions (flinch), stagger from bash, shove and slide, and gibbing.
+- The attack is chosen when the enemy engages and is not re-picked.
+- The wind-up event is sent when the approach begins, so its cue can lead the
+  attack by some distance. See [open items](../roadmap.md#known-gaps).

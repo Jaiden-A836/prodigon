@@ -64,3 +64,15 @@ Individual entities never override or negotiate these signals. The deterministic
 - Kill heals (chip or burst) restore base Health only.  
 - Plating regenerates solely from a damage-free timer (see regenerating-plating-buffer.md).  
 This separation keeps the aggression reward loop clean and prevents Plating from becoming a second health pool that players try to “play around.”
+
+---
+
+## As Built
+
+What the current game does. The text above is the original intent.
+
+- Kills heal 5 (fodder), 30 (duelist) and 40 (anchor). Plating is never healed.
+- No aggro table. Later sectors multiply damage taken by a threat factor; see
+  [difficulty scaling](../../game/sectors.md#difficulty-scaling).
+- Added on top: kill chains and overdrive.
+  See [combat](../../game/combat.md#chain-and-overdrive).
