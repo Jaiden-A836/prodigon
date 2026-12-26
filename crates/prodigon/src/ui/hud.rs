@@ -185,7 +185,7 @@ pub(super) fn boot(painter: &Painter, full: Rect) {
         1.0,
         copper,
     );
-    let frame = Rect::from_center_size(bar.center() + Vec2::Y * 3.0, Vec2::splat(64.0));
+    let frame = Rect::from_center_size(bar.center() + Vec2::Y * 3.0, Vec2::splat(72.0));
     face::draw(painter, frame, face::Mood::default());
 }
 
@@ -246,16 +246,6 @@ fn corners(painter: &Painter, full: Rect, director: &Director, arena: &Arena, st
         widgets::color(palette::SLATE_LIGHT),
         arena.name,
     );
-    if let Some(mutator) = director.mutator {
-        widgets::text(
-            painter,
-            left + Vec2::new(0.0, 50.0),
-            Align2::LEFT_TOP,
-            14.0,
-            widgets::color(palette::SULFUR),
-            format!("MUTATOR: {}", mutator.name()),
-        );
-    }
     let right = Pos2::new(full.right() - 24.0, full.top() + 20.0);
     widgets::text(
         painter,
@@ -273,6 +263,16 @@ fn corners(painter: &Painter, full: Rect, director: &Director, arena: &Arena, st
         widgets::color(palette::SLATE_LIGHT),
         format!("KILLS {}", stats.kills),
     );
+    if let Some(mutator) = director.mutator {
+        widgets::text(
+            painter,
+            right + Vec2::new(0.0, 52.0),
+            Align2::RIGHT_TOP,
+            14.0,
+            widgets::color(palette::SULFUR),
+            format!("MUTATOR: {}", mutator.name()),
+        );
+    }
 }
 
 /// The pitted iron strip the readouts are bolted to.
@@ -308,6 +308,66 @@ fn plate(painter: &Painter, bar: Rect) {
         0.0,
         widgets::color(palette::BLACK),
     );
+}
+
+/// A recessed iron block with a rivet in each corner, holding one readout.
+fn block(painter: &Painter, rect: Rect) {
+    painter.rect_filled(rect, 0.0, widgets::color(palette::IRON));
+    widgets::bevel(
+        painter,
+        rect,
+        widgets::color(palette::BLACK),
+        widgets::color([122, 88, 58]),
+        3.0,
+    );
+    let inner = rect.shrink(6.0);
+    for corner in [
+        inner.left_top(),
+        inner.right_top(),
+        inner.left_bottom(),
+        inner.right_bottom(),
+    ] {
+        painter.rect_filled(
+            Rect::from_center_size(corner, Vec2::splat(5.0)),
+            0.0,
+            widgets::color(palette::SLATE_DARK),
+        );
+        painter.rect_filled(
+            Rect::from_min_size(corner - Vec2::splat(2.0), Vec2::splat(2.0)),
+            0.0,
+            widgets::color(palette::SLATE_LIGHT),
+        );
+    }
+}
+
+/// The weapons seen side on, muzzle to the right: `#` metal, `+` its trim.
+fn icon(weapon: Weapon) -> [&'static str; 6] {
+    match weapon {
+        Weapon::Riveter => [
+            "....++++........",
+            "....++++........",
+            ".##############.",
+            "##############..",
+            ".###..##........",
+            "###.............",
+        ],
+        Weapon::Boiler => [
+            "................",
+            "################",
+            "############....",
+            "######++++++....",
+            "###...++++......",
+            "##..............",
+        ],
+        Weapon::Lance => [
+            "................",
+            "...+..+..+..+...",
+            "################",
+            "##++#++#++#++#..",
+            "####..##........",
+            "###.............",
+        ],
+    }
 }
 
 /// A shield for plating or a cross for health.
@@ -349,13 +409,30 @@ fn survivability(painter: &Painter, bar: Rect, player: &Player, feedback: &Feedb
     };
     let middle = bar.center().x;
     let gauges = middle - 420.0;
-    emblem(painter, Pos2::new(gauges, bar.top() + 30.0), true, copper);
-    emblem(painter, Pos2::new(gauges, bar.top() + 62.0), false, health);
+    block(
+        painter,
+        Rect::from_min_max(
+            Pos2::new(gauges - 28.0, bar.top() + 12.0),
+            Pos2::new(middle - 48.0, bar.bottom() - 6.0),
+        ),
+    );
+    for (label, y, tint) in [("PLATING", 16.0, copper), ("HEALTH", 45.0, health)] {
+        widgets::text(
+            painter,
+            Pos2::new(gauges + 20.0, bar.top() + y),
+            Align2::LEFT_TOP,
+            13.0,
+            tint,
+            label,
+        );
+    }
+    emblem(painter, Pos2::new(gauges, bar.top() + 32.0), true, copper);
+    emblem(painter, Pos2::new(gauges, bar.top() + 66.0), false, health);
     widgets::gauge(
         painter,
         Rect::from_min_size(
-            Pos2::new(gauges + 20.0, bar.top() + 23.0),
-            Vec2::new(200.0, 14.0),
+            Pos2::new(gauges + 20.0, bar.top() + 30.0),
+            Vec2::new(200.0, 11.0),
         ),
         10,
         vitals.plating / pt::PLATING,
@@ -364,14 +441,14 @@ fn survivability(painter: &Painter, bar: Rect, player: &Player, feedback: &Feedb
     widgets::gauge(
         painter,
         Rect::from_min_size(
-            Pos2::new(gauges + 20.0, bar.top() + 52.0),
-            Vec2::new(200.0, 22.0),
+            Pos2::new(gauges + 20.0, bar.top() + 57.0),
+            Vec2::new(200.0, 19.0),
         ),
         20,
         vitals.health / pt::HEALTH,
         health,
     );
-    let number = Pos2::new(middle - 52.0, bar.center().y + 4.0);
+    let number = Pos2::new(middle - 58.0, bar.center().y + 8.0);
     widgets::text(
         painter,
         number,
@@ -402,7 +479,7 @@ fn portrait(
     feel: &Feel,
     feedback: &Feedback,
 ) {
-    let frame = Rect::from_center_size(bar.center() + Vec2::Y * 3.0, Vec2::splat(72.0));
+    let frame = Rect::from_center_size(bar.center() + Vec2::Y * 3.0, Vec2::splat(80.0));
     let fraction = player.vitals.health / pt::HEALTH;
     let mood = face::Mood {
         wounds: match fraction {
@@ -443,28 +520,50 @@ fn arsenal(painter: &Painter, bar: Rect, arsenal: &Arsenal) {
             palette::SLATE_DARK
         });
         widgets::bevel(painter, slot, edge, edge, 2.0);
+        let tint = widgets::color(if active {
+            palette::BONE
+        } else {
+            palette::SLATE
+        });
+        let trim = widgets::color(if active {
+            palette::SULFUR
+        } else {
+            palette::SLATE_DARK
+        });
+        let number = if active {
+            format!("{}*", i + 1)
+        } else {
+            format!("{}", i + 1)
+        };
         widgets::text(
             painter,
-            slot.center_top() + Vec2::Y * 19.0,
-            Align2::CENTER_CENTER,
-            24.0,
-            widgets::color(if active {
-                palette::SULFUR
-            } else {
-                palette::SLATE
-            }),
-            i + 1,
+            slot.left_top() + Vec2::new(7.0, 6.0),
+            Align2::LEFT_TOP,
+            14.0,
+            tint,
+            number,
         );
+        for (y, row) in (0u8..).zip(icon(weapon)) {
+            for (x, letter) in (0u8..).zip(row.chars()) {
+                if letter == '.' {
+                    continue;
+                }
+                let at = slot.left_top()
+                    + Vec2::new(29.0, 8.0)
+                    + Vec2::new(f32::from(x), f32::from(y)) * 3.5;
+                painter.rect_filled(
+                    Rect::from_min_size(at, Vec2::splat(4.0)),
+                    0.0,
+                    if letter == '+' { trim } else { tint },
+                );
+            }
+        }
         widgets::text(
             painter,
-            slot.center_top() + Vec2::Y * 42.0,
+            slot.center_top() + Vec2::Y * 43.0,
             Align2::CENTER_CENTER,
             13.0,
-            widgets::color(if active {
-                palette::BONE
-            } else {
-                palette::SLATE
-            }),
+            tint,
             weapon.spec().name,
         );
         // Recovery of the weapon, shown as a shrinking strip.
@@ -477,7 +576,11 @@ fn arsenal(painter: &Painter, bar: Rect, arsenal: &Arsenal) {
             );
         }
     }
-    let centre = Pos2::new(start.x + 360.0, bar.center().y + 3.0);
+    let centre = Pos2::new(start.x + 346.0, bar.center().y + 3.0);
+    block(
+        painter,
+        Rect::from_center_size(centre, Vec2::new(96.0, 68.0)),
+    );
     let ready = arsenal.grenade <= 0.0;
     let tint = widgets::color(if ready {
         palette::SULFUR
