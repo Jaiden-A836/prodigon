@@ -9,7 +9,7 @@ use crate::{
     arena::Arena,
     enemy::{AiState, Body, Enemy, Role},
     events::SimEvent,
-    hazards::{Bolt, Grenade, Hazard, HazardKind, Wave},
+    hazards::{Barrel, Bolt, Grenade, Hazard, HazardKind, Wave},
     input::PlayerInput,
     nav::NavField,
     player::Player,
@@ -57,7 +57,7 @@ pub struct Director {
     pub mutator: Option<Mutator>,
     /// The terminal is live and the sector holds no enemies.
     pub cleared: bool,
-    gates: [bool; 2],
+    gates: [bool; WAVES],
     queue: VecDeque<Spawn>,
     spawn_timer: f32,
     vent_timer: f32,
@@ -66,7 +66,7 @@ pub struct Director {
 
 impl Director {
     pub fn new(sector: u32, rng: &mut SimRng) -> Self {
-        let mutator = (sector >= 3).then(|| {
+        let mutator = (sector >= 2).then(|| {
             if rng.0.bool() {
                 Mutator::AtmosphericVenting
             } else {
@@ -77,7 +77,7 @@ impl Director {
             sector,
             mutator,
             cleared: false,
-            gates: [true, false],
+            gates: [true, false, false],
             queue: composition(sector).into(),
             spawn_timer: 0.5,
             vent_timer: 0.0,
@@ -96,24 +96,41 @@ impl Director {
     }
 }
 
-/// Two waves: the first behind gate 0, the second behind gate 1.
+/// Damage multiplier of a sector, so that later sectors stay dangerous.
+pub fn threat(sector: u32) -> f32 {
+    (1.0 + 0.12 * sector.saturating_sub(1) as f32).min(2.4)
+}
+
+/// Waves per sector.
+pub const WAVES: usize = 3;
+
+/// Three waves; the last arrives from behind.
 pub fn composition(sector: u32) -> Vec<Spawn> {
     let s = sector.max(1);
+    let fodder = (5 + s).min(12);
+    let spitters = (1 + s / 2).min(5);
+    let duelists = (1 + s / 2).min(5);
+    let anchors = (s / 2).min(3);
+    let waves: [[u32; 4]; WAVES] = [
+        [fodder + 1, if s >= 2 { spitters } else { 0 }, 0, 0],
+        [
+            fodder,
+            spitters.max(2),
+            if s >= 2 { duelists / 2 + 1 } else { 0 },
+            anchors / 2,
+        ],
+        [fodder, spitters - 1, duelists, anchors - anchors / 2],
+    ];
     let mut out = Vec::new();
-    let mut add = |count: u32, role, ranged, gate| {
-        out.extend((0..count).map(|_| Spawn { role, ranged, gate }));
-    };
-    let fodder = (4 + s * 2).min(20);
-    let spitters = (s / 2).min(6);
-    let duelists = if s >= 2 { (1 + (s - 2) / 2).min(4) } else { 0 };
-    let anchors = if s >= 3 { (1 + (s - 3) / 3).min(3) } else { 0 };
-    add(fodder / 2, Role::Fodder, false, 0);
-    add(spitters / 2, Role::Fodder, true, 0);
-    add(duelists / 2, Role::Duelist, false, 0);
-    add(anchors, Role::Anchor, false, 1);
-    add(fodder - fodder / 2, Role::Fodder, false, 1);
-    add(spitters - spitters / 2, Role::Fodder, true, 1);
-    add(duelists - duelists / 2, Role::Duelist, false, 1);
+    for (gate, [bite, spit, duel, anchor]) in waves.into_iter().enumerate() {
+        let mut add = |count: u32, role, ranged| {
+            out.extend((0..count).map(|_| Spawn { role, ranged, gate }));
+        };
+        add(anchor, Role::Anchor, false);
+        add(duel, Role::Duelist, false);
+        add(bite, Role::Fodder, false);
+        add(spit, Role::Fodder, true);
+    }
     out
 }
 
@@ -128,12 +145,14 @@ pub fn run(
     mut events: MessageWriter<SimEvent>,
 ) {
     let director = &mut *director;
+    let living = enemies.iter().filter(|e| !e.dead).count();
     director.spawn_timer -= DT;
     let next_open = director
         .queue
         .front()
         .is_some_and(|s| director.gate_open(s.gate));
     if next_open
+        && living < MAX_ALIVE
         && director.spawn_timer <= 0.0
         && let Some(spawn) = director.queue.pop_front()
     {
@@ -142,7 +161,7 @@ pub fn run(
         let pos = if spawn.role == Role::Anchor {
             arena.anchor_posts[director.spawned as usize % arena.anchor_posts.len()]
         } else {
-            let points = &arena.gates[spawn.gate];
+            let points = &arena.gates[spawn.gate.min(arena.gates.len() - 1)];
             // Stay clear of the player: use the farthest of two candidates.
             let a = points[rng.0.usize(..points.len())];
             let b = points[rng.0.usize(..points.len())];
@@ -153,20 +172,31 @@ pub fn run(
             }
         };
         // Staggered starts keep a pack from moving in lockstep.
-        let delay = 0.4 + rng.0.f32() * 0.5;
-        commands.spawn((
-            Enemy::new(spawn.role, spawn.ranged, spawn.gate, pos, delay),
-            Body::new(spawn.role, pos),
-        ));
+        let delay = 0.6 + rng.0.f32() * 0.5;
+        let entity = commands
+            .spawn((
+                Enemy::new(spawn.role, spawn.ranged, spawn.gate, pos, delay),
+                Body::new(spawn.role, pos),
+            ))
+            .id();
+        events.write(SimEvent::EnemySpawned {
+            entity,
+            role: spawn.role,
+            pos,
+        });
     }
 
-    let living = enemies.iter().filter(|e| !e.dead).count();
-    let first_wave_done =
-        living == 0 && director.spawned > 0 && director.queue.front().is_none_or(|s| s.gate != 0);
-    if first_wave_done && !director.gate_open(1) && !director.queue.is_empty() {
-        director.gates[1] = true;
-        director.spawn_timer = 1.0;
-        events.write(SimEvent::GateOpened);
+    // The next wave arrives once the current one is nearly spent.
+    let waiting = director.queue.front().map(|s| s.gate);
+    if let Some(wave) = waiting
+        && director.spawned > 0
+        && !director.gate_open(wave)
+        && director.gate_open(wave.saturating_sub(1))
+        && living <= WAVE_OVERLAP
+    {
+        director.gates[wave] = true;
+        director.spawn_timer = 1.2;
+        events.write(SimEvent::GateOpened { wave });
     }
     if living == 0 && director.queue.is_empty() && director.spawned > 0 && !director.cleared {
         director.cleared = true;
@@ -224,7 +254,16 @@ pub fn interact(
     mut nav: ResMut<NavField>,
     mut player: ResMut<Player>,
     mut rng: ResMut<SimRng>,
-    leftovers: Query<Entity, Or<(With<Bolt>, With<Grenade>, With<Hazard>, With<Wave>)>>,
+    leftovers: Query<
+        Entity,
+        Or<(
+            With<Bolt>,
+            With<Grenade>,
+            With<Hazard>,
+            With<Wave>,
+            With<Barrel>,
+        )>,
+    >,
     mut events: MessageWriter<SimEvent>,
 ) {
     if !(director.cleared && input.pressed(|b| b.interact) && terminal_in_reach(&arena, &player)) {
@@ -237,8 +276,12 @@ pub fn interact(
     player.pos = arena.player_start;
     player.previous_pos = player.pos;
     player.velocity = Vec3::ZERO;
+    player.threat = threat(sector);
     for entity in &leftovers {
         commands.entity(entity).despawn();
+    }
+    for &pos in &arena.barrels {
+        commands.spawn(Barrel::new(pos));
     }
     events.write(SimEvent::SectorStarted { sector });
 }

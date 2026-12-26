@@ -29,7 +29,7 @@ fn step(app: &mut App, ticks: u32) {
 fn spawn(app: &mut App, role: Role, distance: f32) -> Entity {
     let world = app.world_mut();
     // Hold the director's own spawns back.
-    for gate in 0..2 {
+    for gate in 0..3 {
         world.write_message(DirectorSignal::SetGate { gate, open: false });
     }
     let pos = world.resource::<Player>().pos + Vec3::NEG_Z * distance;

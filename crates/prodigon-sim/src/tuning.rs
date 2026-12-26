@@ -20,14 +20,14 @@ pub mod player {
     /// Eye offset below the top of the body.
     pub const EYE_DROP: f32 = 0.18;
 
-    pub const WALK: f32 = 6.0;
-    pub const SPRINT: f32 = 9.5;
+    pub const WALK: f32 = 7.6;
+    pub const SPRINT: f32 = 10.8;
     pub const CROUCH: f32 = 3.2;
-    pub const SLIDE: f32 = 13.0;
+    pub const SLIDE: f32 = 14.5;
     pub const SLIDE_TIME: f32 = 0.7;
     pub const GROUND_ACCEL: f32 = 90.0;
-    pub const AIR_ACCEL: f32 = 18.0;
-    pub const JUMP_SPEED: f32 = 7.0;
+    pub const AIR_ACCEL: f32 = 30.0;
+    pub const JUMP_SPEED: f32 = 7.4;
     pub const GRAVITY: f32 = 20.0;
     pub const STEP_HEIGHT: f32 = 0.45;
     pub const PITCH_LIMIT: f32 = 1.54;
@@ -44,12 +44,45 @@ pub mod melee {
 }
 
 pub mod grenade {
-    pub const COOLDOWN: f32 = 8.0;
+    pub const COOLDOWN: f32 = 5.0;
     pub const FUSE: f32 = 1.4;
     pub const SPEED: f32 = 18.0;
     pub const LIFT: f32 = 4.0;
-    pub const RADIUS: f32 = 6.0;
-    pub const DAMAGE: f32 = 120.0;
+    pub const RADIUS: f32 = 6.5;
+    pub const DAMAGE: f32 = 150.0;
+}
+
+pub mod blast {
+    /// Share of a blast that hurts the player who is caught in it.
+    pub const SELF_DAMAGE: f32 = 0.2;
+    /// Velocity a point-blank blast adds to whoever it throws.
+    pub const PUSH: f32 = 13.0;
+}
+
+pub mod barrel {
+    pub const HEALTH: f32 = 20.0;
+    pub const RADIUS: f32 = 0.45;
+    pub const HEIGHT: f32 = 1.2;
+    pub const BLAST: f32 = 5.0;
+    pub const DAMAGE: f32 = 110.0;
+    /// Rolling speed after a shove.
+    pub const SHOVE: f32 = 15.0;
+    /// Delay before a damaged barrel goes off, so that chains ripple.
+    pub const FUSE: f32 = 0.12;
+}
+
+pub mod chain {
+    /// Seconds a kill keeps the chain alive.
+    pub const WINDOW: f32 = 4.0;
+    /// Chain length that starts overdrive.
+    pub const OVERDRIVE: u32 = 5;
+    /// Weapon cooldown multiplier during overdrive.
+    pub const HASTE: f32 = 0.7;
+}
+
+pub mod slag {
+    /// Damage per second of standing in a slag pool.
+    pub const DPS: f32 = 16.0;
 }
 
 pub mod heal {
@@ -60,7 +93,11 @@ pub mod heal {
 
 pub mod director {
     /// Seconds between two spawns of the same wave.
-    pub const SPAWN_INTERVAL: f32 = 0.35;
+    pub const SPAWN_INTERVAL: f32 = 0.22;
+    /// The next wave arrives once this few of the current one are left.
+    pub const WAVE_OVERLAP: usize = 2;
+    /// Most enemies alive at once.
+    pub const MAX_ALIVE: usize = 16;
     /// Venting cycle: seconds off, then seconds on.
     pub const VENT_OFF: f32 = 6.0;
     pub const VENT_ON: f32 = 2.5;

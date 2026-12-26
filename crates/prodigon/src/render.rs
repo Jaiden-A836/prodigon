@@ -1,7 +1,12 @@
 //! Retro rendering. Reads simulation data and never writes it.
 
 pub mod actors;
+pub mod fx;
 pub mod geometry;
+pub mod guns;
+pub mod model;
+pub mod monsters;
+pub mod skins;
 pub mod textures;
 pub mod viewmodel;
 pub mod world;
@@ -9,7 +14,7 @@ pub mod world;
 use bevy::{
     asset::{embedded_asset, embedded_path},
     camera::RenderTarget,
-    core_pipeline::tonemapping::Tonemapping,
+    core_pipeline::tonemapping::{DebandDither, Tonemapping},
     mesh::MeshVertexBufferLayoutRef,
     pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin},
     prelude::*,
@@ -33,7 +38,7 @@ use crate::{
 };
 
 /// Height of the low resolution 3D image.
-const SCENE_HEIGHT: u32 = 360;
+const SCENE_HEIGHT: u32 = 300;
 
 /// Per-material values the retro shader reads.
 #[derive(Clone, Copy, ShaderType, Debug, PartialEq)]
@@ -43,7 +48,12 @@ pub struct RetroParams {
     pub jitter: f32,
     pub desaturate: f32,
     pub brightness: f32,
-    pub unused: f32,
+    /// Time driving the liquid ripple; zero leaves the texture still.
+    pub warp: f32,
+    /// Torchlight added in proportion to vertex alpha; `w` marks level geometry.
+    pub torch: Vec4,
+    /// Position and radius, then colour, of up to four short-lived lights.
+    pub lights: [Vec4; 8],
 }
 
 impl Default for RetroParams {
@@ -54,7 +64,9 @@ impl Default for RetroParams {
             jitter: 1.0,
             desaturate: 0.0,
             brightness: 1.0,
-            unused: 0.0,
+            warp: 0.0,
+            torch: Vec4::ZERO,
+            lights: [Vec4::ZERO; 8],
         }
     }
 }
@@ -110,6 +122,10 @@ impl Material for RetroMaterial {
 pub struct Mood {
     pub brightness: f32,
     pub desaturate: f32,
+    /// Colour the torches are giving off this instant.
+    pub torch: Vec3,
+    /// Short-lived lights in the layout of [`RetroParams::lights`].
+    pub lights: [Vec4; 8],
 }
 
 impl Default for Mood {
@@ -117,6 +133,8 @@ impl Default for Mood {
         Self {
             brightness: 1.0,
             desaturate: 0.0,
+            torch: Vec3::ZERO,
+            lights: [Vec4::ZERO; 8],
         }
     }
 }
@@ -165,6 +183,7 @@ impl Plugin for RenderPlugin {
             .add_plugins((
                 world::WorldPlugin,
                 actors::ActorPlugin,
+                fx::FxPlugin,
                 viewmodel::ViewmodelPlugin,
             ));
     }
@@ -201,6 +220,7 @@ fn cameras(
             },
             RenderTarget::Image(scene.into()),
             Tonemapping::None,
+            DebandDither::Disabled,
             Msaa::Off,
             Projection::Perspective(PerspectiveProjection {
                 near: 0.02,
@@ -271,6 +291,7 @@ fn place_camera(
     settings: Res<Settings>,
     player: Res<Player>,
     look: Res<Look>,
+    feel: Res<fx::Feel>,
     scene: Res<Scene>,
     images: Res<Assets<Image>>,
     mut camera: Single<(&mut Transform, &mut Projection), With<WorldCamera>>,
@@ -291,8 +312,14 @@ fn place_camera(
             *eye_height = target;
         }
         *eye_height += (target - *eye_height) * (time.delta_secs() * 14.0).min(1.0);
-        transform.translation = feet + Vec3::Y * *eye_height;
-        transform.rotation = Quat::from_euler(EulerRot::YXZ, look.yaw, look.pitch, 0.0);
+        let (lift, tilt) = feel.camera(time.elapsed_secs());
+        transform.translation = feet + Vec3::Y * (*eye_height + lift);
+        transform.rotation = Quat::from_euler(
+            EulerRot::YXZ,
+            look.yaw + tilt.y,
+            look.pitch + tilt.x,
+            tilt.z,
+        );
         if player.arsenal.zoomed {
             fov *= 0.4;
         }
@@ -316,27 +343,38 @@ fn place_camera(
     }
 }
 
-/// Pushes jitter, brightness and desaturation to every material.
+/// Pushes the global look and the moving lights to every material.
 fn apply_mood(
     mood: Res<Mood>,
     settings: Res<Settings>,
+    time: Res<Time>,
     mut materials: ResMut<Assets<RetroMaterial>>,
 ) {
-    let jitter = if settings.jitter { 1.5 } else { 0.0 };
+    let jitter = if settings.jitter { 1.0 } else { 0.0 };
+    let apply = |current: RetroParams| {
+        let mut next = RetroParams {
+            jitter,
+            brightness: mood.brightness,
+            desaturate: mood.desaturate,
+            lights: mood.lights,
+            ..current
+        };
+        if next.torch.w > 0.0 {
+            next.torch = mood.torch.extend(1.0);
+        }
+        if next.warp > 0.0 {
+            next.warp = 1.0 + time.elapsed_secs();
+        }
+        next
+    };
     let stale: Vec<_> = materials
         .iter()
-        .filter(|(_, m)| {
-            m.params.jitter != jitter
-                || m.params.brightness != mood.brightness
-                || m.params.desaturate != mood.desaturate
-        })
+        .filter(|(_, m)| apply(m.params) != m.params)
         .map(|(id, _)| id)
         .collect();
     for id in stale {
         if let Some(mut material) = materials.get_mut(id) {
-            material.params.jitter = jitter;
-            material.params.brightness = mood.brightness;
-            material.params.desaturate = mood.desaturate;
+            material.params = apply(material.params);
         }
     }
 }

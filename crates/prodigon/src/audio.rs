@@ -1,409 +1,501 @@
-//! Every sound is synthesised at startup; no audio files are shipped.
+//! Sound: effects placed around the listener and a soundtrack that follows the
+//! fight. Everything is synthesised; no audio files are shipped.
 
-use std::collections::HashMap;
+pub mod mixer;
+pub mod music;
+pub mod synth;
 
-use bevy::{
-    audio::{AudioSink, AudioSinkPlayback, Volume},
-    prelude::*,
+use std::{collections::HashMap, fs, io, path::Path, sync::Arc};
+
+use bevy::{audio::AddAudioSource, prelude::*};
+use prodigon_sim::{
+    director::Director,
+    enemy::{Attack, Body, Enemy, Role},
+    events::SimEvent,
+    player::Player,
+    weapons::Weapon,
 };
-use fundsp::prelude32::*;
-use prodigon_sim::{enemy::Role, events::SimEvent, weapons::Weapon};
 
-use crate::{flow::Screen, settings::Settings};
+use crate::{flow::Screen, render::monsters::Kind, settings::Settings};
+use mixer::{Command, Inbox, Mixer, MixerStream};
+use music::{Intensity, Music};
+use synth::{RATE, render};
 
-const RATE: f64 = 32_000.0;
+pub use synth::Sfx;
 
-/// Every sound effect in the game.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Sfx {
-    Riveter,
-    Boiler,
-    Lance,
-    Hit,
-    Kill,
-    PlatingHit,
-    HealthHit,
-    RegenStart,
-    Chime,
-    Heal,
-    Burst,
-    Swing,
-    Bash,
-    Throw,
-    Explosion,
-    FodderWindup,
-    DuelistWindup,
-    AnchorWindup,
-    Strike,
-    Hover,
-    Click,
-    Impact,
-    Slam,
-    Clunk,
-    Alarm,
-    Hiss,
-    Breath,
-    Groan,
-    Rise,
-    Clear,
-    Gate,
-    Slide,
-    Jump,
-}
-
-/// A one-shot request to play a sound.
+/// A request to play a sound at the listener.
 #[derive(Message, Clone, Copy)]
 pub struct Play(pub Sfx);
 
+/// The prepared takes of every effect.
 #[derive(Resource)]
-struct Bank(HashMap<Sfx, Handle<AudioSource>>);
+struct Bank(HashMap<Sfx, Vec<Arc<[f32]>>>);
 
-/// The looping industrial hum.
-#[derive(Component)]
-struct Hum;
+/// The way to the audio thread.
+#[derive(Resource)]
+struct Link(Inbox);
 
-/// Plays effects and the ambient hum.
+/// One sound waiting to start.
+#[derive(Clone, Copy)]
+struct Cue {
+    sfx: Sfx,
+    /// World position, or none for the player's own sounds.
+    at: Option<Vec3>,
+    gain: f32,
+    rate: f32,
+    delay: f32,
+}
+
+#[derive(Resource, Default)]
+struct Cues(Vec<Cue>);
+
+impl Cues {
+    fn own(&mut self, sfx: Sfx, gain: f32) {
+        self.push(sfx, None, gain);
+    }
+
+    fn at(&mut self, sfx: Sfx, at: Vec3, gain: f32) {
+        self.push(sfx, Some(at), gain);
+    }
+
+    /// Queues a sound with a slightly varied pitch.
+    fn push(&mut self, sfx: Sfx, at: Option<Vec3>, gain: f32) {
+        self.0.push(Cue {
+            sfx,
+            at,
+            gain,
+            rate: 0.95 + fastrand::f32() * 0.1,
+            delay: 0.0,
+        });
+    }
+}
+
+/// Plays effects and the soundtrack.
 pub struct SoundPlugin {
     pub enabled: bool,
 }
 
 impl Plugin for SoundPlugin {
+    /// Registers synthesis and playback.
     fn build(&self, app: &mut App) {
         app.add_message::<Play>();
-        if self.enabled {
-            app.add_systems(Startup, build_bank)
-                .add_systems(Update, (from_events, play, hum).chain())
-                .add_systems(
-                    OnEnter(Screen::GameOver),
-                    |mut play: MessageWriter<Play>| {
-                        play.write(Play(Sfx::Impact));
-                    },
-                );
+        if !self.enabled {
+            return;
         }
+        app.add_audio_source::<MixerStream>()
+            .init_resource::<Cues>()
+            .add_systems(Startup, start)
+            .add_systems(
+                Update,
+                (from_events, requests, surroundings, send, direct).chain(),
+            )
+            .add_systems(OnEnter(Screen::GameOver), |mut cues: ResMut<Cues>| {
+                cues.own(Sfx::Impact, 0.8);
+            });
     }
 }
 
-/// Renders a synthesized sound into a playable clip.
-fn wave(duration: f64, mut node: impl AudioUnit) -> AudioSource {
-    let mut wave = Wave::render(RATE, duration, &mut node);
-    let peak = wave.amplitude();
-    if peak > 1.0 {
-        wave.amplify(1.0 / peak);
-    }
-    let mut bytes = Vec::new();
-    // Writing into memory cannot fail.
-    let _ = wave.write_wav16(&mut bytes);
-    AudioSource {
-        bytes: bytes.into(),
-    }
-}
-
-/// Exponential decay envelope.
-fn decay(rate: f32) -> An<impl AudioNode<Inputs = U0, Outputs = U1>> {
-    envelope(move |t: f32| (-t * rate).exp())
-}
-
-/// A sine sweeping from one pitch toward another.
-fn sweep(from: f32, to: f32, speed: f32) -> An<impl AudioNode<Inputs = U0, Outputs = U1>> {
-    lfo(move |t: f32| to + (from - to) * (-t * speed).exp()) >> sine()
-}
-
-/// The synthesized clip for one effect.
-fn build(sfx: Sfx) -> AudioSource {
-    match sfx {
-        Sfx::Riveter => wave(
-            0.14,
-            ((noise() * decay(45.0)) >> lowpass_hz(3500.0, 0.8)) * 0.6
-                + sweep(320.0, 70.0, 40.0) * decay(30.0) * 0.6,
-        ),
-        Sfx::Boiler => wave(
-            0.5,
-            ((noise() * decay(11.0)) >> lowpass_hz(1400.0, 0.7)) * 0.9
-                + sweep(150.0, 40.0, 14.0) * decay(9.0) * 0.8,
-        ),
-        Sfx::Lance => wave(
-            0.7,
-            sweep(1900.0, 90.0, 9.0) * decay(6.0) * 0.6
-                + ((noise() * decay(18.0)) >> highpass_hz(2000.0, 0.7)) * 0.4,
-        ),
-        Sfx::Hit => wave(0.07, sweep(900.0, 300.0, 60.0) * decay(50.0) * 0.5),
-        Sfx::Kill => wave(
-            0.3,
-            ((noise() * decay(16.0)) >> bandpass_hz(500.0, 1.5)) * 1.2
-                + sweep(200.0, 50.0, 20.0) * decay(14.0) * 0.5,
-        ),
-        // Metallic spark, clearly lighter than a health hit.
-        Sfx::PlatingHit => wave(
-            0.22,
-            (sine_hz(2350.0) + sine_hz(3720.0) + sine_hz(5110.0)) * decay(28.0) * 0.18
-                + ((noise() * decay(60.0)) >> highpass_hz(3000.0, 1.0)) * 0.4,
-        ),
-        Sfx::HealthHit => wave(
-            0.35,
-            sweep(130.0, 45.0, 18.0) * decay(10.0) * 0.9
-                + ((noise() * decay(30.0)) >> lowpass_hz(600.0, 0.7)) * 0.8,
-        ),
-        Sfx::RegenStart => wave(
-            0.6,
-            sweep(90.0, 240.0, 3.0)
-                * envelope(|t: f32| (t * 4.0).min(1.0) * (-t * 3.0).exp())
-                * 0.4,
-        ),
-        // Shared by the intro lock-in and the plating refill.
-        Sfx::Chime => wave(
-            0.6,
-            (sine_hz(1318.0) + sine_hz(1976.0) * 0.6 + sine_hz(2637.0) * 0.3) * decay(8.0) * 0.3,
-        ),
-        Sfx::Heal => wave(0.18, sweep(440.0, 880.0, 20.0) * decay(18.0) * 0.35),
-        Sfx::Burst => wave(
-            0.7,
-            (sweep(220.0, 660.0, 8.0) + sweep(330.0, 990.0, 6.0)) * decay(5.0) * 0.35,
-        ),
-        Sfx::Swing => wave(
-            0.2,
-            ((noise() * envelope(|t: f32| (t * 16.0).min(1.0) * (-t * 18.0).exp()))
-                >> bandpass_hz(900.0, 0.8))
-                * 1.2,
-        ),
-        Sfx::Bash => wave(
-            0.25,
-            sweep(180.0, 55.0, 30.0) * decay(16.0) * 0.9
-                + ((noise() * decay(35.0)) >> lowpass_hz(1800.0, 0.7)) * 0.6,
-        ),
-        Sfx::Throw => wave(0.2, sweep(200.0, 500.0, 10.0) * decay(20.0) * 0.4),
-        Sfx::Explosion => wave(
-            1.2,
-            ((noise() * decay(4.0)) >> lowpass_hz(700.0, 0.7)) * 1.4
-                + sweep(90.0, 30.0, 5.0) * decay(3.5) * 0.8,
-        ),
-        Sfx::FodderWindup => wave(
-            0.2,
-            ((saw_hz(520.0) * envelope(|t: f32| (t * 9.0).fract() * (-t * 10.0).exp()))
-                >> lowpass_hz(2400.0, 1.0))
-                * 0.35,
-        ),
-        // Cuts through the fodder noise: a high, rising two-tone.
-        Sfx::DuelistWindup => wave(
-            0.7,
-            (lfo(|t: f32| if t < 0.25 { 1250.0 } else { 1870.0 } + t * 300.0) >> square())
-                * envelope(|t: f32| (t * 20.0).min(1.0) * (-t * 2.5).exp())
-                * 0.2,
-        ),
-        Sfx::AnchorWindup => wave(
-            1.6,
-            (lfo(|t: f32| 48.0 + t * 30.0) >> saw() >> lowpass_hz(420.0, 2.0))
-                * envelope(|t: f32| (t * 2.0).min(1.0) * (1.6 - t).clamp(0.0, 1.0))
-                * 0.9,
-        ),
-        Sfx::Strike => wave(
-            0.3,
-            ((noise() * decay(14.0)) >> bandpass_hz(1500.0, 1.2)) * 1.0
-                + sweep(700.0, 150.0, 18.0) * decay(14.0) * 0.3,
-        ),
-        Sfx::Hover => wave(0.05, sine_hz(1500.0) * decay(90.0) * 0.15),
-        Sfx::Click => wave(
-            0.1,
-            sweep(700.0, 200.0, 70.0) * decay(45.0) * 0.4
-                + ((noise() * decay(90.0)) >> highpass_hz(2500.0, 0.7)) * 0.3,
-        ),
-        Sfx::Impact => wave(
-            0.9,
-            sweep(100.0, 30.0, 8.0) * decay(4.5) * 1.0
-                + ((noise() * decay(20.0)) >> lowpass_hz(500.0, 0.7)) * 0.9,
-        ),
-        // The blast door: low boom, ringing iron and a long tail.
-        Sfx::Slam => wave(
-            2.6,
-            sweep(75.0, 28.0, 4.0) * decay(1.8) * 0.8
-                + (sine_hz(117.0) + sine_hz(183.0) + sine_hz(311.0)) * decay(2.2) * 0.18
-                + ((noise() * decay(3.0)) >> lowpass_hz(900.0, 0.6)) * 0.7,
-        ),
-        Sfx::Clunk => wave(
-            0.4,
-            ((noise() * decay(40.0)) >> lowpass_hz(1200.0, 0.7)) * 1.2
-                + sweep(220.0, 60.0, 25.0) * decay(12.0) * 0.8,
-        ),
-        Sfx::Alarm => wave(
-            1.2,
-            (lfo(|t: f32| if t < 0.45 { 620.0 } else { 465.0 })
-                >> square()
-                >> lowpass_hz(1800.0, 1.0))
-                * envelope(|t: f32| if t < 0.9 { 0.28 } else { (1.2 - t).max(0.0) }),
-        ),
-        Sfx::Hiss => wave(
-            0.8,
-            ((noise() * envelope(|t: f32| (t * 30.0).min(1.0) * (-t * 4.5).exp()))
-                >> highpass_hz(3500.0, 0.7))
-                * 0.6,
-        ),
-        Sfx::Breath => wave(
-            1.3,
-            ((noise() * envelope(|t: f32| (t * std::f32::consts::PI / 1.3).sin().max(0.0)))
-                >> bandpass_hz(420.0, 1.4))
-                * 0.7,
-        ),
-        Sfx::Groan => wave(
-            3.0,
-            (lfo(|t: f32| 62.0 + (t * 2.1).sin() * 9.0) >> saw() >> lowpass_hz(240.0, 3.0))
-                * envelope(|t: f32| (t * std::f32::consts::PI / 3.0).sin().max(0.0))
-                * 0.6,
-        ),
-        Sfx::Rise => wave(
-            3.0,
-            (lfo(|t: f32| 40.0 + t * t * 28.0) >> saw() >> lowpass_hz(900.0, 1.5))
-                * envelope(|t: f32| (t / 2.6).min(1.0) * (3.0 - t).clamp(0.0, 1.0))
-                * 0.5,
-        ),
-        Sfx::Clear => wave(
-            1.0,
-            (sine_hz(392.0) + sine_hz(523.0) + sine_hz(784.0)) * decay(3.5) * 0.25,
-        ),
-        Sfx::Gate => wave(
-            0.9,
-            (lfo(|t: f32| 55.0 + t * 20.0) >> square() >> lowpass_hz(350.0, 2.0))
-                * decay(3.0)
-                * 0.6,
-        ),
-        Sfx::Slide => wave(
-            0.6,
-            ((noise() * decay(5.0)) >> lowpass_hz(800.0, 0.7)) * 0.7,
-        ),
-        Sfx::Jump => wave(0.12, sweep(120.0, 220.0, 20.0) * decay(30.0) * 0.4),
-    }
-}
-
-const ALL: [Sfx; 33] = [
-    Sfx::Riveter,
-    Sfx::Boiler,
-    Sfx::Lance,
-    Sfx::Hit,
-    Sfx::Kill,
-    Sfx::PlatingHit,
-    Sfx::HealthHit,
-    Sfx::RegenStart,
-    Sfx::Chime,
-    Sfx::Heal,
-    Sfx::Burst,
-    Sfx::Swing,
-    Sfx::Bash,
-    Sfx::Throw,
-    Sfx::Explosion,
-    Sfx::FodderWindup,
-    Sfx::DuelistWindup,
-    Sfx::AnchorWindup,
-    Sfx::Strike,
-    Sfx::Hover,
-    Sfx::Click,
-    Sfx::Impact,
-    Sfx::Slam,
-    Sfx::Clunk,
-    Sfx::Alarm,
-    Sfx::Hiss,
-    Sfx::Breath,
-    Sfx::Groan,
-    Sfx::Rise,
-    Sfx::Clear,
-    Sfx::Gate,
-    Sfx::Slide,
-    Sfx::Jump,
-];
-
-/// Prepares every clip and starts the hum.
-fn build_bank(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>>) {
-    let bank = ALL
+/// Synthesizes every effect and opens the stream they are mixed into.
+fn start(mut commands: Commands, mut streams: ResMut<Assets<MixerStream>>) {
+    let bank = Sfx::all()
         .into_iter()
-        .map(|sfx| (sfx, sources.add(build(sfx))))
+        .map(|sfx| {
+            let takes = (0..sfx.takes())
+                .map(|take| render(sfx, take).into())
+                .collect();
+            (sfx, takes)
+        })
         .collect();
     commands.insert_resource(Bank(bank));
-
-    // A low hollow hum with slow beating, looped seamlessly over whole cycles.
-    let hum = wave(
-        4.0,
-        (sine_hz(50.0) * 0.5 + sine_hz(75.25) * 0.25 + sine_hz(100.5) * 0.12)
-            + (noise() >> lowpass_hz(160.0, 0.7)) * 0.25,
-    );
-    commands.spawn((
-        Hum,
-        AudioPlayer(sources.add(hum)),
-        PlaybackSettings::LOOP.with_volume(Volume::SILENT),
-    ));
+    let inbox = Inbox::default();
+    commands.spawn(AudioPlayer(streams.add(MixerStream(inbox.clone()))));
+    commands.insert_resource(Link(inbox));
 }
 
-/// Requests the sound that goes with each simulation event.
-fn from_events(mut events: MessageReader<SimEvent>, mut out: MessageWriter<Play>) {
+/// Cues the sounds that go with each simulation event.
+fn from_events(
+    mut events: MessageReader<SimEvent>,
+    mut cues: ResMut<Cues>,
+    enemies: Query<&Enemy>,
+    mut kinds: Local<HashMap<Entity, Kind>>,
+) {
     for event in events.read() {
-        let sfx = match *event {
-            SimEvent::PlatingHit => Sfx::PlatingHit,
-            SimEvent::HealthHit => Sfx::HealthHit,
-            SimEvent::PlatingRegenStarted => Sfx::RegenStart,
-            SimEvent::PlatingRegenComplete => Sfx::Chime,
-            SimEvent::Healed { burst: true, .. } => Sfx::Burst,
-            SimEvent::Healed { burst: false, .. } => Sfx::Heal,
-            SimEvent::Shot { weapon, .. } => match weapon {
-                Weapon::Riveter => Sfx::Riveter,
-                Weapon::Boiler => Sfx::Boiler,
-                Weapon::Lance => Sfx::Lance,
-            },
-            SimEvent::EnemyHit { .. } => Sfx::Hit,
-            SimEvent::Melee { hit: true } => Sfx::Bash,
-            SimEvent::Melee { hit: false } => Sfx::Swing,
-            SimEvent::GrenadeThrown => Sfx::Throw,
-            SimEvent::Explosion { .. } => Sfx::Explosion,
-            SimEvent::EnemyWindup { role, .. } => match role {
-                Role::Fodder => Sfx::FodderWindup,
-                Role::Duelist => Sfx::DuelistWindup,
-                Role::Anchor => Sfx::AnchorWindup,
-            },
-            SimEvent::EnemyExecute { role, .. } if role != Role::Fodder => Sfx::Strike,
-            SimEvent::EnemyKilled { .. } => Sfx::Kill,
-            SimEvent::SectorCleared => Sfx::Clear,
-            SimEvent::GateOpened | SimEvent::SectorStarted { .. } => Sfx::Gate,
-            SimEvent::Jumped => Sfx::Jump,
-            SimEvent::Slid => Sfx::Slide,
-            SimEvent::WeaponSwitched => Sfx::Click,
-            SimEvent::EnemyExecute { .. } | SimEvent::PlayerDied => continue,
-        };
-        out.write(Play(sfx));
+        match *event {
+            SimEvent::Shot {
+                weapon,
+                to,
+                surface,
+                ..
+            } => {
+                let (sfx, chance) = match weapon {
+                    Weapon::Riveter => (Sfx::Riveter, 0.3),
+                    Weapon::Boiler => (Sfx::Boiler, 0.15),
+                    Weapon::Lance => (Sfx::Lance, 1.0),
+                };
+                cues.own(sfx, 0.85);
+                if surface.is_some() && fastrand::f32() < chance {
+                    cues.at(Sfx::Ricochet, to, 0.7);
+                }
+            }
+            SimEvent::EnemySpawned { entity, role, pos } => {
+                let ranged = enemies.get(entity).is_ok_and(|e| e.ranged);
+                let kind = Kind::of(role, ranged);
+                kinds.insert(entity, kind);
+                cues.at(Sfx::Teleport, pos, 0.8);
+                if fastrand::f32() < 0.6 {
+                    cues.at(Sfx::Sight(kind), pos, 0.9);
+                    if let Some(cue) = cues.0.last_mut() {
+                        cue.delay = 0.25 + fastrand::f32() * 0.4;
+                    }
+                }
+            }
+            SimEvent::EnemyHit {
+                entity, role, pos, ..
+            } => {
+                cues.at(Sfx::Hit, pos, 1.0);
+                if enemies.get(entity).is_ok_and(|e| e.flinch > 0.0) {
+                    let kind = kinds.get(&entity).copied();
+                    let kind = kind.unwrap_or_else(|| Kind::of(role, false));
+                    cues.at(Sfx::Pain(kind), pos, 0.8);
+                }
+            }
+            SimEvent::EnemyKilled {
+                entity,
+                role,
+                pos,
+                gib,
+                ..
+            } => {
+                let kind = kinds
+                    .remove(&entity)
+                    .unwrap_or_else(|| Kind::of(role, false));
+                cues.own(Sfx::Kill, if role == Role::Fodder { 0.55 } else { 0.9 });
+                if gib {
+                    cues.at(Sfx::Gib, pos, 1.2);
+                }
+                cues.at(Sfx::Die(kind), pos, 1.1);
+            }
+            SimEvent::EnemyWindup {
+                role, attack, pos, ..
+            } => {
+                let kind = Kind::of(role, attack == Attack::Spit);
+                cues.at(Sfx::Windup(kind), pos, 1.0);
+            }
+            SimEvent::EnemyExecute { attack, pos, .. } => {
+                let sfx = match attack {
+                    Attack::Bite => Sfx::Bite,
+                    Attack::Spit => Sfx::Spit,
+                    Attack::Bolt | Attack::Barrage => Sfx::Cannon,
+                    Attack::Lunge => Sfx::Slash,
+                    Attack::Shockwave => Sfx::Slam,
+                };
+                cues.at(sfx, pos, 1.1);
+            }
+            SimEvent::PlatingHit => cues.own(Sfx::PlatingHit, 0.8),
+            SimEvent::HealthHit => cues.own(Sfx::HealthHit, 0.9),
+            SimEvent::PlatingRegenStarted => cues.own(Sfx::RegenStart, 0.7),
+            SimEvent::PlatingRegenComplete => cues.own(Sfx::Chime, 0.7),
+            SimEvent::Healed { burst: true, .. } => cues.own(Sfx::Burst, 0.8),
+            SimEvent::Healed { burst: false, .. } => cues.own(Sfx::Heal, 0.45),
+            SimEvent::Chain { length } => {
+                cues.own(Sfx::Chain, 0.7);
+                if let Some(cue) = cues.0.last_mut() {
+                    cue.rate = 1.0 + 0.09 * length.min(12) as f32;
+                }
+            }
+            SimEvent::OverdriveStarted => cues.own(Sfx::Overdrive, 1.0),
+            SimEvent::Melee { hit } => cues.own(if hit { Sfx::Bash } else { Sfx::Swing }, 0.9),
+            SimEvent::GrenadeThrown => cues.own(Sfx::Throw, 0.8),
+            SimEvent::GrenadeBounced { pos } => cues.at(Sfx::Bounce, pos, 0.8),
+            SimEvent::Explosion { pos } => cues.at(Sfx::Explosion, pos, 2.2),
+            SimEvent::BarrelShoved { pos } => cues.at(Sfx::Shove, pos, 1.0),
+            SimEvent::SectorStarted { .. } => {
+                kinds.clear();
+                cues.own(Sfx::Alarm, 0.7);
+            }
+            SimEvent::SectorCleared => cues.own(Sfx::Clear, 0.9),
+            SimEvent::GateOpened { .. } => cues.own(Sfx::Gate, 0.9),
+            SimEvent::Jumped => cues.own(Sfx::Jump, 0.6),
+            SimEvent::Landed { speed } => cues.own(Sfx::Land, (speed / 14.0).min(1.0)),
+            SimEvent::Slid => cues.own(Sfx::Slide, 0.8),
+            SimEvent::WeaponSwitched => cues.own(Sfx::Click, 0.8),
+            SimEvent::PlayerDied => cues.own(Sfx::Death, 1.0),
+            SimEvent::Hurt { .. } => {}
+        }
     }
 }
 
-/// Plays the requested sounds at the chosen volume.
-fn play(
-    mut commands: Commands,
-    mut requests: MessageReader<Play>,
-    bank: Option<Res<Bank>>,
-    settings: Res<Settings>,
+fn requests(mut requests: MessageReader<Play>, mut cues: ResMut<Cues>) {
+    for &Play(sfx) in requests.read() {
+        cues.own(sfx, 0.9);
+    }
+}
+
+#[derive(Default)]
+struct Pacing {
+    walked: f32,
+    heart: f32,
+    ambience: f32,
+    growl: f32,
+}
+
+/// Footsteps, heartbeat, stray noises of the facility and monsters breathing.
+fn surroundings(
+    time: Res<Time>,
+    state: Res<State<Screen>>,
+    player: Res<Player>,
+    enemies: Query<(&Enemy, &Body)>,
+    mut cues: ResMut<Cues>,
+    mut pacing: Local<Pacing>,
 ) {
-    let Some(bank) = bank else {
+    let dt = time.delta_secs();
+    let playing = *state.get() == Screen::InGame;
+    if playing && player.grounded && player.slide <= 0.0 {
+        pacing.walked += player.velocity.xz().length() * dt;
+        if pacing.walked > 2.3 {
+            pacing.walked = 0.0;
+            cues.own(Sfx::Step, 0.55);
+        }
+    }
+    pacing.heart -= dt;
+    if playing && player.alive() && player.vitals.health < 35.0 && pacing.heart <= 0.0 {
+        pacing.heart = 0.55 + player.vitals.health / 70.0;
+        cues.own(Sfx::Heartbeat, 0.9);
+    }
+    pacing.ambience -= dt;
+    if pacing.ambience <= 0.0 && *state.get() != Screen::Paused {
+        pacing.ambience = 2.5 + fastrand::f32() * 6.0;
+        let sfx = [Sfx::Drip, Sfx::Drip, Sfx::Groan, Sfx::Hiss, Sfx::Clunk][fastrand::usize(..5)];
+        let angle = fastrand::f32() * std::f32::consts::TAU;
+        let far = 5.0 + fastrand::f32() * 9.0;
+        let at = player.pos + Vec3::new(angle.cos() * far, 2.0, angle.sin() * far);
+        cues.at(sfx, at, 0.6);
+    }
+    pacing.growl -= dt;
+    if playing && pacing.growl <= 0.0 {
+        pacing.growl = 1.2 + fastrand::f32() * 2.6;
+        let near: Vec<_> = enemies
+            .iter()
+            .filter(|(e, b)| !e.dead && b.pos.distance(player.pos) < 24.0)
+            .collect();
+        if !near.is_empty() {
+            let (enemy, body) = near[fastrand::usize(..near.len())];
+            let kind = Kind::of(enemy.role, enemy.ranged);
+            cues.at(Sfx::Sight(kind), body.center(), 0.45);
+        }
+    }
+}
+
+/// Loudness of each ear for a sound at a distance and bearing.
+fn place(at: Option<Vec3>, player: &Player) -> (f32, f32) {
+    let Some(at) = at else {
+        return (1.0, 1.0);
+    };
+    let to = at - player.eye();
+    let gain = 1.0 / (1.0 + (to.length() / 11.0).powf(1.6));
+    let right = Vec3::new(player.yaw.cos(), 0.0, -player.yaw.sin());
+    let pan = to.normalize_or_zero().dot(right) * 0.75;
+    (
+        gain * (1.0 - pan).sqrt() * 1.15,
+        gain * (1.0 + pan).sqrt() * 1.15,
+    )
+}
+
+/// Hands the due cues to the mixer.
+fn send(
+    time: Res<Time>,
+    bank: Res<Bank>,
+    link: Res<Link>,
+    player: Res<Player>,
+    settings: Res<Settings>,
+    mut cues: ResMut<Cues>,
+    mut last_volume: Local<(f32, f32)>,
+) {
+    let Ok(mut inbox) = link.0.lock() else {
         return;
     };
-    let volume = settings.sfx_volume();
-    // Identical sounds in one frame would only add loudness.
-    let mut played = Vec::new();
-    for &Play(sfx) in requests.read() {
-        if volume <= 0.0 || played.contains(&sfx) {
-            continue;
+    let volume = (settings.sfx_volume(), settings.ambient_volume());
+    if volume != *last_volume {
+        *last_volume = volume;
+        inbox.push(Command::Volume {
+            effects: volume.0,
+            music: volume.1,
+        });
+    }
+    let dt = time.delta_secs();
+    // Identical sounds starting together would only add loudness.
+    let mut started: Vec<Sfx> = Vec::new();
+    cues.0.retain_mut(|cue| {
+        cue.delay -= dt;
+        if cue.delay > 0.0 {
+            return true;
         }
-        played.push(sfx);
-        commands.spawn((
-            AudioPlayer(bank.0[&sfx].clone()),
-            PlaybackSettings::DESPAWN.with_volume(Volume::Linear(volume)),
-        ));
+        if !started.contains(&cue.sfx)
+            && let Some(takes) = bank.0.get(&cue.sfx)
+            && !takes.is_empty()
+        {
+            started.push(cue.sfx);
+            let (left, right) = place(cue.at, &player);
+            inbox.push(Command::Play {
+                data: takes[fastrand::usize(..takes.len())].clone(),
+                left: left * cue.gain,
+                right: right * cue.gain,
+                rate: cue.rate,
+            });
+        }
+        false
+    });
+}
+
+/// Tells the soundtrack how dangerous things are.
+fn direct(
+    time: Res<Time>,
+    state: Res<State<Screen>>,
+    director: Res<Director>,
+    player: Res<Player>,
+    enemies: Query<(&Enemy, &Body)>,
+    link: Res<Link>,
+    mut told: Local<Option<(Intensity, i32)>>,
+    mut refresh: Local<f32>,
+) {
+    *refresh -= time.delta_secs();
+    let intensity = if *state.get() != Screen::InGame || director.cleared {
+        Intensity::Calm
+    } else {
+        let mut alive = 0;
+        let mut close = 0;
+        let mut anchor = false;
+        for (enemy, body) in &enemies {
+            if enemy.dead {
+                continue;
+            }
+            alive += 1;
+            anchor |= enemy.role == Role::Anchor;
+            close += u32::from(body.pos.distance(player.pos) < 14.0);
+        }
+        if alive == 0 {
+            Intensity::Calm
+        } else if close >= 6 || (anchor && alive >= 3) {
+            Intensity::Frenzy
+        } else if close > 0 || alive >= 4 || player.vitals.undamaged < 3.0 {
+            Intensity::Combat
+        } else {
+            Intensity::Alert
+        }
+    };
+    let key = [0, -2, 3, -4][(director.sector.max(1) as usize - 1) % 4];
+    if (*told != Some((intensity, key)) || *refresh <= 0.0)
+        && let Ok(mut inbox) = link.0.lock()
+    {
+        *told = Some((intensity, key));
+        *refresh = 1.0;
+        inbox.push(Command::Score { intensity, key });
     }
 }
 
-/// Sets the hum's volume for the current screen.
-fn hum(
-    settings: Res<Settings>,
-    state: Res<State<Screen>>,
-    mut sinks: Query<&mut AudioSink, With<Hum>>,
-) {
-    let level = match state.get() {
-        Screen::Paused | Screen::Settings => 0.5,
-        Screen::GameOver => 0.3,
-        _ => 1.0,
-    };
-    for mut sink in &mut sinks {
-        sink.set_volume(Volume::Linear(settings.ambient_volume() * level));
+/// Writes interleaved samples as a 16 bit WAV file.
+fn write_wav(path: &Path, channels: u16, samples: &[f32]) -> io::Result<()> {
+    let data = samples.len() as u32 * 2;
+    let block = channels * 2;
+    let mut bytes = Vec::with_capacity(data as usize + 44);
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + data).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&channels.to_le_bytes());
+    bytes.extend_from_slice(&RATE.to_le_bytes());
+    bytes.extend_from_slice(&(RATE * u32::from(block)).to_le_bytes());
+    bytes.extend_from_slice(&block.to_le_bytes());
+    bytes.extend_from_slice(&16u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data.to_le_bytes());
+    for &sample in samples {
+        let value = (sample.clamp(-1.0, 1.0) * 32767.0) as i16;
+        bytes.extend_from_slice(&value.to_le_bytes());
     }
+    fs::write(path, bytes)
+}
+
+/// Renders the effects, the score and a mixed skirmish to files, without
+/// opening an audio device.
+pub fn preview(dir: &Path) -> io::Result<()> {
+    let effects = dir.join("sfx");
+    fs::create_dir_all(&effects)?;
+    for sfx in Sfx::all() {
+        let name = format!("{sfx:?}").replace(['(', ')'], "_");
+        write_wav(&effects.join(format!("{name}.wav")), 1, &render(sfx, 0))?;
+    }
+
+    let mut music = Music::new(7);
+    let mut score = Vec::new();
+    for (intensity, seconds) in [
+        (Intensity::Calm, 12.0),
+        (Intensity::Alert, 9.0),
+        (Intensity::Combat, 18.0),
+        (Intensity::Frenzy, 14.0),
+        (Intensity::Calm, 20.0),
+    ] {
+        music.direct(intensity, 0);
+        for _ in 0..(seconds * RATE as f32) as usize {
+            let (left, right) = music.frame();
+            score.extend([left, right]);
+        }
+    }
+    write_wav(&dir.join("music.wav"), 2, &score)?;
+
+    let inbox = Inbox::default();
+    let mut mixer = Mixer::new(inbox.clone());
+    let clip = |sfx| -> Arc<[f32]> { render(sfx, 0).into() };
+    let script = [
+        (0.0, Sfx::Alarm),
+        (0.8, Sfx::Teleport),
+        (1.2, Sfx::Sight(Kind::Gnasher)),
+        (2.4, Sfx::Riveter),
+        (2.52, Sfx::Riveter),
+        (2.55, Sfx::Hit),
+        (2.66, Sfx::Riveter),
+        (2.7, Sfx::Pain(Kind::Gnasher)),
+        (2.8, Sfx::Riveter),
+        (2.85, Sfx::Die(Kind::Gnasher)),
+        (3.6, Sfx::Boiler),
+        (3.65, Sfx::Gib),
+        (4.8, Sfx::Windup(Kind::Hulk)),
+        (6.1, Sfx::Slam),
+        (6.3, Sfx::PlatingHit),
+        (7.2, Sfx::Lance),
+        (8.0, Sfx::Throw),
+        (8.9, Sfx::Explosion),
+        (9.4, Sfx::Die(Kind::Hulk)),
+        (11.5, Sfx::Clear),
+    ];
+    if let Ok(mut queue) = inbox.lock() {
+        queue.push(Command::Volume {
+            effects: 0.8,
+            music: 0.55,
+        });
+        queue.push(Command::Score {
+            intensity: Intensity::Combat,
+            key: 0,
+        });
+    }
+    let mut fight = Vec::new();
+    let mut next = 0;
+    for frame in 0..(14.0 * RATE as f32) as usize {
+        let now = frame as f32 / RATE as f32;
+        while next < script.len() && script[next].0 <= now {
+            if let Ok(mut queue) = inbox.lock() {
+                queue.push(Command::Play {
+                    data: clip(script[next].1),
+                    left: 1.0,
+                    right: 1.0,
+                    rate: 1.0,
+                });
+            }
+            next += 1;
+        }
+        let (left, right) = mixer.frame();
+        fight.extend([left, right]);
+    }
+    write_wav(&dir.join("fight.wav"), 2, &fight)
 }

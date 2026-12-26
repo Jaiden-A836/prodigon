@@ -1,33 +1,41 @@
-//! Enemies, projectiles, hazards and effects, all built from one cube and rings.
+//! Monsters and what is left of them, projectiles, barrels and attack warnings.
 
-use bevy::prelude::*;
+use bevy::{camera::visibility::NoFrustumCulling, prelude::*};
 use prodigon_sim::{
-    enemy::{AiState, Attack, Body, Enemy, Role},
+    arena::{Arena, HALF},
+    enemy::{AiState, Attack, Body, Enemy},
     events::SimEvent,
-    hazards::{Bolt, Grenade, Hazard, HazardKind, Wave},
+    hazards::{Barrel, Bolt, Grenade, Hazard, HazardKind, Wave},
     player::Player,
+    tuning::barrel,
 };
 
 use super::{
     RetroMaterial, RetroParams,
+    fx::{Decals, Mark, Particles, Ramp, Spray},
     geometry::{band, ring, unit_cube},
-    textures::{Tex, Textures},
+    model::{BONES, Bone, Model, Pose},
+    monsters::{Anim, DEATH_FRAMES, Kind, model, pose, tile},
+    skins,
+    textures::{Tex, Textures, image},
+    world,
 };
 use crate::{flow::Screen, palette};
 
-/// Shared meshes and the glow materials used by short lived things.
+/// Most bodies left lying around before the oldest is cleared.
+const MAX_CORPSES: usize = 18;
+/// Most severed pieces in the world.
+const MAX_GIBS: usize = 70;
+
+/// Shared meshes and the glow materials used by attack warnings.
 #[derive(Resource)]
 pub struct Kit {
     pub cube: Handle<Mesh>,
     ring: Handle<Mesh>,
     disc: Handle<Mesh>,
     band: Handle<Mesh>,
-    pub sulfur: Handle<RetroMaterial>,
-    pub copper: Handle<RetroMaterial>,
-    pub bone: Handle<RetroMaterial>,
-    pub rust: Handle<RetroMaterial>,
-    pub iron: Handle<RetroMaterial>,
-    pub slate: Handle<RetroMaterial>,
+    sulfur: Handle<RetroMaterial>,
+    copper: Handle<RetroMaterial>,
 }
 
 /// A palette colour in the linear space vertices use.
@@ -48,198 +56,551 @@ pub fn solid(textures: &Textures, color: palette::Rgb, glow: f32) -> RetroMateri
     }
 }
 
-/// Prepares the shared meshes and materials.
-fn build_kit(
+/// The models, skins and severed parts of every monster.
+#[derive(Resource)]
+struct Bestiary {
+    bodies: Vec<(Model, Handle<Image>)>,
+    heads: Vec<Handle<Mesh>>,
+    limbs: Vec<Handle<Mesh>>,
+    meat: Vec<Handle<RetroMaterial>>,
+    chunks: Vec<Handle<Mesh>>,
+}
+
+type Prop = (Handle<Mesh>, Handle<RetroMaterial>);
+
+/// The models of things that are not monsters.
+#[derive(Resource)]
+struct Props {
+    bolt: Prop,
+    spit: Prop,
+    grenade: Prop,
+    barrel: Prop,
+}
+
+/// An unjointed model.
+fn prop() -> Model {
+    Model::new([Vec3::ZERO; BONES])
+}
+
+/// A ragged lump of flesh, different for each seed.
+fn chunk(seed: u64) -> Model {
+    let mut rng = fastrand::Rng::with_seed(seed);
+    let mut model = prop();
+    let mut size = || Vec2::new(0.05 + rng.f32() * 0.09, 0.04 + rng.f32() * 0.08);
+    let rings = [
+        (Bone::Hips, Vec3::new(-0.05, -0.1, 0.02), size() * 0.6),
+        (Bone::Hips, Vec3::new(0.03, 0.0, -0.02), size() * 1.3),
+        (Bone::Hips, Vec3::new(-0.02, 0.1, 0.03), size() * 0.7),
+    ];
+    model.tube(tile::MEAT, 5, &rings);
+    model.spike(
+        tile::BONE,
+        Bone::Hips,
+        Vec3::ZERO,
+        Vec3::new(0.16, 0.06, 0.04),
+        0.03,
+    );
+    model
+}
+
+/// The bolt fired by a Warden.
+fn bolt_model() -> Model {
+    let mut model = prop();
+    for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+        let rings = [
+            (Bone::Hips, -axis * 0.2, Vec2::splat(0.005)),
+            (Bone::Hips, Vec3::ZERO, Vec2::splat(0.075)),
+            (Bone::Hips, axis * 0.2, Vec2::splat(0.005)),
+        ];
+        model.glow_tube(tile::EMBER, 4, &rings);
+    }
+    model
+}
+
+fn spit_model() -> Model {
+    let mut model = prop();
+    let rings = [
+        (Bone::Hips, Vec3::Y * -0.1, Vec2::splat(0.04)),
+        (Bone::Hips, Vec3::ZERO, Vec2::splat(0.11)),
+        (Bone::Hips, Vec3::Y * 0.12, Vec2::splat(0.02)),
+    ];
+    model.glow_tube(tile::SORE, 5, &rings);
+    model
+}
+
+/// The thrown grenade.
+fn grenade_model() -> Model {
+    let mut model = prop();
+    let drum = |y: f32, r: f32| (Bone::Hips, Vec3::Y * y, Vec2::splat(r));
+    model.tube(
+        tile::PLATE,
+        6,
+        &[
+            drum(-0.12, 0.06),
+            drum(-0.09, 0.09),
+            drum(0.09, 0.09),
+            drum(0.12, 0.05),
+        ],
+    );
+    model.glow_tube(tile::EMBER, 6, &[drum(-0.02, 0.095), drum(0.02, 0.095)]);
+    model
+}
+
+/// The explosive barrel.
+fn barrel_model() -> Model {
+    let mut model = prop();
+    let drum = |y: f32, r: f32| (Bone::Hips, Vec3::Y * y, Vec2::splat(r));
+    let r = barrel::RADIUS;
+    model.tube(
+        tile::TRIM,
+        8,
+        &[
+            drum(0.0, r * 0.86),
+            drum(0.6, r),
+            drum(barrel::HEIGHT, r * 0.86),
+        ],
+    );
+    for y in [0.1, 0.6, 1.1] {
+        let width = if y == 0.6 { r + 0.04 } else { r };
+        model.tube(
+            tile::PLATE,
+            8,
+            &[drum(y - 0.05, width), drum(y + 0.05, width)],
+        );
+    }
+    model.glow_tube(
+        tile::EMBER,
+        6,
+        &[
+            drum(barrel::HEIGHT - 0.01, 0.16),
+            drum(barrel::HEIGHT + 0.03, 0.13),
+        ],
+    );
+    model
+}
+
+/// Prepares the shared meshes, models and materials.
+fn build(
     mut commands: Commands,
     textures: Res<Textures>,
+    mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<RetroMaterial>>,
 ) {
-    let mut add = |color, glow| materials.add(solid(&textures, color, glow));
+    let mut glow = |color, strength| materials.add(solid(&textures, color, strength));
+    let (sulfur, copper) = (glow(palette::SULFUR, 0.9), glow(palette::COPPER, 0.7));
     commands.insert_resource(Kit {
         cube: meshes.add(unit_cube()),
         ring: meshes.add(ring(0.94)),
         disc: meshes.add(ring(0.0)),
         band: meshes.add(band()),
-        sulfur: add(palette::SULFUR, 0.9),
-        copper: add(palette::COPPER, 0.7),
-        bone: add(palette::BONE, 0.5),
-        rust: add(palette::RUST, 0.0),
-        iron: add(palette::IRON, 0.0),
-        slate: add(palette::SLATE, 0.0),
+        sulfur,
+        copper,
     });
+
+    let mut skin = |material: &mut Assets<RetroMaterial>, kind| {
+        let texture = images.add(image(skins::SIZE, skins::SIZE, skins::paint(kind)));
+        let handle = material.add(RetroMaterial {
+            params: RetroParams::default(),
+            texture: texture.clone(),
+        });
+        (texture, handle)
+    };
+    let rest = Pose::default();
+    let mut bestiary = Bestiary {
+        bodies: Vec::new(),
+        heads: Vec::new(),
+        limbs: Vec::new(),
+        meat: Vec::new(),
+        chunks: (0..3)
+            .map(|i| meshes.add(chunk(i).mesh(&rest, Vec3::ONE)))
+            .collect(),
+    };
+    for kind in Kind::ALL {
+        let body = model(kind);
+        let (texture, material) = skin(&mut materials, kind);
+        let head = body
+            .severed(&[Bone::Head, Bone::Jaw])
+            .centred_on(Bone::Head);
+        let limb = body.severed(&[Bone::ForeL]).centred_on(Bone::ForeL);
+        bestiary.heads.push(meshes.add(head.mesh(&rest, Vec3::ONE)));
+        bestiary.limbs.push(meshes.add(limb.mesh(&rest, Vec3::ONE)));
+        bestiary.meat.push(material);
+        bestiary.bodies.push((body, texture));
+    }
+    let mut make = |model: Model, kind: Kind| {
+        (
+            meshes.add(model.mesh(&rest, Vec3::ONE)),
+            bestiary.meat[kind as usize].clone(),
+        )
+    };
+    commands.insert_resource(Props {
+        bolt: make(bolt_model(), Kind::Warden),
+        spit: make(spit_model(), Kind::Retcher),
+        grenade: make(grenade_model(), Kind::Warden),
+        barrel: make(barrel_model(), Kind::Hulk),
+    });
+    commands.insert_resource(bestiary);
 }
 
-#[derive(Clone, Copy)]
-enum Slot {
-    Body,
-    Trim,
-    Accent,
-}
-
-/// (slot, centre, size) with the body facing -Z and its feet at the origin.
-type Part = (Slot, Vec3, Vec3);
-
-const fn part(slot: Slot, x: f32, y: f32, z: f32, w: f32, h: f32, d: f32) -> Part {
-    (slot, Vec3::new(x, y, z), Vec3::new(w, h, d))
-}
-
-use Slot::{Accent, Body as Hull, Trim};
-
-const FODDER: &[Part] = &[
-    part(Hull, 0.0, 0.55, 0.05, 0.62, 0.44, 0.78),
-    part(Trim, 0.0, 0.8, -0.38, 0.36, 0.3, 0.36),
-    part(Accent, 0.0, 0.88, -0.57, 0.24, 0.06, 0.03),
-    part(Accent, 0.0, 0.7, -0.57, 0.3, 0.07, 0.06),
-    part(Trim, -0.34, 0.22, -0.26, 0.12, 0.44, 0.14),
-    part(Trim, 0.34, 0.22, -0.26, 0.12, 0.44, 0.14),
-    part(Trim, -0.34, 0.22, 0.32, 0.12, 0.44, 0.14),
-    part(Trim, 0.34, 0.22, 0.32, 0.12, 0.44, 0.14),
-];
-
-/// The ranged Fodder's spitting sac.
-const SAC: Part = part(Accent, 0.0, 0.98, 0.22, 0.34, 0.3, 0.34);
-
-const DUELIST: &[Part] = &[
-    part(Trim, -0.18, 0.5, 0.0, 0.16, 1.0, 0.2),
-    part(Trim, 0.18, 0.5, 0.0, 0.16, 1.0, 0.2),
-    part(Hull, 0.0, 1.36, 0.0, 0.62, 0.76, 0.34),
-    part(Hull, 0.0, 1.93, 0.0, 0.3, 0.32, 0.3),
-    part(Accent, 0.0, 1.95, -0.16, 0.26, 0.07, 0.02),
-    part(Trim, 0.44, 1.38, -0.34, 0.16, 0.18, 1.05),
-    part(Accent, 0.44, 1.38, -0.89, 0.08, 0.08, 0.05),
-    part(Trim, -0.44, 1.2, -0.2, 0.07, 0.55, 0.42),
-];
-
-const ANCHOR: &[Part] = &[
-    part(Trim, 0.0, 0.45, 0.0, 1.9, 0.9, 1.6),
-    part(Hull, 0.0, 1.5, 0.0, 1.5, 1.22, 1.2),
-    part(Hull, 0.0, 2.34, -0.2, 0.52, 0.42, 0.52),
-    part(Accent, 0.0, 1.55, -0.62, 0.46, 0.46, 0.06),
-    part(Accent, 0.0, 2.36, -0.47, 0.36, 0.06, 0.03),
-    part(Trim, -1.02, 2.0, -0.2, 0.46, 0.48, 1.3),
-    part(Trim, 1.02, 2.0, -0.2, 0.46, 0.48, 1.3),
-];
-
+/// The visible body of an enemy. It outlives the enemy to fall and lie there.
 #[derive(Component)]
-struct EnemyVisual {
-    rig: Entity,
-    materials: [Handle<RetroMaterial>; 3],
-    tints: [Vec3; 3],
+struct Monster {
+    /// The enemy being mirrored; none once it is a corpse.
+    source: Option<Entity>,
+    kind: Kind,
+    anim: Anim,
+    /// Seconds in the current animation.
+    since: f32,
+    /// Walk cycle position in frames.
+    stride: f32,
+    drawn: Option<(std::mem::Discriminant<Anim>, u32)>,
+    flash: f32,
+    mesh: Handle<Mesh>,
+    material: Handle<RetroMaterial>,
+    /// Skid left over from the killing blow.
+    slide: Vec3,
+}
+
+/// A severed piece tumbling through the air.
+#[derive(Component)]
+struct Gib {
+    velocity: Vec3,
+    spin: Vec3,
+    age: f32,
+}
+
+/// Gives each new enemy its body.
+fn spawn_monsters(
+    mut commands: Commands,
+    bestiary: Res<Bestiary>,
+    arena: Res<Arena>,
+    added: Query<(Entity, &Enemy, &Body), Added<Enemy>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<RetroMaterial>>,
+) {
+    for (source, enemy, body) in &added {
+        let kind = Kind::of(enemy.role, enemy.ranged);
+        let (model, texture) = &bestiary.bodies[kind as usize];
+        let light = world::light_at(&arena, body.pos);
+        let mesh = meshes.add(model.mesh(&pose(kind, Anim::Idle, 0), light));
+        let material = materials.add(RetroMaterial {
+            params: RetroParams::default(),
+            texture: texture.clone(),
+        });
+        commands.spawn((
+            Monster {
+                source: Some(source),
+                kind,
+                anim: Anim::Idle,
+                since: 0.0,
+                stride: 0.0,
+                drawn: None,
+                flash: 0.0,
+                mesh: mesh.clone(),
+                material: material.clone(),
+                slide: Vec3::ZERO,
+            },
+            Mesh3d(mesh),
+            MeshMaterial3d(material),
+            Transform::from_translation(body.pos).with_rotation(Quat::from_rotation_y(body.yaw)),
+            NoFrustumCulling,
+        ));
+    }
+}
+
+/// Tears a monster into its head, limbs and meat.
+fn scatter(commands: &mut Commands, bestiary: &Bestiary, kind: Kind, at: Vec3, dir: Vec3) {
+    let (size, height) = match kind {
+        Kind::Gnasher | Kind::Retcher => (0.9, 0.6),
+        Kind::Warden => (1.2, 1.3),
+        Kind::Hulk => (1.8, 1.6),
+    };
+    let i = kind as usize;
+    let meat = &bestiary.meat[i];
+    let pieces = std::iter::once(&bestiary.heads[i])
+        .chain([&bestiary.limbs[i]; 2])
+        .chain(bestiary.chunks.iter().cycle().take(7));
+    let random = || fastrand::f32() * 2.0 - 1.0;
+    let push = dir.with_y(0.0).normalize_or_zero();
+    for mesh in pieces {
+        let velocity = push * (1.0 + fastrand::f32() * 5.0)
+            + Vec3::new(random() * 3.5, 3.0 + fastrand::f32() * 5.0, random() * 3.5);
+        let offset = Vec3::new(random() * 0.2, height + random() * 0.3, random() * 0.2);
+        commands.spawn((
+            Gib {
+                velocity,
+                spin: Vec3::new(random(), random(), random()) * 11.0,
+                age: 0.0,
+            },
+            Mesh3d(mesh.clone()),
+            MeshMaterial3d(meat.clone()),
+            Transform::from_translation(at + offset).with_scale(Vec3::splat(size)),
+        ));
+    }
+}
+
+/// Flashes, kills and gibs bodies as the simulation reports them.
+fn monster_events(
+    mut commands: Commands,
+    mut events: MessageReader<SimEvent>,
+    bestiary: Res<Bestiary>,
+    mut monsters: Query<(Entity, &mut Monster, &Transform)>,
+    gibs: Query<(Entity, &Gib)>,
+) {
+    for event in events.read() {
+        match *event {
+            SimEvent::EnemyHit { entity, .. } => {
+                for (_, mut monster, _) in &mut monsters {
+                    if monster.source == Some(entity) {
+                        monster.flash = 0.09;
+                    }
+                }
+            }
+            SimEvent::EnemyKilled {
+                entity,
+                pos,
+                dir,
+                gib,
+                ..
+            } => {
+                for (visual, mut monster, transform) in &mut monsters {
+                    if monster.source != Some(entity) {
+                        continue;
+                    }
+                    if gib {
+                        commands.entity(visual).despawn();
+                        scatter(&mut commands, &bestiary, monster.kind, pos, dir);
+                        continue;
+                    }
+                    let facing = *transform.forward();
+                    let along = dir.dot(facing);
+                    let variant = if along < -0.4 {
+                        0
+                    } else if along > 0.4 {
+                        1
+                    } else {
+                        2
+                    };
+                    monster.source = None;
+                    monster.anim = Anim::Death(variant);
+                    monster.since = 0.0;
+                    monster.drawn = None;
+                    monster.slide = dir.with_y(0.0).normalize_or_zero() * 3.5;
+                }
+                let mut corpses: Vec<(Entity, f32)> = monsters
+                    .iter()
+                    .filter(|(_, m, _)| m.source.is_none())
+                    .map(|(e, m, _)| (e, m.since))
+                    .collect();
+                if corpses.len() > MAX_CORPSES {
+                    corpses.sort_by(|a, b| b.1.total_cmp(&a.1));
+                    for &(corpse, _) in corpses.iter().take(corpses.len() - MAX_CORPSES) {
+                        commands.entity(corpse).try_despawn();
+                    }
+                }
+                let mut pieces: Vec<(Entity, f32)> = gibs.iter().map(|(e, g)| (e, g.age)).collect();
+                if pieces.len() > MAX_GIBS {
+                    pieces.sort_by(|a, b| b.1.total_cmp(&a.1));
+                    for &(piece, _) in pieces.iter().take(pieces.len() - MAX_GIBS) {
+                        commands.entity(piece).try_despawn();
+                    }
+                }
+            }
+            SimEvent::SectorStarted { .. } => {
+                for (visual, monster, _) in &monsters {
+                    if monster.source.is_none() {
+                        commands.entity(visual).try_despawn();
+                    }
+                }
+                for (piece, _) in &gibs {
+                    commands.entity(piece).try_despawn();
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// What a living enemy's body should be doing.
+fn anim_of(enemy: &Enemy, speed: f32) -> Anim {
+    match enemy.state {
+        AiState::Execution => Anim::Strike(enemy.attack),
+        AiState::Recovery => Anim::Recover,
+        _ if enemy.flinch > 0.0 => Anim::Pain,
+        AiState::Approach if enemy.windup > 0.0 => Anim::Windup(enemy.attack, enemy.progress()),
+        _ if speed > 0.6 => Anim::Walk,
+        _ => Anim::Idle,
+    }
+}
+
+/// The walking speed each gait was drawn for.
+fn gait(kind: Kind) -> f32 {
+    match kind {
+        Kind::Gnasher | Kind::Retcher => 6.0,
+        Kind::Warden => 4.5,
+        Kind::Hulk => 1.6,
+    }
+}
+
+/// Moves bodies with their enemies and steps their poses ten times a second.
+fn animate_monsters(
+    mut commands: Commands,
+    time: Res<Time>,
+    fixed: Res<Time<Fixed>>,
+    bestiary: Res<Bestiary>,
+    arena: Res<Arena>,
+    enemies: Query<(&Enemy, &Body)>,
+    mut monsters: Query<(Entity, &mut Monster, &mut Transform)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<RetroMaterial>>,
+) {
+    let dt = time.delta_secs();
+    for (entity, mut monster, mut transform) in &mut monsters {
+        monster.flash = (monster.flash - dt).max(0.0);
+        let mut speed = 0.0;
+        let anim = match monster.source {
+            Some(source) => {
+                let Ok((enemy, body)) = enemies.get(source) else {
+                    // Gone without dying: the run was restarted.
+                    commands.entity(entity).despawn();
+                    continue;
+                };
+                transform.translation = body.previous_pos.lerp(body.pos, fixed.overstep_fraction());
+                transform.rotation = Quat::from_rotation_y(body.yaw);
+                speed = body.velocity.xz().length();
+                anim_of(enemy, speed)
+            }
+            None => {
+                transform.translation += monster.slide * dt;
+                monster.slide *= (1.0 - 6.0 * dt).max(0.0);
+                monster.anim
+            }
+        };
+        if std::mem::discriminant(&anim) == std::mem::discriminant(&monster.anim) {
+            monster.since += dt;
+        } else {
+            monster.since = 0.0;
+        }
+        monster.anim = anim;
+        if anim == Anim::Walk {
+            monster.stride += dt * 10.0 * (speed / gait(monster.kind)).clamp(0.5, 1.6);
+        }
+        let step = (monster.since * 10.0) as u32;
+        let frame = match anim {
+            Anim::Walk => monster.stride as u32,
+            Anim::Death(_) => step.min(DEATH_FRAMES),
+            // Offset by identity so a crowd does not breathe in unison.
+            Anim::Idle => step + entity.index_u32() % 17,
+            _ => step,
+        };
+        let key = (std::mem::discriminant(&anim), frame);
+        if monster.drawn != Some(key) {
+            monster.drawn = Some(key);
+            let mut light = world::light_at(&arena, transform.translation);
+            if monster.source.is_none() {
+                light *= 0.75;
+            }
+            if let Some(mut mesh) = meshes.get_mut(&monster.mesh) {
+                let posed = pose(monster.kind, anim, frame);
+                bestiary.bodies[monster.kind as usize]
+                    .0
+                    .repose(&mut mesh, &posed, light);
+            }
+        }
+        let glow = if monster.flash > 0.0 {
+            Vec4::new(0.3, 0.2, 0.14, 0.0)
+        } else {
+            Vec4::ZERO
+        };
+        if materials
+            .get(&monster.material)
+            .is_some_and(|m| m.params.glow != glow)
+            && let Some(mut material) = materials.get_mut(&monster.material)
+        {
+            material.params.glow = glow;
+        }
+    }
+}
+
+/// Whether a point is inside something a gib would bounce off.
+fn solid_at(arena: &Arena, at: Vec3) -> bool {
+    at.x.abs() > HALF - 0.1
+        || at.z.abs() > HALF - 0.1
+        || arena
+            .blocks
+            .iter()
+            .any(|b| at.cmpge(b.min).all() && at.cmple(b.max).all())
+}
+
+/// Flies, bounces and bleeds the severed pieces.
+fn animate_gibs(
+    mut commands: Commands,
+    time: Res<Time>,
+    arena: Res<Arena>,
+    mut particles: ResMut<Particles>,
+    mut decals: ResMut<Decals>,
+    mut gibs: Query<(Entity, &mut Gib, &mut Transform)>,
+) {
+    let dt = time.delta_secs();
+    for (entity, mut gib, mut transform) in &mut gibs {
+        gib.age += dt;
+        if gib.age > 25.0 {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        if gib.velocity == Vec3::ZERO || dt == 0.0 {
+            continue;
+        }
+        gib.velocity.y -= 18.0 * dt;
+        let mut next = transform.translation + gib.velocity * dt;
+        if solid_at(&arena, next.with_y(transform.translation.y)) {
+            gib.velocity.x *= -0.4;
+            gib.velocity.z *= -0.4;
+            next = transform.translation;
+        }
+        let floor = 0.09 * transform.scale.y;
+        if next.y < floor {
+            next.y = floor;
+            if gib.velocity.y < -3.5 {
+                decals.add(Mark::Splat, next.with_y(0.0), Vec3::Y, 0.45, 0.85);
+            }
+            gib.velocity *= Vec3::new(0.6, -0.3, 0.6);
+            gib.spin *= 0.55;
+            if gib.velocity.length() < 1.2 {
+                gib.velocity = Vec3::ZERO;
+            }
+        }
+        transform.translation = next;
+        transform.rotate(Quat::from_scaled_axis(gib.spin * dt));
+        if gib.velocity.length() > 3.0 {
+            particles.spray(
+                next,
+                Vec3::ZERO,
+                Spray {
+                    ramp: Ramp::Blood,
+                    count: 1,
+                    spread: 0.3,
+                    size: 0.05,
+                    life: 0.4,
+                    gravity: 9.0,
+                    drag: 1.0,
+                },
+            );
+        }
+    }
+}
+
+/// Removes every body and piece.
+fn clear(mut commands: Commands, left: Query<Entity, Or<(With<Monster>, With<Gib>)>>) {
+    for entity in &left {
+        commands.entity(entity).despawn();
+    }
 }
 
 /// Ground ring or aim line shown during a wind-up.
 #[derive(Component)]
 struct Telegraph(Entity);
-
-/// Gives each new enemy its visible body.
-fn dress_enemies(
-    mut commands: Commands,
-    textures: Res<Textures>,
-    kit: Res<Kit>,
-    enemies: Query<(Entity, &Enemy, &Body), Added<Enemy>>,
-    mut materials: ResMut<Assets<RetroMaterial>>,
-) {
-    for (entity, enemy, body) in &enemies {
-        let (parts, colors) = match enemy.role {
-            Role::Fodder => (
-                FODDER,
-                [palette::RUST, palette::SLATE_DARK, palette::SULFUR],
-            ),
-            Role::Duelist => (DUELIST, [palette::SLATE, palette::IRON, palette::COPPER]),
-            Role::Anchor => (
-                ANCHOR,
-                [palette::OCHRE, palette::SLATE_DARK, palette::SULFUR],
-            ),
-        };
-        let tints = colors.map(linear);
-        let handles = [0, 1, 2].map(|i| {
-            let glow = if i == 2 { 0.4 } else { 0.06 };
-            materials.add(solid(&textures, colors[i], glow))
-        });
-        let rig = commands
-            .spawn((Transform::default(), Visibility::default(), ChildOf(entity)))
-            .id();
-        let extra = (enemy.ranged).then_some(&SAC);
-        for &(slot, centre, size) in parts.iter().chain(extra) {
-            commands.spawn((
-                Mesh3d(kit.cube.clone()),
-                MeshMaterial3d(handles[slot as usize].clone()),
-                Transform::from_translation(centre).with_scale(size),
-                ChildOf(rig),
-            ));
-        }
-        commands.entity(entity).insert((
-            Transform::from_translation(body.pos),
-            Visibility::default(),
-            EnemyVisual {
-                rig,
-                materials: handles,
-                tints,
-            },
-        ));
-    }
-}
-
-/// Moves and poses enemies to show what they are doing.
-fn pose_enemies(
-    time: Res<Time>,
-    fixed: Res<Time<Fixed>>,
-    state: Res<State<Screen>>,
-    mut enemies: Query<(&Enemy, &Body, &EnemyVisual, &mut Transform)>,
-    mut rigs: Query<&mut Transform, Without<EnemyVisual>>,
-    mut materials: ResMut<Assets<RetroMaterial>>,
-) {
-    if *state.get() != Screen::InGame {
-        return;
-    }
-    let t = time.elapsed_secs();
-    for (enemy, body, visual, mut transform) in &mut enemies {
-        transform.translation = body.previous_pos.lerp(body.pos, fixed.overstep_fraction());
-        transform.rotation = Quat::from_rotation_y(body.yaw);
-        let p = enemy.progress();
-        let moving = body.velocity.xz().length_squared() > 0.1;
-        let bob = if moving {
-            (t * 14.0).sin().abs() * 0.06
-        } else {
-            0.0
-        };
-        // Pose and glow make each phase readable from across the room.
-        let (tilt, squash, glow, shade) = match enemy.state {
-            AiState::Approach if enemy.windup > 0.0 => {
-                let pulse = 0.55 + 0.45 * (t * 28.0).sin();
-                (0.3 * p, 1.0 + 0.12 * p, p * pulse, 1.0)
-            }
-            AiState::Execution => (-0.35, 1.0, 1.0, 1.25),
-            AiState::Recovery => (-0.55, 0.82, 0.0, 0.45),
-            AiState::Cooldown => (-0.55 * (1.0 - p), 0.82 + 0.18 * p, 0.0, 0.45 + 0.55 * p),
-            _ => (0.0, 1.0, 0.0, 1.0),
-        };
-        if let Ok(mut rig) = rigs.get_mut(visual.rig) {
-            rig.translation.y = bob;
-            rig.rotation = Quat::from_rotation_x(tilt);
-            rig.scale = Vec3::new(1.0, squash, 1.0);
-        }
-        let signal = linear(if enemy.attack == Attack::Spit {
-            palette::COPPER
-        } else {
-            palette::SULFUR
-        });
-        for (i, handle) in visual.materials.iter().enumerate() {
-            let base = visual.tints[i];
-            let idle = if i == 2 { 0.4 } else { 0.06 };
-            let next_glow = (base * idle * shade + signal * glow * 0.7).extend(0.0);
-            let next_tint = (base * shade).extend(1.0);
-            let changed = materials
-                .get(handle)
-                .is_some_and(|m| m.params.glow != next_glow || m.params.tint != next_tint);
-            if changed && let Some(mut material) = materials.get_mut(handle) {
-                material.params.glow = next_glow;
-                material.params.tint = next_tint;
-            }
-        }
-    }
-}
 
 /// Shows where a winding-up attack will land.
 fn telegraphs(
@@ -314,16 +675,18 @@ fn drop_telegraph(
     }
 }
 
-/// Visual companion of a ground hazard or shockwave.
+/// Visual companion of a projectile, barrel, hazard or shockwave.
 #[derive(Component)]
 struct AreaMesh;
 
-/// Gives new projectiles and hazards their visuals.
+/// Gives new projectiles, barrels and hazards their visuals.
 fn dress_projectiles(
     mut commands: Commands,
     kit: Res<Kit>,
+    props: Res<Props>,
     bolts: Query<(Entity, &Bolt), Added<Bolt>>,
     grenades: Query<(Entity, &Grenade), Added<Grenade>>,
+    barrels: Query<(Entity, &Barrel), Added<Barrel>>,
     hazards: Query<(Entity, &Hazard), Added<Hazard>>,
     waves: Query<(Entity, &Wave), Added<Wave>>,
 ) {
@@ -336,24 +699,34 @@ fn dress_projectiles(
         ));
     };
     for (entity, bolt) in &bolts {
-        let (material, size) = if bolt.attack == Attack::Spit {
-            (&kit.copper, 0.14)
+        let (mesh, material) = if bolt.attack == Attack::Spit {
+            &props.spit
         } else {
-            (&kit.sulfur, 0.26)
+            &props.bolt
         };
         add(
             entity,
-            &kit.cube,
+            mesh,
             material,
-            Transform::from_translation(bolt.pos).with_scale(Vec3::splat(size)),
+            Transform::from_translation(bolt.pos),
         );
     }
     for (entity, grenade) in &grenades {
+        let (mesh, material) = &props.grenade;
         add(
             entity,
-            &kit.cube,
-            &kit.slate,
-            Transform::from_translation(grenade.pos).with_scale(Vec3::splat(0.18)),
+            mesh,
+            material,
+            Transform::from_translation(grenade.pos),
+        );
+    }
+    for (entity, drum) in &barrels {
+        let (mesh, material) = &props.barrel;
+        add(
+            entity,
+            mesh,
+            material,
+            Transform::from_translation(drum.pos),
         );
     }
     for (entity, hazard) in &hazards {
@@ -378,34 +751,68 @@ fn dress_projectiles(
     }
 }
 
-/// Keeps projectile and hazard visuals in step with the simulation.
+/// Keeps projectile, barrel and hazard visuals in step, with their trails.
 fn move_projectiles(
     time: Res<Time>,
     fixed: Res<Time<Fixed>>,
     kit: Res<Kit>,
+    mut particles: ResMut<Particles>,
     mut bolts: Query<(&Bolt, &mut Transform), With<AreaMesh>>,
     mut grenades: Query<(&Grenade, &mut Transform), (With<AreaMesh>, Without<Bolt>)>,
+    mut barrels: Query<(&Barrel, &mut Transform), (Without<Bolt>, Without<Grenade>)>,
     mut hazards: Query<
         (&Hazard, &mut Transform, &mut Mesh3d),
-        (With<AreaMesh>, Without<Bolt>, Without<Grenade>),
+        (Without<Bolt>, Without<Grenade>, Without<Barrel>),
     >,
     mut waves: Query<
         (&Wave, &mut Transform),
         (
-            With<AreaMesh>,
             Without<Bolt>,
             Without<Grenade>,
+            Without<Barrel>,
             Without<Hazard>,
         ),
     >,
 ) {
+    let dt = time.delta_secs();
+    let alpha = fixed.overstep_fraction();
+    let trail = |ramp, size, life, gravity| Spray {
+        ramp,
+        count: 1,
+        spread: 0.35,
+        size,
+        life,
+        gravity,
+        drag: 2.0,
+    };
     for (bolt, mut transform) in &mut bolts {
-        transform.translation = bolt.previous_pos.lerp(bolt.pos, fixed.overstep_fraction());
-        transform.rotate_local_z(time.delta_secs() * 9.0);
+        transform.translation = bolt.previous_pos.lerp(bolt.pos, alpha);
+        transform.rotate_local_z(dt * 9.0);
+        transform.rotate_local_x(dt * 7.0);
+        if dt > 0.0 {
+            let spray = if bolt.attack == Attack::Spit {
+                trail(Ramp::Bile, 0.06, 0.3, 5.0)
+            } else {
+                trail(Ramp::Spark, 0.05, 0.25, 0.0)
+            };
+            particles.spray(transform.translation, Vec3::ZERO, spray);
+        }
     }
     for (grenade, mut transform) in &mut grenades {
         transform.translation = grenade.pos;
-        transform.rotate_local_x(time.delta_secs() * 8.0);
+        transform.rotate_local_x(dt * 8.0);
+        if dt > 0.0 {
+            let spray = trail(Ramp::Smoke, 0.07, 0.5, -1.0);
+            particles.spray(grenade.pos, Vec3::ZERO, spray);
+        }
+    }
+    for (drum, mut transform) in &mut barrels {
+        transform.translation = drum.previous_pos.lerp(drum.pos, alpha);
+        if drum.velocity.length_squared() > 1.0 && dt > 0.0 {
+            transform.rotate_y(dt * 11.0);
+            let spray = trail(Ramp::Spark, 0.035, 0.3, 9.0);
+            particles.spray(transform.translation + Vec3::Y * 0.05, Vec3::Y, spray);
+        }
     }
     for (hazard, mut transform, mut mesh) in &mut hazards {
         transform.scale = Vec3::new(hazard.radius, 1.0, hazard.radius);
@@ -418,218 +825,61 @@ fn move_projectiles(
         if mesh.0 != *wanted {
             mesh.0 = wanted.clone();
         }
+        if hazard.arming <= 0.0 && dt > 0.0 {
+            let angle = fastrand::f32() * std::f32::consts::TAU;
+            let out = fastrand::f32().sqrt() * hazard.radius;
+            let at = hazard.pos + Vec3::new(angle.cos() * out, 0.1, angle.sin() * out);
+            let ramp = match hazard.kind {
+                HazardKind::Sulfur => Ramp::Fire,
+                HazardKind::Vent => Ramp::Dust,
+            };
+            particles.spray(at, Vec3::Y * 2.0, trail(ramp, 0.1, 0.5, -2.0));
+        }
     }
     for (wave, mut transform) in &mut waves {
         transform.scale = Vec3::new(wave.radius, 0.35, wave.radius);
-    }
-}
-
-/// A short lived cube: debris, spark, tracer or blast.
-#[derive(Component)]
-struct Fx {
-    life: f32,
-    total: f32,
-    velocity: Vec3,
-    gravity: f32,
-    size: Vec3,
-    grow: f32,
-}
-
-/// Spawns one short-lived effect.
-fn spawn_fx(
-    commands: &mut Commands,
-    kit: &Kit,
-    material: &Handle<RetroMaterial>,
-    transform: Transform,
-    fx: Fx,
-) {
-    commands.spawn((
-        Mesh3d(kit.cube.clone()),
-        MeshMaterial3d(material.clone()),
-        transform,
-        fx,
-    ));
-}
-
-/// Deterministic-looking scatter directions for particles.
-fn spray(i: usize) -> Vec3 {
-    let k = i as f32 * 2.399_963;
-    let y = (i as f32 * 0.618_034).fract() * 1.4 - 0.4;
-    Vec3::new(k.cos(), y, k.sin()).normalize()
-}
-
-/// Throws a spray of sparks from a point.
-fn burst(
-    commands: &mut Commands,
-    kit: &Kit,
-    material: &Handle<RetroMaterial>,
-    pos: Vec3,
-    count: usize,
-    speed: f32,
-    size: f32,
-    life: f32,
-) {
-    for i in 0..count {
-        let pace = 0.5 + (i as f32 * 0.37).fract();
-        spawn_fx(
-            commands,
-            kit,
-            material,
-            Transform::from_translation(pos),
-            Fx {
-                life,
-                total: life,
-                velocity: spray(i) * speed * pace,
-                gravity: 12.0,
-                size: Vec3::splat(size),
-                grow: 0.0,
-            },
-        );
-    }
-}
-
-/// Spawns the effect that goes with each simulation event.
-fn event_effects(mut commands: Commands, kit: Res<Kit>, mut events: MessageReader<SimEvent>) {
-    for event in events.read() {
-        match *event {
-            SimEvent::Shot { from, to, .. } => {
-                let delta = to - from;
-                let Ok(dir) = Dir3::new(delta) else {
-                    continue;
-                };
-                // Start the tracer at the muzzle, low and to the right.
-                let right = dir.cross(Vec3::Y).normalize_or_zero();
-                let muzzle = from + *dir * 0.9 + right * 0.18 - Vec3::Y * 0.14;
-                let line = to - muzzle;
-                spawn_fx(
-                    &mut commands,
-                    &kit,
-                    &kit.bone,
-                    Transform::from_translation(muzzle + line * 0.5)
-                        .looking_to(line.normalize_or(*dir), Vec3::Y),
-                    Fx {
-                        life: 0.05,
-                        total: 0.05,
-                        velocity: Vec3::ZERO,
-                        gravity: 0.0,
-                        size: Vec3::new(0.012, 0.012, line.length()),
-                        grow: 0.0,
-                    },
-                );
-                burst(
-                    &mut commands,
-                    &kit,
-                    &kit.bone,
-                    to - *dir * 0.05,
-                    3,
-                    2.5,
-                    0.03,
-                    0.18,
-                );
+        if dt > 0.0 {
+            for _ in 0..4 {
+                let angle = fastrand::f32() * std::f32::consts::TAU;
+                let out = Vec3::new(angle.cos(), 0.0, angle.sin());
+                let spray = trail(Ramp::Dust, 0.09, 0.45, 4.0);
+                particles.spray(wave.center + out * wave.radius, Vec3::Y * 2.0, spray);
             }
-            SimEvent::EnemyHit { pos } => {
-                burst(&mut commands, &kit, &kit.sulfur, pos, 5, 3.0, 0.05, 0.25);
-            }
-            SimEvent::EnemyKilled { role, pos } => {
-                let (count, size) = match role {
-                    Role::Fodder => (14, 0.12),
-                    Role::Duelist => (20, 0.16),
-                    Role::Anchor => (36, 0.26),
-                };
-                burst(&mut commands, &kit, &kit.rust, pos, count, 5.0, size, 0.7);
-                burst(
-                    &mut commands,
-                    &kit,
-                    &kit.iron,
-                    pos,
-                    count / 2,
-                    3.5,
-                    size,
-                    0.9,
-                );
-            }
-            SimEvent::Explosion { pos } => {
-                burst(&mut commands, &kit, &kit.sulfur, pos, 24, 11.0, 0.14, 0.45);
-                burst(&mut commands, &kit, &kit.iron, pos, 24, 6.0, 0.24, 0.9);
-                spawn_fx(
-                    &mut commands,
-                    &kit,
-                    &kit.bone,
-                    Transform::from_translation(pos),
-                    Fx {
-                        life: 0.12,
-                        total: 0.12,
-                        velocity: Vec3::ZERO,
-                        gravity: 0.0,
-                        size: Vec3::splat(0.6),
-                        grow: 22.0,
-                    },
-                );
-            }
-            _ => {}
         }
     }
 }
 
-/// Moves effects and removes finished ones.
-fn animate_fx(
-    mut commands: Commands,
-    time: Res<Time>,
-    state: Res<State<Screen>>,
-    mut effects: Query<(Entity, &mut Fx, &mut Transform)>,
-) {
-    // Effects hang in place while the fight is frozen.
-    let dt = if *state.get() == Screen::InGame {
-        time.delta_secs()
-    } else {
-        0.0
-    };
-    let reset = matches!(state.get(), Screen::MainMenu | Screen::Intro);
-    for (entity, mut fx, mut transform) in &mut effects {
-        fx.life -= dt;
-        if fx.life <= 0.0 || reset {
-            commands.entity(entity).despawn();
-            continue;
-        }
-        fx.velocity.y -= fx.gravity * dt;
-        transform.translation += fx.velocity * dt;
-        if transform.translation.y < 0.03 && fx.gravity > 0.0 {
-            transform.translation.y = 0.03;
-            fx.velocity = Vec3::ZERO;
-        }
-        let age = 1.0 - fx.life / fx.total;
-        let shrink = if fx.grow > 0.0 {
-            1.0 + fx.grow * age * fx.size.x
-        } else {
-            1.0 - age * 0.6
-        };
-        transform.scale = if fx.size.z > 1.0 {
-            fx.size
-        } else {
-            fx.size * shrink
-        };
-    }
-}
-
-/// Draws enemies, projectiles and effects.
+/// Draws everything that moves in the arena.
 pub struct ActorPlugin;
 
 impl Plugin for ActorPlugin {
-    /// Registers the actor visuals.
+    /// Registers model construction and actor systems.
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, build_kit)
-            .add_observer(drop_telegraph)
+        app.add_observer(drop_telegraph)
+            .add_systems(Startup, build)
             .add_systems(
                 Update,
                 (
-                    dress_enemies,
+                    (
+                        spawn_monsters,
+                        monster_events,
+                        animate_monsters,
+                        animate_gibs,
+                    )
+                        .chain(),
                     dress_projectiles,
-                    pose_enemies,
                     telegraphs,
                     move_projectiles,
-                    event_effects,
-                    animate_fx,
                 ),
-            );
+            )
+            // A new arena starts clean, whether by restart or by moving on.
+            .add_systems(
+                Update,
+                clear
+                    .run_if(resource_exists_and_changed::<Arena>)
+                    .before(spawn_monsters),
+            )
+            .add_systems(OnEnter(Screen::MainMenu), clear)
+            .add_systems(OnExit(Screen::GameOver), clear);
     }
 }

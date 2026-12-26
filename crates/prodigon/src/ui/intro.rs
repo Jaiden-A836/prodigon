@@ -6,7 +6,7 @@ use bevy_egui::{
     egui::{Align2, Color32, Order, Pos2, Rect, Vec2},
 };
 
-use super::{UiSet, logo, widgets};
+use super::{UiSet, hud, logo, widgets};
 use crate::{
     flow::Screen,
     intro::{AWAKENING, END, IntroClock, SKIP_HOLD, TITLE},
@@ -59,7 +59,7 @@ fn overlay(
             // The indicator stutters before it holds.
             let online = t > 12.9 && (t > 13.7 || (t * 17.0).fract() < 0.5);
             if online {
-                boot_hud(painter, full);
+                hud::boot(painter, full);
             }
         }
         if t >= TITLE {
@@ -103,36 +103,4 @@ fn overlay(
         }
     });
     Ok(())
-}
-
-/// The HUD flickering on as the Vanguard wakes.
-fn boot_hud(painter: &bevy_egui::egui::Painter, full: Rect) {
-    let y = full.bottom() - 112.0;
-    let left = Rect::from_min_size(Pos2::new(full.left() + 24.0, y), Vec2::new(320.0, 60.0));
-    widgets::panel(painter, left, 0.85);
-    widgets::text(
-        painter,
-        left.min + Vec2::new(24.0, 20.0),
-        Align2::LEFT_CENTER,
-        14.0,
-        widgets::color(palette::COPPER),
-        "[===] PLATING",
-    );
-    widgets::gauge(
-        painter,
-        Rect::from_min_size(left.min + Vec2::new(24.0, 34.0), Vec2::new(272.0, 10.0)),
-        10,
-        1.0,
-        widgets::color(palette::COPPER),
-    );
-    let right = Rect::from_min_size(Pos2::new(full.right() - 344.0, y), Vec2::new(320.0, 60.0));
-    widgets::panel(painter, right, 0.85);
-    widgets::text(
-        painter,
-        right.center(),
-        Align2::CENTER_CENTER,
-        20.0,
-        widgets::color(palette::BONE),
-        "[1]*   [2]   [3]",
-    );
 }

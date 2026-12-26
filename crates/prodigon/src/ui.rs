@@ -1,5 +1,6 @@
 //! The interface: one visual language of bolted iron, shared by every screen.
 
+mod face;
 mod hud;
 mod intro;
 mod logo;

@@ -297,15 +297,7 @@ fn audio(ui: &mut Ui, body: Rect, s: &mut Settings, sounds: &mut Vec<Sfx>) {
         percent,
     );
     gauge_row(ui, body, 1, "SFX / COMBAT", &mut s.sfx, (0.0, 1.0), percent);
-    gauge_row(
-        ui,
-        body,
-        2,
-        "AMBIENT HUM",
-        &mut s.ambient,
-        (0.0, 1.0),
-        percent,
-    );
+    gauge_row(ui, body, 2, "MUSIC", &mut s.ambient, (0.0, 1.0), percent);
     toggle_row(ui, body, 4, "MUTE AUDIO", &mut s.mute, sounds);
 }
 

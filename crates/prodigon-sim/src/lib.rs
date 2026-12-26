@@ -13,6 +13,8 @@ pub mod input;
 pub mod nav;
 pub mod physics;
 pub mod player;
+#[cfg(test)]
+mod playtest;
 pub mod tuning;
 pub mod vitals;
 pub mod weapons;
@@ -22,9 +24,9 @@ use bevy::{ecs::schedule::ScheduleLabel, prelude::*};
 use crate::{
     arena::Arena,
     director::{Director, DirectorSignal},
-    enemy::Enemy,
+    enemy::{Enemy, Role},
     events::SimEvent,
-    hazards::{Bolt, Grenade, Hazard, Wave},
+    hazards::{Barrel, Blasts, Bolt, Grenade, Hazard, Wave},
     input::PlayerInput,
     nav::NavField,
     player::Player,
@@ -55,6 +57,39 @@ impl SimTime {
 #[derive(Resource, Clone, Copy, Debug, Default)]
 pub struct Stats {
     pub kills: u32,
+    pub score: u32,
+    /// Kills in quick succession.
+    pub chain: u32,
+    /// Seconds left before the chain breaks.
+    pub chain_timer: f32,
+    pub best_chain: u32,
+}
+
+impl Stats {
+    /// Counts a kill, extending the chain it multiplies the score by.
+    pub fn score_kill(&mut self, role: Role, events: &mut MessageWriter<SimEvent>) {
+        self.kills += 1;
+        self.chain += 1;
+        self.chain_timer = tuning::chain::WINDOW;
+        self.best_chain = self.best_chain.max(self.chain);
+        let value = match role {
+            Role::Fodder => 10,
+            Role::Duelist => 50,
+            Role::Anchor => 100,
+        };
+        self.score += value * self.chain.min(10);
+        if self.chain >= 2 {
+            events.write(SimEvent::Chain { length: self.chain });
+        }
+        if self.chain == tuning::chain::OVERDRIVE {
+            events.write(SimEvent::OverdriveStarted);
+        }
+    }
+
+    /// Whether the chain is long enough to speed the weapons up.
+    pub fn overdrive(&self) -> bool {
+        self.chain >= tuning::chain::OVERDRIVE
+    }
 }
 
 /// Adds the headless game simulation to an app.
@@ -74,13 +109,17 @@ impl Plugin for SimPlugin {
                     director::run,
                     player::movement,
                     weapons::arsenal,
+                    hazards::shove,
                     hazards::grenades,
+                    hazards::barrels,
+                    hazards::blasts,
                     enemy::think,
                     enemy::separate,
                     hazards::bolts,
                     hazards::areas,
                     director::interact,
                     player::regenerate,
+                    cool_chain,
                     latch_input,
                 )
                     .chain()
@@ -92,6 +131,15 @@ impl Plugin for SimPlugin {
 
 fn advance_time(mut time: ResMut<SimTime>) {
     time.tick += 1;
+}
+
+fn cool_chain(mut stats: ResMut<Stats>) {
+    if stats.chain_timer > 0.0 {
+        stats.chain_timer -= tuning::DT;
+        if stats.chain_timer <= 0.0 {
+            stats.chain = 0;
+        }
+    }
 }
 
 fn latch_input(mut input: ResMut<PlayerInput>) {
@@ -111,6 +159,7 @@ pub fn start_run(world: &mut World, seed: u64) {
             With<Grenade>,
             With<Hazard>,
             With<Wave>,
+            With<Barrel>,
         )>>()
         .iter(world)
         .collect();
@@ -122,6 +171,10 @@ pub fn start_run(world: &mut World, seed: u64) {
     let arena = Arena::for_sector(1);
     world.insert_resource(Director::new(1, &mut rng));
     world.insert_resource(NavField::new(&arena));
+    for &pos in &arena.barrels {
+        world.spawn(Barrel::new(pos));
+    }
+    world.insert_resource(Blasts::default());
     world.insert_resource(Player::new(arena.player_start));
     world.insert_resource(arena);
     world.insert_resource(rng);

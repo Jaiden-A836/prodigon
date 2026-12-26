@@ -30,6 +30,8 @@ pub struct Player {
     pub arsenal: Arsenal,
     /// What landed the final blow.
     pub death: Option<&'static str>,
+    /// How much harder blows land in the current sector.
+    pub threat: f32,
 }
 
 impl Player {
@@ -46,6 +48,7 @@ impl Player {
             vitals: Vitals::default(),
             arsenal: Arsenal::default(),
             death: None,
+            threat: 1.0,
         }
     }
 
@@ -76,7 +79,7 @@ impl Player {
         if !self.alive() {
             return;
         }
-        let hit = self.vitals.damage(amount);
+        let hit = self.vitals.damage(amount * self.threat);
         if hit.bled > 0.0 {
             events.write(SimEvent::HealthHit);
         } else if hit.absorbed > 0.0 {
@@ -153,6 +156,8 @@ pub fn movement(
     }
     player.velocity.y -= GRAVITY * DT;
 
+    let falling = -player.velocity.y;
+    let was_grounded = player.grounded;
     let moved = move_body(
         &arena,
         &mut player.pos,
@@ -162,6 +167,9 @@ pub fn movement(
         DT,
     );
     player.grounded = moved.grounded;
+    if moved.grounded && !was_grounded && falling > 6.0 {
+        events.write(SimEvent::Landed { speed: falling });
+    }
 }
 
 /// Refills plating and announces when it starts and completes.

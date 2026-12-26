@@ -1,29 +1,38 @@
-//! The held weapon, a child of the camera.
+//! The held weapon, a child of the camera: recoil, pumping, sway and flash.
 
 use bevy::prelude::*;
 use prodigon_sim::{events::SimEvent, player::Player, weapons::Weapon};
 
 use super::{
-    CameraSet, RetroMaterial, WorldCamera,
-    actors::{Kit, solid},
-    textures::Textures,
+    CameraSet, RetroMaterial, RetroParams, WorldCamera,
+    guns::{self, Gun},
+    model::Pose,
+    textures::image,
     viewing_run,
 };
 use crate::{
     flow::{Screen, SettingsOrigin},
     intro::IntroClock,
-    palette,
 };
 
 /// Kept small and close so it never pokes through walls.
-const SCALE: f32 = 0.32;
-const REST: Vec3 = Vec3::new(0.085, -0.078, -0.19);
+const SCALE: f32 = 0.33;
+const REST: Vec3 = Vec3::new(0.07, -0.053, -0.285);
+/// Seconds the muzzle flash stays.
+const FLASH: f32 = 0.07;
 
 #[derive(Component)]
 struct Hand;
 
 #[derive(Component)]
-struct Model(Weapon);
+struct Held(Weapon);
+
+/// The part of a weapon that recoils or pumps.
+#[derive(Component)]
+struct Action(Weapon);
+
+#[derive(Component)]
+struct Flash(Vec3);
 
 #[derive(Default)]
 struct Motion {
@@ -31,61 +40,26 @@ struct Motion {
     swing: f32,
     raise: f32,
     bob: f32,
+    dip: f32,
+    /// Seconds since the last shot.
+    since: f32,
+    flash: f32,
+    /// How far the weapon trails behind the view.
+    drag: Vec2,
+    looked: Vec2,
 }
-
-#[derive(Clone, Copy)]
-enum Metal {
-    Iron,
-    Slate,
-    Rust,
-    Accent,
-}
-
-type Part = (Metal, [f32; 3], [f32; 3]);
-
-use Metal::{Accent, Iron, Rust, Slate};
-
-/// The Riveter: a boxy pneumatic driver.
-const RIVETER: &[Part] = &[
-    (Slate, [0.0, 0.0, -0.05], [0.14, 0.13, 0.42]),
-    (Iron, [0.0, 0.015, -0.36], [0.06, 0.06, 0.22]),
-    (Iron, [0.0, -0.13, 0.08], [0.08, 0.18, 0.09]),
-    (Rust, [0.0, 0.09, 0.0], [0.09, 0.05, 0.24]),
-    (Accent, [0.0, 0.015, -0.48], [0.075, 0.075, 0.025]),
-    (Accent, [-0.072, 0.02, -0.02], [0.005, 0.03, 0.2]),
-];
-
-const BOILER: &[Part] = &[
-    (Rust, [0.0, 0.0, 0.0], [0.19, 0.16, 0.34]),
-    (Iron, [-0.05, 0.02, -0.31], [0.085, 0.085, 0.3]),
-    (Iron, [0.05, 0.02, -0.31], [0.085, 0.085, 0.3]),
-    (Slate, [0.0, -0.06, -0.23], [0.21, 0.06, 0.12]),
-    (Iron, [0.0, -0.14, 0.1], [0.09, 0.18, 0.1]),
-    (Accent, [0.0, 0.1, 0.02], [0.05, 0.04, 0.12]),
-];
-
-const LANCE: &[Part] = &[
-    (Iron, [0.0, 0.0, -0.05], [0.1, 0.11, 0.46]),
-    (Slate, [-0.045, 0.01, -0.46], [0.025, 0.05, 0.42]),
-    (Slate, [0.045, 0.01, -0.46], [0.025, 0.05, 0.42]),
-    (Accent, [0.0, 0.01, -0.42], [0.022, 0.022, 0.34]),
-    (Rust, [0.0, 0.1, 0.02], [0.07, 0.08, 0.2]),
-    (Iron, [0.0, -0.13, 0.1], [0.08, 0.18, 0.09]),
-];
 
 fn build(
     mut commands: Commands,
     camera: Single<Entity, With<WorldCamera>>,
-    kit: Res<Kit>,
-    textures: Res<Textures>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<RetroMaterial>>,
 ) {
-    let metals = [
-        materials.add(solid(&textures, palette::IRON, 0.02)),
-        materials.add(solid(&textures, palette::SLATE, 0.04)),
-        materials.add(solid(&textures, palette::RUST, 0.03)),
-        materials.add(solid(&textures, palette::SULFUR, 0.6)),
-    ];
+    let atlas = materials.add(RetroMaterial {
+        params: RetroParams::default(),
+        texture: images.add(image(guns::SIZE, guns::SIZE, guns::paint())),
+    });
     let hand = commands
         .spawn((
             Hand,
@@ -94,31 +68,62 @@ fn build(
             ChildOf(*camera),
         ))
         .id();
-    for (weapon, parts) in [
-        (Weapon::Riveter, RIVETER),
-        (Weapon::Boiler, BOILER),
-        (Weapon::Lance, LANCE),
-    ] {
-        let model = commands
+    let rest = Pose::default();
+    let light = Vec3::splat(1.6);
+    let flash = meshes.add(guns::flash().mesh(&rest, Vec3::ONE));
+    for Gun {
+        weapon,
+        body,
+        moving,
+        muzzle,
+    } in guns::guns()
+    {
+        let held = commands
             .spawn((
-                Model(weapon),
+                Held(weapon),
                 Transform::default(),
-                Visibility::Inherited,
+                Visibility::Hidden,
                 ChildOf(hand),
             ))
             .id();
-        for &(metal, centre, size) in parts {
-            commands.spawn((
-                Mesh3d(kit.cube.clone()),
-                MeshMaterial3d(metals[metal as usize].clone()),
-                Transform::from_translation(centre.into()).with_scale(size.into()),
-                ChildOf(model),
-            ));
-        }
+        commands.spawn((
+            Mesh3d(meshes.add(body.mesh(&rest, light))),
+            MeshMaterial3d(atlas.clone()),
+            ChildOf(held),
+        ));
+        commands.spawn((
+            Action(weapon),
+            Mesh3d(meshes.add(moving.mesh(&rest, light))),
+            MeshMaterial3d(atlas.clone()),
+            ChildOf(held),
+        ));
+        commands.spawn((
+            Flash(muzzle),
+            Mesh3d(flash.clone()),
+            MeshMaterial3d(atlas.clone()),
+            Transform::from_translation(muzzle),
+            Visibility::Hidden,
+            ChildOf(held),
+        ));
     }
 }
 
-/// Animates the held weapon and hides it when there is no first-person view.
+/// How far the moving part has travelled back a time after a shot.
+fn stroke(weapon: Weapon, since: f32) -> f32 {
+    let arc = |from: f32, to: f32| {
+        let u = ((since - from) / (to - from)).clamp(0.0, 1.0);
+        (u * std::f32::consts::PI).sin()
+    };
+    match weapon {
+        Weapon::Riveter => 0.07 * arc(0.0, 0.1),
+        Weapon::Boiler => 0.13 * arc(0.3, 0.68),
+        Weapon::Lance => 0.09 * arc(0.0, 0.9),
+    }
+}
+
+/// Moves the held weapon with recoil, pumping, sway and muzzle flash, and hides
+/// it when there is no first-person view.
+#[allow(clippy::too_many_arguments)]
 fn animate(
     time: Res<Time>,
     state: Res<State<Screen>>,
@@ -127,37 +132,48 @@ fn animate(
     player: Res<Player>,
     mut events: MessageReader<SimEvent>,
     mut hand: Single<(&mut Transform, &mut Visibility), With<Hand>>,
-    mut models: Query<(&Model, &mut Visibility), Without<Hand>>,
+    mut held: Query<(&Held, &mut Visibility), Without<Hand>>,
+    mut actions: Query<(&Action, &mut Transform), Without<Hand>>,
+    mut flashes: Query<
+        (&Flash, &mut Transform, &mut Visibility),
+        (Without<Hand>, Without<Held>, Without<Action>),
+    >,
     mut motion: Local<Motion>,
 ) {
     let screen = *state.get();
     let shown = viewing_run(screen, origin.0) || (screen == Screen::Intro && intro.awake());
     let (transform, visibility) = &mut *hand;
-    **visibility = if shown && !player.arsenal.zoomed {
+    **visibility = if shown && !player.arsenal.zoomed && player.alive() {
         Visibility::Visible
     } else {
         Visibility::Hidden
     };
-    for (model, mut visible) in &mut models {
+    for (model, mut visible) in &mut held {
         let wanted = if model.0 == player.arsenal.weapon {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         };
-        if *visible != wanted {
-            *visible = wanted;
-        }
+        visible.set_if_neq(wanted);
     }
+    let mut fired = false;
     for event in events.read() {
-        match event {
+        match *event {
             SimEvent::Shot { weapon, .. } => {
+                fired = true;
                 motion.kick = match weapon {
-                    Weapon::Riveter => 0.5,
-                    Weapon::Boiler | Weapon::Lance => 1.4,
+                    Weapon::Riveter => 0.6,
+                    Weapon::Boiler => 2.2,
+                    Weapon::Lance => 1.8,
                 };
             }
             SimEvent::Melee { .. } => motion.swing = 1.0,
-            SimEvent::WeaponSwitched => motion.raise = 1.0,
+            SimEvent::GrenadeThrown => motion.dip = 0.9,
+            SimEvent::Landed { speed } => motion.dip = (speed / 16.0).min(1.0),
+            SimEvent::WeaponSwitched => {
+                motion.raise = 1.0;
+                motion.since = 10.0;
+            }
             _ => {}
         }
     }
@@ -165,33 +181,68 @@ fn animate(
         return;
     }
     let dt = time.delta_secs();
-    motion.kick *= (-12.0 * dt).exp();
+    motion.since += dt;
+    motion.flash -= dt;
+    if fired {
+        motion.since = 0.0;
+        motion.flash = FLASH;
+    }
+    motion.kick *= (-11.0 * dt).exp();
+    motion.dip *= (-7.0 * dt).exp();
     motion.swing = (motion.swing - dt * 4.0).max(0.0);
-    motion.raise = (motion.raise - dt * 6.0).max(0.0);
+    motion.raise = (motion.raise - dt * 4.5).max(0.0);
     let speed = player.velocity.xz().length();
     if player.grounded && player.slide <= 0.0 {
-        motion.bob += speed * dt * 1.4;
+        motion.bob += speed * dt * 1.2;
     }
+    // The weapon lags a little behind quick turns.
+    let look = Vec2::new(player.yaw, player.pitch);
+    let turned = (look - motion.looked).clamp(Vec2::splat(-0.4), Vec2::splat(0.4));
+    motion.looked = look;
+    motion.drag = (motion.drag + turned * 0.35) * (-9.0 * dt).exp();
+
     let sway = Vec3::new(
         motion.bob.sin() * 0.006,
-        (motion.bob * 2.0).cos() * 0.004,
+        -motion.bob.sin().abs() * 0.007,
         0.0,
-    ) * (speed / 6.0).min(1.5);
+    ) * (speed / 7.0).min(1.3);
+    let breath = Vec3::Y * (time.elapsed_secs() * 1.7).sin() * 0.0012;
+    let drag = Vec3::new(motion.drag.x, -motion.drag.y, 0.0) * 0.06;
     // The bash thrusts the whole weapon forward and across.
     let bash = (motion.swing * std::f32::consts::PI).sin();
+    let slide = if player.slide > 0.0 { 1.0 } else { 0.0 };
     transform.translation = REST
         + sway
+        + breath
+        + drag
         + Vec3::new(
             -0.1 * bash,
-            0.03 * bash - 0.12 * motion.raise,
-            0.045 * motion.kick - 0.12 * bash,
+            0.035 * bash - 0.14 * motion.raise - 0.03 * motion.dip,
+            0.035 * motion.kick - 0.13 * bash,
         );
     transform.rotation = Quat::from_euler(
         EulerRot::YXZ,
-        0.9 * bash + 0.04,
-        0.14 * motion.kick - 0.5 * motion.raise,
-        0.0,
+        0.9 * bash + 0.13,
+        0.12 * motion.kick - 0.6 * motion.raise - 0.25 * motion.dip,
+        -0.16 * slide + motion.drag.x * 0.3,
     );
+    for (action, mut part) in &mut actions {
+        part.translation.z = stroke(action.0, motion.since);
+    }
+    for (flash, mut part, mut visible) in &mut flashes {
+        let lit = motion.flash > 0.0;
+        visible.set_if_neq(if lit {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+        if fired {
+            let roll = fastrand::f32() * std::f32::consts::TAU;
+            part.translation = flash.0;
+            part.rotation = Quat::from_rotation_z(roll);
+            part.scale = Vec3::splat(0.8 + fastrand::f32() * 0.7);
+        }
+    }
 }
 
 /// Draws the weapon in the player's hands.

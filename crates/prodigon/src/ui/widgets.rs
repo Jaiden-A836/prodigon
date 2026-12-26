@@ -1,8 +1,9 @@
 //! Frames, readouts and controls shared by every screen.
 
 use bevy_egui::egui::{
-    self, Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,
+    self, Align2, Color32, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
+use font8x8::{BASIC_FONTS, UnicodeFonts};
 
 use crate::{
     audio::Sfx,
@@ -19,7 +20,8 @@ pub fn faded(c: Rgb, alpha: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(c[0], c[1], c[2], (alpha.clamp(0.0, 1.0) * 255.0) as u8)
 }
 
-/// Chunky monospace text with a hard one-step shadow. Returns its bounds.
+/// Bitmap text with a hard one-step shadow. Returns its bounds. A character
+/// is as wide as in a monospace font of the same size.
 pub fn text(
     painter: &Painter,
     pos: Pos2,
@@ -29,16 +31,55 @@ pub fn text(
     content: impl ToString,
 ) -> Rect {
     let content = content.to_string();
-    let font = FontId::monospace(size);
+    let cell = Vec2::new(size * 0.6 / 8.0, size * 0.1);
+    let extent = Vec2::new(content.chars().count() as f32 * 8.0 * cell.x, 8.0 * cell.y);
+    let rect = align.anchor_size(pos, extent);
     let drop = (size / 12.0).max(1.0);
-    painter.text(
-        pos + Vec2::splat(drop),
-        align,
-        &content,
-        font.clone(),
+    glyphs(
+        painter,
+        rect.min + Vec2::splat(drop),
+        cell,
         Color32::from_black_alpha(tint.a()),
+        &content,
     );
-    painter.text(pos, align, content, font, tint)
+    glyphs(painter, rect.min, cell, tint, &content);
+    rect
+}
+
+/// Draws a line of 8x8 bitmap characters whose pixels measure `cell`.
+fn glyphs(painter: &Painter, origin: Pos2, cell: Vec2, tint: Color32, content: &str) {
+    let scale = painter.ctx().pixels_per_point();
+    let snap = |v: f32| (v * scale).round() / scale;
+    for (i, c) in content.chars().enumerate() {
+        let rows = BASIC_FONTS
+            .get(c)
+            .or_else(|| BASIC_FONTS.get('?'))
+            .unwrap_or_default();
+        let left = origin.x + i as f32 * 8.0 * cell.x;
+        for (y, row) in rows.into_iter().enumerate() {
+            // Neighbouring pixels are drawn as one bar.
+            let mut x = 0;
+            while x < 8 {
+                if row & (1 << x) == 0 {
+                    x += 1;
+                    continue;
+                }
+                let start = x;
+                while x < 8 && row & (1 << x) != 0 {
+                    x += 1;
+                }
+                let min = Pos2::new(
+                    snap(left + start as f32 * cell.x),
+                    snap(origin.y + y as f32 * cell.y),
+                );
+                let max = Pos2::new(
+                    snap(left + x as f32 * cell.x),
+                    snap(origin.y + (y + 1) as f32 * cell.y),
+                );
+                painter.rect_filled(Rect::from_min_max(min, max), 0.0, tint);
+            }
+        }
+    }
 }
 
 /// Light catches the top and left edges, the others fall into shadow.

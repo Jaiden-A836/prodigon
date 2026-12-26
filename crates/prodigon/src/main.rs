@@ -16,12 +16,14 @@ use bevy::{app::ScheduleRunnerPlugin, prelude::*, window::ExitCondition, winit::
 use bevy_egui::EguiPlugin;
 use prodigon_sim::{SimPlugin, tuning::TICK_HZ};
 
-const USAGE: &str = "usage: prodigon [--reset-save] [--capture <directory>]";
+const USAGE: &str =
+    "usage: prodigon [--reset-save] [--capture <directory>] [--render-audio <directory>]";
 
 #[derive(Default)]
 struct Options {
     reset_save: bool,
     capture: Option<PathBuf>,
+    render_audio: Option<PathBuf>,
 }
 
 /// Parses the command line.
@@ -33,6 +35,10 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             "--capture" => {
                 let directory = args.next().ok_or("--capture needs a directory")?;
                 options.capture = Some(directory.into());
+            }
+            "--render-audio" => {
+                let directory = args.next().ok_or("--render-audio needs a directory")?;
+                options.render_audio = Some(directory.into());
             }
             other => return Err(format!("unknown argument {other}")),
         }
@@ -48,6 +54,15 @@ fn main() -> AppExit {
             return AppExit::error();
         }
     };
+    if let Some(directory) = &options.render_audio {
+        return match audio::preview(directory) {
+            Ok(()) => AppExit::Success,
+            Err(error) => {
+                eprintln!("could not render audio: {error}");
+                AppExit::error()
+            }
+        };
+    }
     let offscreen = options.capture.is_some();
 
     let window = (!offscreen).then(|| Window {

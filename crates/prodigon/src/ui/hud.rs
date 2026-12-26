@@ -1,9 +1,9 @@
-//! Corner blocks and reticle; the centre of the screen stays clear.
+//! Status bar, reticle and messages; the centre of the screen stays clear.
 
 use bevy::prelude::*;
 use bevy_egui::{
     EguiContexts, EguiPrimaryContextPass,
-    egui::{Align2, Color32, Order, Painter, Pos2, Rect, Stroke, Vec2},
+    egui::{Align2, Color32, Order, Painter, Pos2, Rect, Shape, Stroke, Vec2},
 };
 use prodigon_sim::{
     Stats,
@@ -12,17 +12,21 @@ use prodigon_sim::{
     enemy::{Body, Enemy},
     events::SimEvent,
     player::Player,
-    tuning::{grenade, player as pt},
+    tuning::{chain, grenade, player as pt},
     weapons::{Arsenal, Weapon},
 };
 
-use super::{UiSet, showing, widgets};
+use super::{UiSet, face, showing, widgets};
 use crate::{
     controls::Action,
     flow::{Screen, SettingsOrigin},
     palette,
+    render::fx::Feel,
     settings::Settings,
 };
+
+/// Height of the status bar.
+const BAR: f32 = 88.0;
 
 /// Seconds left on each feedback flash.
 #[derive(Resource, Default)]
@@ -100,8 +104,10 @@ fn feedback(
 }
 
 /// Draws the HUD while a run is on screen.
+#[allow(clippy::too_many_arguments)]
 fn hud(
     mut contexts: EguiContexts,
+    time: Res<Time>,
     state: Res<State<Screen>>,
     origin: Res<SettingsOrigin>,
     player: Res<Player>,
@@ -109,6 +115,7 @@ fn hud(
     arena: Res<Arena>,
     settings: Res<Settings>,
     stats: Res<Stats>,
+    feel: Res<Feel>,
     feedback: Res<Feedback>,
     enemies: Query<(&Enemy, &Body)>,
 ) -> Result {
@@ -122,11 +129,25 @@ fn hud(
     let ctx = contexts.ctx_mut()?;
     widgets::screen(ctx, "hud", Order::Background, |ui, full| {
         let painter = ui.painter();
+        washes(painter, full, &feel);
         damage_edges(painter, full, &feedback);
-        corners(painter, full, &director, &arena);
-        survivability(painter, full, &player, &feedback);
-        arsenal(painter, full, &player.arsenal);
+        corners(painter, full, &director, &arena, &stats);
+        let bar = Rect::from_min_max(Pos2::new(full.left(), full.bottom() - BAR), full.max);
+        plate(painter, bar);
+        survivability(painter, bar, &player, &feedback);
+        portrait(
+            painter,
+            bar,
+            time.elapsed_secs(),
+            &player,
+            &stats,
+            &feel,
+            &feedback,
+        );
+        arsenal(painter, bar, &player.arsenal);
         reticle(painter, full.center(), &player.arsenal);
+        hit_marks(painter, full.center(), &feel);
+        chain_counter(painter, full.center(), &stats, &feel);
         objective(
             painter, full, &director, &arena, &player, &settings, &feedback,
         );
@@ -135,6 +156,39 @@ fn hud(
         }
     });
     Ok(())
+}
+
+/// The bare status bar flickering on as the operator wakes.
+pub(super) fn boot(painter: &Painter, full: Rect) {
+    let bar = Rect::from_min_max(Pos2::new(full.left(), full.bottom() - BAR), full.max);
+    plate(painter, bar);
+    let gauges = bar.center().x - 420.0;
+    let copper = widgets::color(palette::COPPER);
+    emblem(painter, Pos2::new(gauges, bar.top() + 30.0), true, copper);
+    widgets::gauge(
+        painter,
+        Rect::from_min_size(
+            Pos2::new(gauges + 20.0, bar.top() + 23.0),
+            Vec2::new(200.0, 14.0),
+        ),
+        10,
+        1.0,
+        copper,
+    );
+    let frame = Rect::from_center_size(bar.center() + Vec2::Y * 3.0, Vec2::splat(64.0));
+    face::draw(painter, frame, face::Mood::default());
+}
+
+/// Red for pain and amber for pickups, over the whole view.
+fn washes(painter: &Painter, full: Rect, feel: &Feel) {
+    for (strength, tint, most) in [
+        (feel.red, palette::BLOOD, 0.45),
+        (feel.gold, palette::SULFUR, 0.2),
+    ] {
+        if strength > 0.01 {
+            painter.rect_filled(full, 0.0, widgets::faded(tint, strength.min(1.0) * most));
+        }
+    }
 }
 
 /// Copper sparks for plating, heavy red for health.
@@ -162,8 +216,8 @@ fn damage_edges(painter: &Painter, full: Rect, feedback: &Feedback) {
     }
 }
 
-/// The sector indicator and mutator tag.
-fn corners(painter: &Painter, full: Rect, director: &Director, arena: &Arena) {
+/// The sector, its mutator and the score.
+fn corners(painter: &Painter, full: Rect, director: &Director, arena: &Arena, stats: &Stats) {
     let chalk = widgets::color(palette::BONE);
     let left = full.min + Vec2::new(24.0, 20.0);
     widgets::text(
@@ -172,82 +226,155 @@ fn corners(painter: &Painter, full: Rect, director: &Director, arena: &Arena) {
         Align2::LEFT_TOP,
         20.0,
         chalk,
-        format!("[SECTOR: {:02}]", director.sector),
+        format!("SECTOR {:02}", director.sector),
     );
     widgets::text(
         painter,
         left + Vec2::new(0.0, 28.0),
         Align2::LEFT_TOP,
         13.0,
-        widgets::color(palette::SLATE),
+        widgets::color(palette::SLATE_LIGHT),
         arena.name,
     );
     if let Some(mutator) = director.mutator {
         widgets::text(
             painter,
-            Pos2::new(full.right() - 24.0, full.top() + 20.0),
-            Align2::RIGHT_TOP,
-            18.0,
+            left + Vec2::new(0.0, 50.0),
+            Align2::LEFT_TOP,
+            14.0,
             widgets::color(palette::SULFUR),
-            format!("[MUTATOR: {}]", mutator.name()),
+            format!("MUTATOR: {}", mutator.name()),
         );
+    }
+    let right = Pos2::new(full.right() - 24.0, full.top() + 20.0);
+    widgets::text(
+        painter,
+        right,
+        Align2::RIGHT_TOP,
+        24.0,
+        widgets::color(palette::SULFUR),
+        format!("{:06}", stats.score),
+    );
+    widgets::text(
+        painter,
+        right + Vec2::new(0.0, 30.0),
+        Align2::RIGHT_TOP,
+        13.0,
+        widgets::color(palette::SLATE_LIGHT),
+        format!("KILLS {}", stats.kills),
+    );
+}
+
+/// The pitted iron strip the readouts are bolted to.
+fn plate(painter: &Painter, bar: Rect) {
+    painter.rect_filled(bar, 0.0, widgets::color([46, 34, 27]));
+    let mut seed = 0x2545_f491u32;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        (seed % 10_000) as f32 / 10_000.0
+    };
+    for _ in 0..(bar.width() / 3.0) as u32 {
+        let min = Pos2::new(
+            bar.left() + next() * bar.width(),
+            bar.top() + next() * (bar.height() - 4.0),
+        );
+        let size = Vec2::new(4.0 + (next() * 3.0).floor() * 4.0, 4.0);
+        let tint = if next() < 0.5 {
+            [62, 46, 34]
+        } else {
+            [32, 24, 20]
+        };
+        painter.rect_filled(Rect::from_min_size(min, size), 0.0, widgets::color(tint));
+    }
+    painter.rect_filled(
+        Rect::from_min_size(bar.min, Vec2::new(bar.width(), 4.0)),
+        0.0,
+        widgets::color([122, 88, 58]),
+    );
+    painter.rect_filled(
+        Rect::from_min_size(bar.min + Vec2::Y * 4.0, Vec2::new(bar.width(), 3.0)),
+        0.0,
+        widgets::color(palette::BLACK),
+    );
+}
+
+/// A shield for plating or a cross for health.
+fn emblem(painter: &Painter, centre: Pos2, shield: bool, tint: Color32) {
+    if shield {
+        let points = [
+            (-8.0, -9.0),
+            (8.0, -9.0),
+            (8.0, 1.0),
+            (0.0, 10.0),
+            (-8.0, 1.0),
+        ];
+        painter.add(Shape::convex_polygon(
+            points.map(|(x, y)| centre + Vec2::new(x, y)).to_vec(),
+            tint,
+            Stroke::new(2.0, widgets::color(palette::BLACK)),
+        ));
+    } else {
+        for size in [Vec2::new(18.0, 6.0), Vec2::new(6.0, 18.0)] {
+            painter.rect_filled(Rect::from_center_size(centre, size), 0.0, tint);
+        }
     }
 }
 
 /// Plating directly above health. Plating is deliberately never numbered.
-fn survivability(painter: &Painter, full: Rect, player: &Player, feedback: &Feedback) {
-    let block = Rect::from_min_size(
-        Pos2::new(full.left() + 24.0, full.bottom() - 112.0),
-        Vec2::new(320.0, 90.0),
-    );
-    widgets::panel(painter, block, 0.82);
+fn survivability(painter: &Painter, bar: Rect, player: &Player, feedback: &Feedback) {
     let vitals = player.vitals;
     let copper = if feedback.ready > 0.0 || vitals.regenerating {
         widgets::color(palette::BONE)
     } else {
         widgets::color(palette::COPPER)
     };
-    let left = block.left() + 24.0;
-    widgets::text(
-        painter,
-        Pos2::new(left, block.top() + 18.0),
-        Align2::LEFT_CENTER,
-        14.0,
-        widgets::color(palette::COPPER),
-        "[===] PLATING",
-    );
-    widgets::gauge(
-        painter,
-        Rect::from_min_size(Pos2::new(left, block.top() + 30.0), Vec2::new(212.0, 9.0)),
-        10,
-        vitals.plating / pt::PLATING,
-        copper,
-    );
     let health = if feedback.heal > 0.55 {
         widgets::color(palette::SULFUR)
     } else if vitals.health <= pt::HEALTH * 0.3 {
         widgets::color(palette::BLOOD)
     } else {
-        widgets::color(palette::SLATE_LIGHT)
+        widgets::color([214, 152, 72])
     };
-    let bar = Rect::from_min_size(Pos2::new(left, block.top() + 48.0), Vec2::new(212.0, 24.0));
-    widgets::gauge(painter, bar, 20, vitals.health / pt::HEALTH, health);
+    let middle = bar.center().x;
+    let gauges = middle - 420.0;
+    emblem(painter, Pos2::new(gauges, bar.top() + 30.0), true, copper);
+    emblem(painter, Pos2::new(gauges, bar.top() + 62.0), false, health);
+    widgets::gauge(
+        painter,
+        Rect::from_min_size(
+            Pos2::new(gauges + 20.0, bar.top() + 23.0),
+            Vec2::new(200.0, 14.0),
+        ),
+        10,
+        vitals.plating / pt::PLATING,
+        copper,
+    );
+    widgets::gauge(
+        painter,
+        Rect::from_min_size(
+            Pos2::new(gauges + 20.0, bar.top() + 52.0),
+            Vec2::new(200.0, 22.0),
+        ),
+        20,
+        vitals.health / pt::HEALTH,
+        health,
+    );
+    let number = Pos2::new(middle - 52.0, bar.center().y + 4.0);
     widgets::text(
         painter,
-        Pos2::new(block.right() - 20.0, bar.center().y),
+        number,
         Align2::RIGHT_CENTER,
-        26.0,
+        56.0,
         health,
         format!("{:.0}", vitals.health.ceil()),
     );
     if feedback.heal > 0.0 {
         widgets::text(
             painter,
-            Pos2::new(
-                block.right() - 20.0,
-                block.top() - 8.0 - (0.8 - feedback.heal) * 20.0,
-            ),
-            Align2::RIGHT_BOTTOM,
+            number - Vec2::Y * (52.0 + (0.8 - feedback.heal) * 20.0),
+            Align2::RIGHT_CENTER,
             22.0,
             widgets::faded(palette::SULFUR, feedback.heal * 2.0),
             format!("+{:.0}", feedback.healed),
@@ -255,18 +382,49 @@ fn survivability(painter: &Painter, full: Rect, player: &Player, feedback: &Feed
     }
 }
 
-/// The weapon slots and grenade status.
-fn arsenal(painter: &Painter, full: Rect, arsenal: &Arsenal) {
-    let block = Rect::from_min_size(
-        Pos2::new(full.right() - 344.0, full.bottom() - 112.0),
-        Vec2::new(320.0, 90.0),
+/// The face in the middle of the bar.
+fn portrait(
+    painter: &Painter,
+    bar: Rect,
+    time: f32,
+    player: &Player,
+    stats: &Stats,
+    feel: &Feel,
+    feedback: &Feedback,
+) {
+    let frame = Rect::from_center_size(bar.center() + Vec2::Y * 3.0, Vec2::splat(72.0));
+    let fraction = player.vitals.health / pt::HEALTH;
+    let mood = face::Mood {
+        wounds: match fraction {
+            f if f > 0.75 => 0,
+            f if f > 0.5 => 1,
+            f if f > 0.25 => 2,
+            _ => 3,
+        },
+        hurt: feedback.health > 0.0 || feedback.plating > 0.1,
+        grinning: feel.kill > 0.0 || (feel.chain >= 3 && feel.chain_time > 0.0),
+        overdrive: stats.overdrive(),
+        // The eyes wander while nothing is happening.
+        gaze: [0, 0, -1, 0, 1, 0][(time / 0.9) as usize % 6],
+    };
+    face::draw(painter, frame.shrink(4.0), mood);
+    widgets::bevel(
+        painter,
+        frame.shrink(2.0),
+        widgets::color(palette::BLACK),
+        widgets::color([122, 88, 58]),
+        4.0,
     );
-    widgets::panel(painter, block, 0.82);
+}
+
+/// The weapon slots and grenade status.
+fn arsenal(painter: &Painter, bar: Rect, arsenal: &Arsenal) {
+    let start = Pos2::new(bar.center().x + 56.0, bar.top() + 18.0);
     for (i, weapon) in Weapon::ALL.into_iter().enumerate() {
         let active = arsenal.weapon == weapon;
         let slot = Rect::from_min_size(
-            block.min + Vec2::new(22.0 + i as f32 * 94.0, 14.0),
-            Vec2::new(88.0, 38.0),
+            start + Vec2::new(i as f32 * 96.0, 0.0),
+            Vec2::new(90.0, 56.0),
         );
         painter.rect_filled(slot, 0.0, widgets::color(palette::BLACK));
         let edge = widgets::color(if active {
@@ -275,25 +433,28 @@ fn arsenal(painter: &Painter, full: Rect, arsenal: &Arsenal) {
             palette::SLATE_DARK
         });
         widgets::bevel(painter, slot, edge, edge, 2.0);
-        let ink = widgets::color(if active {
-            palette::BONE
-        } else {
-            palette::SLATE
-        });
         widgets::text(
             painter,
-            slot.center_top() + Vec2::Y * 11.0,
+            slot.center_top() + Vec2::Y * 19.0,
             Align2::CENTER_CENTER,
-            14.0,
-            ink,
-            format!("[{}]{}", i + 1, if active { "*" } else { "" }),
+            24.0,
+            widgets::color(if active {
+                palette::SULFUR
+            } else {
+                palette::SLATE
+            }),
+            i + 1,
         );
         widgets::text(
             painter,
-            slot.center_top() + Vec2::Y * 27.0,
+            slot.center_top() + Vec2::Y * 42.0,
             Align2::CENTER_CENTER,
-            11.0,
-            ink,
+            13.0,
+            widgets::color(if active {
+                palette::BONE
+            } else {
+                palette::SLATE
+            }),
             weapon.spec().name,
         );
         // Recovery of the weapon, shown as a shrinking strip.
@@ -306,19 +467,33 @@ fn arsenal(painter: &Painter, full: Rect, arsenal: &Arsenal) {
             );
         }
     }
-    let (status, tint) = if arsenal.grenade <= 0.0 {
-        ("[READY]".to_string(), palette::SULFUR)
+    let centre = Pos2::new(start.x + 360.0, bar.center().y + 3.0);
+    let ready = arsenal.grenade <= 0.0;
+    let tint = widgets::color(if ready {
+        palette::SULFUR
     } else {
-        let left = arsenal.grenade.min(grenade::COOLDOWN);
-        (format!("[{left:.1}s]"), palette::SLATE)
+        palette::SLATE
+    });
+    widgets::text(
+        painter,
+        centre - Vec2::Y * 14.0,
+        Align2::CENTER_CENTER,
+        13.0,
+        tint,
+        "GRENADE",
+    );
+    let status = if ready {
+        "READY".to_string()
+    } else {
+        format!("{:.1}", arsenal.grenade.min(grenade::COOLDOWN))
     };
     widgets::text(
         painter,
-        Pos2::new(block.center().x, block.top() + 72.0),
+        centre + Vec2::Y * 10.0,
         Align2::CENTER_CENTER,
-        15.0,
-        widgets::color(tint),
-        format!("GRENADE: {status}"),
+        20.0,
+        tint,
+        status,
     );
 }
 
@@ -335,6 +510,60 @@ fn reticle(painter: &Painter, center: Pos2, arsenal: &Arsenal) {
         painter.line_segment(line, Stroke::new(2.0, widgets::color(tint)));
     }
     painter.circle_filled(center, 1.2, widgets::color(tint));
+}
+
+/// Diagonal ticks that confirm a hit, red and wider for a kill.
+fn hit_marks(painter: &Painter, center: Pos2, feel: &Feel) {
+    let (timer, tint, gap, width) = if feel.kill > 0.0 {
+        (feel.kill, palette::BLOOD, 11.0, 4.0)
+    } else {
+        (feel.hit, palette::BONE, 8.0, 2.0)
+    };
+    if timer <= 0.0 {
+        return;
+    }
+    let ink = widgets::faded(tint, timer * 10.0);
+    for dir in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+        let dir = Vec2::new(dir.0, dir.1);
+        painter.line_segment(
+            [center + dir * gap, center + dir * (gap + 7.0)],
+            Stroke::new(width, ink),
+        );
+    }
+}
+
+/// Kills in quick succession, with the time left to keep them going.
+fn chain_counter(painter: &Painter, center: Pos2, stats: &Stats, feel: &Feel) {
+    if feel.chain < 2 || feel.chain_time <= 0.0 {
+        return;
+    }
+    let overdrive = stats.overdrive();
+    let at = center + Vec2::Y * 64.0;
+    let tint = if overdrive {
+        palette::SULFUR
+    } else {
+        palette::BONE
+    };
+    widgets::text(
+        painter,
+        at,
+        Align2::CENTER_CENTER,
+        if overdrive { 26.0 } else { 20.0 },
+        widgets::faded(tint, feel.chain_time * 2.0),
+        if overdrive {
+            format!("OVERDRIVE x{}", feel.chain)
+        } else {
+            format!("x{} CHAIN", feel.chain)
+        },
+    );
+    let left = (stats.chain_timer / chain::WINDOW).clamp(0.0, 1.0);
+    if left > 0.0 {
+        painter.rect_filled(
+            Rect::from_center_size(at + Vec2::Y * 18.0, Vec2::new(120.0 * left, 3.0)),
+            0.0,
+            widgets::color(palette::OCHRE),
+        );
+    }
 }
 
 /// Tells the player what is happening and what to do next.
@@ -412,7 +641,7 @@ fn telemetry(
         )
     }));
     let block = Rect::from_min_size(
-        Pos2::new(full.right() - 376.0, full.top() + 56.0),
+        Pos2::new(full.right() - 376.0, full.top() + 76.0),
         Vec2::new(352.0, 24.0 + lines.len() as f32 * 18.0),
     );
     widgets::panel(painter, block, 0.8);

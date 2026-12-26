@@ -81,7 +81,7 @@ impl Role {
                 health: 30.0,
                 radius: 0.4,
                 height: 1.1,
-                speed: 6.4,
+                speed: 7.2,
                 detect: 50.0,
                 cooldown: 0.5,
                 heal: heal::FODDER,
@@ -90,7 +90,7 @@ impl Role {
                 health: 140.0,
                 radius: 0.45,
                 height: 2.1,
-                speed: 4.2,
+                speed: 5.0,
                 detect: 38.0,
                 cooldown: 1.2,
                 heal: heal::DUELIST,
@@ -99,7 +99,7 @@ impl Role {
                 health: 360.0,
                 radius: 1.0,
                 height: 2.6,
-                speed: 1.2,
+                speed: 1.7,
                 detect: 20.0,
                 cooldown: 1.4,
                 heal: heal::ANCHOR,
@@ -122,9 +122,9 @@ impl Attack {
     pub fn spec(self) -> &'static AttackSpec {
         match self {
             Self::Bite => &AttackSpec {
-                commit_range: 2.4,
-                windup: 0.22,
-                execute: 0.22,
+                commit_range: 4.2,
+                windup: 0.24,
+                execute: 0.34,
                 recovery: 0.45,
                 damage: 8.0,
             },
@@ -235,6 +235,12 @@ pub struct Enemy {
     pub away: f32,
     pub attacks_made: u32,
     pub dead: bool,
+    /// Seconds left of a pain flinch, which stalls movement and wind-up.
+    pub flinch: f32,
+    /// Velocity from hits and blasts, decaying.
+    pub knock: Vec3,
+    /// Damage taken since the last flinch.
+    pub wounded: f32,
 }
 
 impl Enemy {
@@ -257,6 +263,9 @@ impl Enemy {
             away: 0.0,
             attacks_made: 0,
             dead: false,
+            flinch: 0.0,
+            knock: Vec3::ZERO,
+            wounded: 0.0,
         }
     }
 
@@ -282,6 +291,21 @@ impl Enemy {
         };
         if interruptible {
             self.enter(AiState::Recovery);
+        }
+    }
+
+    /// Takes a hit's push and, past the role's threshold, flinches.
+    fn react(&mut self, hit: &Hit) {
+        let (mass, threshold, flinch) = match self.role {
+            Role::Fodder => (1.0, 8.0, 0.18),
+            Role::Duelist => (2.0, 45.0, 0.28),
+            Role::Anchor => (7.0, 140.0, 0.3),
+        };
+        self.knock += Vec3::new(hit.dir.x, 0.0, hit.dir.z).normalize_or_zero() * hit.force / mass;
+        self.wounded += hit.amount;
+        if self.wounded >= threshold {
+            self.wounded = 0.0;
+            self.flinch = flinch;
         }
     }
 
@@ -312,36 +336,77 @@ impl Enemy {
     }
 }
 
-/// Applies damage and, on the killing blow, the kill heal.
+/// One blow against an enemy.
+#[derive(Clone, Copy, Debug)]
+pub struct Hit {
+    pub amount: f32,
+    /// Where it struck.
+    pub at: Vec3,
+    /// The way it was travelling.
+    pub dir: Vec3,
+    /// Knockback speed against a Fodder-sized body.
+    pub force: f32,
+    /// Blasts tear bodies apart more readily.
+    pub explosive: bool,
+}
+
+/// Everything a kill touches besides the enemy itself.
+pub struct Spoils<'a, 'w> {
+    pub player: &'a mut Player,
+    pub stats: &'a mut Stats,
+    pub events: &'a mut MessageWriter<'w, SimEvent>,
+}
+
+/// Applies damage and, on the killing blow, the kill heal and chain.
 pub fn damage(
     commands: &mut Commands,
     entity: Entity,
     enemy: &mut Enemy,
     body: &Body,
-    amount: f32,
-    player: &mut Player,
-    stats: &mut Stats,
-    events: &mut MessageWriter<SimEvent>,
+    hit: Hit,
+    spoils: Spoils,
 ) {
     if enemy.dead {
         return;
     }
-    enemy.health -= amount;
+    let Spoils {
+        player,
+        stats,
+        events,
+    } = spoils;
+    enemy.health -= hit.amount;
+    enemy.react(&hit);
+    events.write(SimEvent::EnemyHit {
+        entity,
+        role: enemy.role,
+        pos: hit.at,
+        dir: hit.dir,
+        damage: hit.amount,
+    });
     if enemy.health > 0.0 {
         return;
     }
     enemy.dead = true;
-    stats.kills += 1;
     commands.entity(entity).despawn();
+    let overkill = -enemy.health;
+    let limit = match enemy.role {
+        Role::Fodder => 14.0,
+        Role::Duelist => 45.0,
+        Role::Anchor => 80.0,
+    };
     events.write(SimEvent::EnemyKilled {
+        entity,
         role: enemy.role,
-        pos: body.center(),
+        pos: body.pos,
+        dir: hit.dir,
+        gib: overkill >= limit || (hit.explosive && overkill >= limit * 0.25),
     });
     let amount = player.vitals.heal(enemy.role.spec().heal);
     events.write(SimEvent::Healed {
         amount,
         burst: enemy.role != Role::Fodder,
     });
+    stats.score_kill(enemy.role, events);
 }
 
 /// Preferred distance band of a strafing Duelist.
@@ -374,9 +439,16 @@ pub fn think(
         let distance = to_player.length();
         let toward = to_player.normalize_or_zero();
         body.previous_pos = body.pos;
-        enemy.timer += DT;
         let mut wish = Vec3::ZERO;
         let mut speed = spec.speed;
+        // Pain stalls an enemy that has not committed yet; a committed attack
+        // and its recovery play out regardless.
+        enemy.flinch = (enemy.flinch - DT).max(0.0);
+        let stunned =
+            enemy.flinch > 0.0 && matches!(enemy.state, AiState::Idle | AiState::Approach);
+        if !stunned {
+            enemy.timer += DT;
+        }
 
         // Sliding into Fodder breaks its attack.
         if enemy.role == Role::Fodder
@@ -388,6 +460,7 @@ pub fn think(
         }
 
         match enemy.state {
+            _ if stunned => {}
             AiState::Idle => {
                 enemy.delay = (enemy.delay - DT).max(0.0);
                 let engaged = director.gate_open(enemy.gate) && distance < spec.detect;
@@ -440,6 +513,7 @@ pub fn think(
                     enemy.attack = enemy.choose_attack(distance);
                     enemy.enter(AiState::Approach);
                     events.write(SimEvent::EnemyWindup {
+                        entity,
                         role: enemy.role,
                         attack: enemy.attack,
                         pos: body.center(),
@@ -462,7 +536,12 @@ pub fn think(
                         enemy.aim_point = player.pos;
                         enemy.attacks_made += 1;
                         enemy.enter(AiState::Execution);
+                        // Fodder pounces.
+                        if enemy.attack == Attack::Bite {
+                            body.velocity.y = 4.6;
+                        }
                         events.write(SimEvent::EnemyExecute {
+                            entity,
                             role: enemy.role,
                             attack: enemy.attack,
                             pos: origin,
@@ -514,8 +593,9 @@ pub fn think(
         }
 
         let body = &mut *body;
-        body.velocity.x = wish.x * speed;
-        body.velocity.z = wish.z * speed;
+        body.velocity.x = wish.x * speed + enemy.knock.x;
+        body.velocity.z = wish.z * speed + enemy.knock.z;
+        enemy.knock *= 1.0 - 9.0 * DT;
         body.velocity.y -= pt::GRAVITY * DT;
         let moved = move_body(
             &arena,
@@ -565,6 +645,7 @@ fn execute(
             use bevy::shape::IntersectsVolume;
             if enemy.spent == 0 && reach.intersects(&target) {
                 enemy.spent = 1;
+                events.write(SimEvent::Hurt { from: body.pos });
                 player.hurt(spec.damage, enemy.attack.cause(), events);
             }
         }

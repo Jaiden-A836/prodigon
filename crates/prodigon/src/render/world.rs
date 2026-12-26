@@ -90,6 +90,34 @@ fn lights(arena: &Arena) -> Vec<Light> {
     lights
 }
 
+/// Approximate light falling on a body standing at a point.
+pub fn light_at(arena: &Arena, point: Vec3) -> Vec3 {
+    let from = point + Vec3::Y;
+    let mut total = Vec3::splat(0.4);
+    for light in lights(arena) {
+        let falloff = (1.0 - from.distance(light.pos) / light.range).max(0.0);
+        if falloff > 0.0 && arena.line_of_sight(from, light.pos) {
+            total += light.color * falloff * falloff * 0.9;
+        }
+    }
+    total.min(Vec3::splat(1.5))
+}
+
+/// How strongly the wall torches reach a surface, for the flickering channel.
+fn torchlight(arena: &Arena, from: Vec3, normal: Vec3) -> f32 {
+    let mut total = 0.0;
+    for &torch in &arena.torches {
+        let delta = torch + Vec3::Y * 0.2 - from;
+        let distance = delta.length();
+        let facing = normal.dot(delta / distance.max(0.001));
+        let falloff = (1.0 - distance / 7.0).max(0.0);
+        if facing > 0.0 {
+            total += falloff * falloff * (0.3 + 0.7 * facing);
+        }
+    }
+    f32::min(total, 1.3)
+}
+
 /// Static light, hard shadows and short range occlusion for one vertex.
 fn bake(arena: &Arena, lights: &[Light], point: Vec3, normal: Vec3) -> Color4 {
     let from = point + normal * 0.06;
@@ -117,12 +145,12 @@ fn bake(arena: &Arena, lights: &[Light], point: Vec3, normal: Vec3) -> Color4 {
         })
         .count();
     total *= 1.0 - 0.13 * blocked as f32;
-    [total.x, total.y, total.z, 1.0]
+    [total.x, total.y, total.z, torchlight(arena, from, normal)]
 }
 
 fn texture_of(kind: BlockKind) -> Tex {
     match kind {
-        BlockKind::Wall => Tex::Plate,
+        BlockKind::Wall => Tex::Stone,
         BlockKind::Pillar => Tex::Rust,
         BlockKind::Crate => Tex::Crate,
         BlockKind::Platform => Tex::Grate,
@@ -150,9 +178,27 @@ fn rebuild(
 
     let lights = lights(&arena);
     let lit = |p: Vec3, n: Vec3| bake(&arena, &lights, p, n);
-    let mut material = |tex: Tex| {
+    let molten = materials.add(RetroMaterial {
+        params: RetroParams {
+            warp: 1.0,
+            ..default()
+        },
+        texture: textures.get(Tex::Slag),
+    });
+    let rim = materials.add(RetroMaterial {
+        params: RetroParams {
+            torch: Vec4::W,
+            ..default()
+        },
+        texture: textures.get(Tex::Hazard),
+    });
+    // Level geometry takes the flickering torchlight; props do not.
+    let mut surface = |tex: Tex, baked: bool| {
         materials.add(RetroMaterial {
-            params: RetroParams::default(),
+            params: RetroParams {
+                torch: Vec4::W * f32::from(u8::from(baked)),
+                ..default()
+            },
             texture: textures.get(tex),
         })
     };
@@ -180,7 +226,7 @@ fn rebuild(
     add(
         &mut commands,
         floor.build(),
-        material(Tex::Concrete),
+        surface(Tex::Concrete, true),
         default(),
     );
 
@@ -191,12 +237,15 @@ fn rebuild(
         Face::Down,
         2.0,
         4.0,
-        |p, n| lit(p, n).map(|c| c * 0.4),
+        |p, n| {
+            let [r, g, b, torch] = lit(p, n);
+            [r * 0.45, g * 0.45, b * 0.45, torch * 0.45]
+        },
     );
     add(
         &mut commands,
         ceiling.build(),
-        material(Tex::Plate),
+        surface(Tex::Plate, true),
         default(),
     );
 
@@ -217,7 +266,7 @@ fn rebuild(
         add(
             &mut commands,
             mesh.build(),
-            material(texture_of(kind)),
+            surface(texture_of(kind), true),
             default(),
         );
     }
@@ -233,8 +282,13 @@ fn rebuild(
             lit,
         );
     }
-    add(&mut commands, beams.build(), material(Tex::Rust), default());
-    let lamp = material(Tex::Flat);
+    add(
+        &mut commands,
+        beams.build(),
+        surface(Tex::Rust, true),
+        default(),
+    );
+    let lamp = surface(Tex::Flat, false);
     let cube = unit_cube();
     for light in lights.iter().take(6) {
         add(
@@ -247,7 +301,7 @@ fn rebuild(
     }
 
     // Vent grates.
-    let grate = material(Tex::Grate);
+    let grate = surface(Tex::Grate, false);
     for &vent in &arena.vents {
         add(
             &mut commands,
@@ -255,6 +309,92 @@ fn rebuild(
             grate.clone(),
             Transform::from_translation(vent + Vec3::Y * 0.02).with_scale(Vec3::splat(3.0)),
         );
+    }
+
+    // Iron skirting and a rusted cornice break up every wall.
+    let mut trim = MeshBuilder::default();
+    let mut cornice = MeshBuilder::default();
+    for block in arena.blocks.iter().filter(|b| b.kind == BlockKind::Wall) {
+        let lip = Vec3::new(0.06, 0.0, 0.06);
+        let (low, high) = (block.min - lip, block.max + lip);
+        for face in Face::ALL {
+            if face != Face::Down {
+                let base = Vec3::new(high.x, block.min.y + 0.45, high.z);
+                trim.face(low, base, face, 1.0, 2.0, lit);
+                if face != Face::Up && block.max.y > 2.5 {
+                    let under = Vec3::new(low.x, block.max.y - 0.35, low.z);
+                    cornice.face(under, high - Vec3::Y * 0.01, face, 1.0, 2.0, lit);
+                }
+            }
+        }
+    }
+    add(
+        &mut commands,
+        trim.build(),
+        surface(Tex::Plate, true),
+        default(),
+    );
+    add(
+        &mut commands,
+        cornice.build(),
+        surface(Tex::Rust, true),
+        default(),
+    );
+
+    // Torch brackets; the flames themselves are particles.
+    let mut brackets = MeshBuilder::default();
+    for &torch in &arena.torches {
+        let inward = if torch.x.abs() > torch.z.abs() {
+            Vec3::X * -torch.x.signum()
+        } else {
+            Vec3::Z * -torch.z.signum()
+        };
+        let wall = torch - inward * 0.22;
+        for (from, to, half) in [
+            (wall - Vec3::Y * 0.35, torch - Vec3::Y * 0.1, 0.05),
+            (torch - Vec3::Y * 0.1, torch + Vec3::Y * 0.06, 0.13),
+        ] {
+            let pad = Vec3::splat(half);
+            brackets.cuboid(from.min(to) - pad, from.max(to) + pad, 0.5, 0.5, lit);
+        }
+    }
+    add(
+        &mut commands,
+        brackets.build(),
+        surface(Tex::Grime, true),
+        default(),
+    );
+
+    // Pools of molten slag inside a low iron rim.
+    for &(centre, half) in &arena.pools {
+        let half = Vec3::new(half.x, 0.0, half.y);
+        let (low, high) = (centre - half, centre + half);
+        let mut pool = MeshBuilder::default();
+        pool.face(
+            low - Vec3::Y,
+            high + Vec3::Y * 0.015,
+            Face::Up,
+            2.5,
+            2.0,
+            |_, _| [1.45, 1.35, 1.2, 0.0],
+        );
+        add(&mut commands, pool.build(), molten.clone(), default());
+        let mut edge = MeshBuilder::default();
+        for (from, to) in [
+            (Vec2::new(low.x, low.z), Vec2::new(high.x, low.z)),
+            (Vec2::new(low.x, high.z), Vec2::new(high.x, high.z)),
+            (Vec2::new(low.x, low.z), Vec2::new(low.x, high.z)),
+            (Vec2::new(high.x, low.z), Vec2::new(high.x, high.z)),
+        ] {
+            edge.cuboid(
+                Vec3::new(from.x - 0.14, 0.0, from.y - 0.14),
+                Vec3::new(to.x + 0.14, 0.07, to.y + 0.14),
+                1.0,
+                2.0,
+                lit,
+            );
+        }
+        add(&mut commands, edge.build(), rim.clone(), default());
     }
 
     // The Core Relay console against the north wall.
@@ -277,13 +417,13 @@ fn rebuild(
     add(
         &mut commands,
         console.build(),
-        material(Tex::Plate),
+        surface(Tex::Plate, true),
         default(),
     );
     let screen = add(
         &mut commands,
         cube.clone(),
-        material(Tex::Console),
+        surface(Tex::Console, false),
         Transform::from_translation(relay + Vec3::new(0.0, 1.85, -0.27))
             .with_scale(Vec3::new(1.6, 1.1, 0.05)),
     );
@@ -293,7 +433,7 @@ fn rebuild(
         let segment = add(
             &mut commands,
             cube.clone(),
-            material(Tex::Grime),
+            surface(Tex::Grime, false),
             Transform::from_translation(relay + Vec3::new(0.0, 0.04, 0.9 + i as f32 * 1.1))
                 .with_scale(Vec3::new(0.22, 0.08, 0.95)),
         );
