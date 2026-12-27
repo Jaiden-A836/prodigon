@@ -1,4 +1,6 @@
 # PRODIGON
+
+> Superseded in part: the built game is described in [missions](../game/missions.md).
 ### Design Overview
 
 **Prodigon** is a true 3D first-person combat game built around readable telegraphs, continuous movement, and aggressive spatial play. It rejects modern complexity in favor of deterministic systems, industrial minimalism, and a deliberate retro aesthetic that echoes early software-rendered shooters while remaining fully contemporary in structure.

@@ -1,5 +1,7 @@
 # Arsenal Design
 
+> Superseded in part: the built game is described in [weapons](../../game/weapons.md).
+
 Design intent for the three weapons, the gun-bash and the grenade. Numbers and
 behaviour as built are in [weapons](../../game/weapons.md).
 

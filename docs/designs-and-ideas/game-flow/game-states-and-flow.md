@@ -1,5 +1,7 @@
 # Game States and Flow Specification
 
+> Superseded in part: the built game is described in [overview](../../game/overview.md).
+
 ## 1. Design Philosophy
 
 - **Minimal Friction**  

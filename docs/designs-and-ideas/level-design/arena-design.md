@@ -1,5 +1,7 @@
 # Arena Design
 
+> Superseded in part: the built game is described in [missions](../../game/missions.md).
+
 Rules for building the rooms. The arenas that exist are described in
 [sectors](../../game/sectors.md); how to add one is in
 [adding content](../../engineering/adding-content.md).

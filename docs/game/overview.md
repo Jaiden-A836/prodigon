@@ -1,20 +1,24 @@
 # Game Overview
 
-Prodigon is a single-player, first-person arena shooter in a retro style (see the
-[style guide](../quake-style-guide.md)). The player, the Vanguard, fights through
-endless numbered sectors. A run ends at death.
+Prodigon is a single-player, first-person shooter in a retro style (see the
+[style guide](../quake-style-guide.md)). The player, the Vanguard, takes
+[missions](missions.md) from a base, fights through generated levels and brings
+weapons home.
 
 ## Core loop
 
 ```mermaid
 flowchart LR
-    A[Sector starts] --> B[Three waves]
-    B --> C[Sector cleared]
-    C --> D[Walk to the override terminal]
-    D --> E[Interact]
+    A[Base] --> B[Choose a mission and weapons]
+    B --> C[Fight through the level]
+    C --> D[Do the objective]
+    D --> E[Ride the lift out]
     E --> A
-    B -->|health reaches 0| F[Game over]
+    C -->|health reaches 0| F[Carried weapons are lost]
+    F --> A
 ```
+
+The endless numbered [sectors](sectors.md) live on as the Pit in the base.
 
 Inside a fight:
 
@@ -23,7 +27,7 @@ Inside a fight:
 - [Plating](combat.md#health-and-plating) refills after a short time without damage.
 - Kills in quick succession build a [chain](combat.md#chain-and-overdrive) that
   multiplies score and speeds the weapons up.
-- Later [sectors](sectors.md) add enemies, mutators and damage.
+- Higher danger adds enemy kinds, elites, mutators and damage.
 
 ## Screens
 
@@ -34,30 +38,18 @@ Inside a fight:
 | Playing | The fight | Pause, death |
 | Paused | Resume, restart, settings, main menu | Resume, Escape |
 | Settings | Audio, quality, controls | Back, to where it was opened from |
+| Station | A base panel; the world is still | Close |
+| Debrief | Rewards after a mission, losses after a death | Continue |
 | Game over | Cause of death and totals | Restart, main menu |
 
-```mermaid
-stateDiagram-v2
-    [*] --> MainMenu
-    MainMenu --> Intro: Play, first time
-    MainMenu --> InGame: Play
-    Intro --> InGame
-    InGame --> Paused: Escape or lost focus
-    Paused --> InGame: Resume or Restart
-    Paused --> MainMenu
-    InGame --> GameOver: death
-    GameOver --> InGame: Restart
-    GameOver --> MainMenu
-    MainMenu --> Settings
-    Paused --> Settings
-    Settings --> MainMenu: Back
-    Settings --> Paused: Back
-```
+Play leads to the base. Walking to a station opens its panel; the lift starts the
+mission; extraction or death leads to the debrief and back to the base.
+
 
 All transitions go through `transition` in `crates/prodigon/src/flow.rs`; a
 request that does not fit the current screen is ignored.
 
-- Every new run starts at sector 1 with full health and plating and clear
+- Every Pit run starts at sector 1 with full health and plating and clear
   cooldowns, seeded from the system clock.
 - Game over ignores input for 0.8 s, then Enter, R or Space restarts and Escape
   returns to the main menu.

@@ -1,62 +1,116 @@
 # Weapons
 
-Three weapons, always carried, no ammunition and no pickups. Defined in
-`crates/prodigon-sim/src/weapons.rs`. All are instant-hit.
+Sixteen weapon types, built from parts. No ammunition: rhythm and range are the only limits.
+Defined in `crates/prodigon-sim/src/weapons/`.
 
-| | Riveter | Boiler | Lance |
-| --- | --- | --- | --- |
-| Slot | 1 | 2 | 3 |
-| Role | Mid range, fast | Close range spread | Long range, piercing |
-| Damage | 14 | 11 × 10 | 120 |
-| Cooldown | 0.11 s | 0.75 s | 1.2 s |
-| Spread (half angle) | 0.014 rad | 0.1 rad | none |
-| Range | 45 m | 20 m | 80 m |
-| Pierces enemies | No | No | Yes |
-| Knockback per hit | 3 | 1.7 per pellet | 12 |
-| Nominal damage per second | 127 | 147 | 100 per target |
+You carry four: the Stub pistol and three chosen at the [armory](missions.md#the-base).
 
-Cooldowns are counted in 1/60 s steps, so real rates can be slightly below the
-nominal figure.
+## Types
 
-## Secondary actions
+| Type | Job | Secondary | Damage | Cooldown | Range |
+| --- | --- | --- | --- | --- | --- |
+| Stub | Reliable starter | Fan the hammer | 22 | 0.3 s | 45 m |
+| Riveter | Steady pressure | Volley | 14 | 0.11 s | 45 m |
+| Boiler | Clear close space | Shove | 10 × 11 | 0.75 s | 20 m |
+| Lance | Delete one target | Sight | 120 | 1.2 s | 80 m |
+| Spiker | Pin them down | Rip spikes | 26 | 0.32 s | 40 m |
+| Slag Mortar | Deny ground | Airburst | 55 | 0.95 s | 40 m |
+| Ripsaw | Bank shots | Recall | 45 | 0.8 s | 40 m |
+| Arc Coil | Thin the crowd | Arc rod | 17 | 0.18 s | 18 m |
+| Harpoon | Control the fight | Reel | 80 | 1 s | 45 m |
+| Piston Ram | Melee burst | Dash | 85 | 0.6 s | 3.4 m |
+| Furnace Hose | Burn groups | Fuel | 7 | 0.1 s | 7.5 m |
+| Lodestone | Turn their fire | Catch | 30 | 0.35 s | 40 m |
+| Limpet | Set traps | Detonate | 70 | 0.7 s | 30 m |
+| Toll | Break wind-ups | Peal | 45 | 1.4 s | 14 m |
+| Choir | Send helpers | Recall | 14 | 0.9 s | 30 m |
+| Crucible | End the room | None | 40 | 2 s | 60 m |
 
-| Weapon | Effect | Cooldown |
-| --- | --- | --- |
-| Riveter | Three rivets at once (up to 42), then a 0.22 s pause | 0.8 s |
-| Boiler | Shove: everything within 5 m ahead takes 4 damage, is thrown and staggered | 2.0 s |
-| Lance | Zoomed sight while held; slows mouse look to 0.4× | none |
+## Parts
+
+A generated weapon has a barrel, an action, a core and sometimes a twist. Parts change behavior and show on the model. The name is built from them.
+
+### Barrel
+
+| Part | Effect |
+| --- | --- |
+| Long | Reaches further |
+| Sawn | Hits harder, short and wide |
+| Split | Two weaker lines |
+| Rifled | A little harder, a little slower |
+| Vented | Faster, softer |
+| Heavy | Much harder, much slower |
+| Crooked | Shots bend toward enemies |
+| Choked | Tight and true |
+
+### Action
+
+| Part | Effect |
+| --- | --- |
+| Quick | Faster, softer |
+| Weighted | Slower, harder |
+| Burst | Three at a time |
+| Wind-Up | Speeds up while held |
+| Hair-Trigger | Fast and loose |
+| Pressure | Hold, then let go |
+| Alternating | Every second shot is heavy |
+| Kill-Fed | Kills reset it |
+
+### Core
+
+| Part | Effect |
+| --- | --- |
+| Plain | Nothing added |
+| Burning | Sets them alight |
+| Shock | Sometimes stuns |
+| Bile | They take more damage |
+| Magnetic | Pulls them together |
+| Cold | Slows them |
+| Blast | Splashes nearby |
+| Blood | Kills heal more |
+
+### Twist
+
+| Twist | Rule |
+| --- | --- |
+| Final Word | Every fifth shot explodes |
+| Slag Wake | Kills leave burning slag |
+| Skyfall | Double damage in the air, and it kicks |
+| Patience | Misses feed the next hit |
+| Hammerhand | Bashing readies the secondary |
+| Executioner | Double against the recovering |
+| First Blood | Harder against the unhurt |
+| Last Stand | Harder when you are dying |
+| Leeching | Overkill heals |
+| Echo | Every fourth hit lands twice |
+| Ricochet | Shots bounce once more |
+| Splinter | Kills throw shrapnel |
+| Stutter | Every tenth shot comes in three |
+| Momentum | Speed is damage |
+| Skidfire | Fires faster while sliding |
+| Greed | Kills hasten the secondary |
+| Magpie | Kills hasten the next shot |
+| Thunderclap | Kills stun the crowd |
+| Wardbreaker | Ignores wards, shields and plate |
+| Gravedigger | Nothing it kills gets up |
+| Shared Pain | Hits spill onto the pinned |
+| Marked | The last one hit takes more |
+| Crowdbreaker | Harder the more there are |
+| Long Shot | Harder the further away |
+
+## Quality
+
+Plain, Worked, Forged, Cursed-iron (with a twist) and Named. Quality adds behavior. Mark 1 to 5 adds a little damage each.
+
+Named weapons: Widow's Tax, The Long Silence, Sunday Roast, Old Reliable, Nail Choir, Big Mother, The Barber, Stormwife, Undertaker, Baptism, Curfew, Last Psalm.
 
 ## Shared rules
 
-- Each weapon keeps its own cooldown, so switching away does not reset it.
-- Shots stop at walls and hit barrels as well as enemies. The Lance passes
-  through every barrel and enemy on its line until it meets the level.
-- Firing the Boiler in mid-air pushes you backwards along your aim.
-- [Overdrive](combat.md#chain-and-overdrive) shortens cooldowns to 0.7×.
+- Each slot keeps its own cooldown.
+- [Overdrive](combat.md#chain-and-overdrive) shortens cooldowns.
 - A [bash](combat.md#bash) briefly blocks firing.
-
-## Hits to kill
-
-Every hit landing, sector 1, no bash bonus.
-
-| Target (health) | Riveter rivets | Boiler blasts | Lance shots | Grenades at centre |
-| --- | --- | --- | --- | --- |
-| Fodder (30) | 3 | 1 | 1 | 1 |
-| Duelist (140) | 10 | 2 | 2 | 1 |
-| Anchor (360) | 26 | 4 | 3 | 3 |
-
-## Choosing
-
-- **Riveter:** the default. Keeps pressure on Fodder and finishes wounded
-  Duelists.
-- **Boiler:** packs and anything that has closed in. The shove buys space when
-  surrounded.
-- **Lance:** line up Fodder, or hit a Duelist from across the hall. One Lance shot
-  plus one bash kills a Duelist.
+- While carrying a core, the secondary button drops it instead.
 
 ## See also
 
-[Combat](combat.md) · [Monsters](monsters.md) ·
-[Models and animation](../presentation/models-and-animation.md) ·
-[Sound effects](../presentation/sound-effects.md) ·
-[Adding content](../engineering/adding-content.md)
+[Combat](combat.md) · [Monsters](monsters.md) · [Missions](missions.md)

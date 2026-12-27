@@ -98,6 +98,10 @@ limit below. Explosions need only a quarter of it.
 | Duelist | 45 | 11.25 |
 | Anchor | 80 | 20 |
 
+A body left lying can also be burst by a shot, a blast or a bash. It can then no
+longer be raised. A body is safe for the first 0.4 s, so the killing volley does
+not burst it.
+
 ## Chain and overdrive
 
 ```mermaid

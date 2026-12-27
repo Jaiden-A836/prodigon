@@ -1,5 +1,7 @@
 # Sectors
 
+Sectors are the endless mode of the Pit. Campaign levels are [missions](missions.md).
+
 A sector is one arena and three waves of enemies. Source:
 `crates/prodigon-sim/src/director.rs`, `arena.rs` and `hazards.rs`.
 
@@ -43,7 +45,8 @@ Listed as biters / spitters / Duelists / Anchors.
 
 ## Arenas
 
-Every arena is a 40 m square with 7 m walls. Three layouts repeat in order.
+Every arena is a 40 m square with 7 m walls. Three layouts repeat in order,
+each drawn as a map of 2 m tiles.
 
 | Sectors | Name | Shape | Slag pools | Barrels |
 | --- | --- | --- | --- | --- |
@@ -51,7 +54,8 @@ Every arena is a 40 m square with 7 m walls. Three layouts repeat in order.
 | 2, 5, 8… | Furnace Lanes | Long low walls forming lanes, two back platforms | Three | 5 |
 | 3, 6, 9… | Gantry Core | Stepped central dais, four thick pillars | Two side strips | 4 |
 
-Platforms up to 0.45 m are walked up. Crates 1.2 m high can be jumped onto.
+Platforms rise in 0.4 m steps, and steps up to 0.45 m are walked up. Crates
+1.2 m high can be jumped onto.
 
 ## Barrels
 
