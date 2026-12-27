@@ -37,8 +37,7 @@ Bindings can be changed under Settings.
 
 ## Combat
 
-- Kills heal. Quick kills chain: five in a row starts overdrive, which fires
-  faster.
+- Kills heal.
 - Heavy hits gib. Barrels explode, chain into each other, and can be shoved with
   E or a gun-bash.
 - Each sector has three waves, the last from behind, and later sectors hit
