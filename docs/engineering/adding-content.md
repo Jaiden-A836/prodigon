@@ -20,7 +20,7 @@ After any of these, run `cargo test`, then look with `--capture` or listen with
 
 ## Room, prop, objective, mutator, contract
 
-- Room: a drawn template in `arena/rooms.rs`; the layout tests check it.
+- Room: a shape or furnishing in `arena/layout.rs`, and its names per region; the layout tests check it.
 - Prop: `PropKind` in `props.rs`, its shape in `render/props.rs`.
 - Objective: `Objective` in `mission.rs`, and teach the bot in `playtest.rs`.
 - Mutator: `Mutator` in `director.rs`, its effect where it acts.

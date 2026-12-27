@@ -236,13 +236,6 @@ fn from_events(
             SimEvent::PlatingRegenComplete => cues.own(Sfx::Chime, 0.7),
             SimEvent::Healed { burst: true, .. } => cues.own(Sfx::Burst, 0.8),
             SimEvent::Healed { burst: false, .. } => cues.own(Sfx::Heal, 0.45),
-            SimEvent::Chain { length } => {
-                cues.own(Sfx::Chain, 0.7);
-                if let Some(cue) = cues.0.last_mut() {
-                    cue.rate = 1.0 + 0.09 * length.min(12) as f32;
-                }
-            }
-            SimEvent::OverdriveStarted => cues.own(Sfx::Overdrive, 1.0),
             SimEvent::Melee { hit } => cues.own(if hit { Sfx::Bash } else { Sfx::Swing }, 0.9),
             SimEvent::GrenadeThrown => cues.own(Sfx::Throw, 0.8),
             SimEvent::GrenadeBounced { pos } => cues.at(Sfx::Bounce, pos, 0.8),
@@ -263,7 +256,11 @@ fn from_events(
             SimEvent::CorpseGibbed { pos, .. } => cues.at(Sfx::Gib, pos, 1.0),
             SimEvent::DoorMoved { pos } => cues.at(Sfx::Door, pos, 1.2),
             SimEvent::DoorStopped { pos } => cues.at(Sfx::Clunk, pos, 1.1),
-            SimEvent::PickedUp => {
+            SimEvent::KeyTaken => {
+                cues.own(Sfx::Chime, 1.0);
+                cues.own(Sfx::Gate, 0.6);
+            }
+            SimEvent::ScrapFound { .. } => {
                 cues.own(Sfx::Click, 1.0);
                 cues.own(Sfx::Chime, 0.5);
             }

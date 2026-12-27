@@ -272,10 +272,6 @@ pub struct Feel {
     pub red: f32,
     /// Strength of the amber pickup wash.
     pub gold: f32,
-    /// Kills in the running chain, while it lasts.
-    pub chain: u32,
-    /// Seconds the chain counter stays up.
-    pub chain_time: f32,
     /// Seconds of frozen time after a heavy kill.
     hitstop: f32,
 }
@@ -583,7 +579,7 @@ fn react(
                         drag: 0.8,
                     },
                 );
-                let floor = Vec3::new(pos.x, 0.0, pos.z);
+                let floor = pos.with_y(arena.floor_at(pos));
                 decals.add(Mark::Pool, floor, Vec3::Y, 0.7 * bulk.sqrt() * 1.6, 0.85);
                 if gib {
                     for _ in 0..5 {
@@ -616,7 +612,7 @@ fn react(
                     );
                 }
                 if pos.y < 1.5 {
-                    let floor = Vec3::new(pos.x, 0.0, pos.z);
+                    let floor = pos.with_y(arena.floor_at(pos));
                     decals.add(Mark::Scorch, floor, Vec3::Y, 3.4, 1.0);
                 }
             }
@@ -722,11 +718,6 @@ fn react(
             SimEvent::PlatingHit => feel.red = (feel.red + 0.15).min(0.7),
             SimEvent::PlayerDied => feel.red = 0.8,
             SimEvent::Healed { burst: true, .. } => feel.gold = 0.3,
-            SimEvent::Chain { length } => {
-                feel.chain = length;
-                feel.chain_time = 2.5;
-            }
-            SimEvent::OverdriveStarted => feel.gold = 0.45,
             SimEvent::SectorStarted { .. } | SimEvent::Extracted => {
                 decals.clear();
                 particles.live.clear();
@@ -805,6 +796,7 @@ fn ambient(
 /// Moves particles and fades lights and view reactions.
 fn advance(
     time: Res<Time>,
+    arena: Res<Arena>,
     player: Res<Player>,
     state: Res<State<Screen>>,
     camera: Single<&Transform, With<WorldCamera>>,
@@ -819,8 +811,9 @@ fn advance(
         p.velocity.y -= p.gravity * dt;
         p.velocity *= (1.0 - p.drag * dt).max(0.0);
         p.pos += p.velocity * dt;
-        if p.pos.y < 0.01 {
-            p.pos.y = 0.01;
+        let ground = arena.floor_at(p.pos - p.velocity * dt) + 0.01;
+        if p.pos.y < ground {
+            p.pos.y = ground;
             p.velocity = Vec3::ZERO;
         }
         p.age < p.life
@@ -850,7 +843,6 @@ fn advance(
     fade(&mut feel.kill, 1.0);
     fade(&mut feel.red, 0.8);
     fade(&mut feel.gold, 0.9);
-    fade(&mut feel.chain_time, 1.0);
     fade(&mut feel.dip, 0.7);
     if *state.get() == Screen::InGame {
         let right = Vec3::new(player.yaw.cos(), 0.0, -player.yaw.sin());

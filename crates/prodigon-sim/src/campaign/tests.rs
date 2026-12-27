@@ -8,15 +8,39 @@ fn finish(profile: &mut Profile) -> Debrief {
 }
 
 #[test]
-fn the_first_missions_hand_out_the_arena_weapons() {
+fn every_region_has_a_mission_and_the_first_weapons_are_won() {
     let mut profile = Profile::new(3);
-    for frame in [Frame::Riveter, Frame::Boiler, Frame::Lance] {
+    let offers = profile.offers();
+    for region in Region::ALL {
+        assert!(offers.iter().any(|o| o.config.region == region));
+    }
+    let mut won = Vec::new();
+    for _ in 0..3 {
         let debrief = finish(&mut profile);
-        assert_eq!(debrief.choices, vec![Gun::plain(frame)]);
-        profile.stash(debrief.choices[0]);
+        assert_eq!(debrief.choices.len(), 1);
+        won.push(debrief.choices[0]);
+    }
+    for frame in [Frame::Riveter, Frame::Boiler, Frame::Lance] {
+        assert!(won.contains(&Gun::plain(frame)), "{won:?}");
     }
     assert_eq!(finish(&mut profile).choices.len(), 3);
-    assert_eq!(profile.offers()[0].config.objective, Objective::Boss);
+}
+
+#[test]
+fn a_boss_waits_beside_the_other_missions_until_beaten() {
+    let mut profile = Profile::new(5);
+    profile.completed = BOSS_EVERY - 1;
+    let offers = profile.offers();
+    let boss = offers
+        .iter()
+        .position(|o| o.config.objective == Objective::Boss)
+        .expect("a boss");
+    assert!(offers.len() > 4);
+    profile.launch();
+    let carried = profile.arsenal().guns;
+    profile.extracted(&offers[boss], carried);
+    assert_eq!(profile.bosses, 1);
+    assert!(!profile.boss_due());
 }
 
 #[test]
@@ -24,11 +48,9 @@ fn every_type_is_unlocked_in_time_and_offers_stay_fresh() {
     let mut profile = Profile::new(9);
     for _ in 0..30 {
         let offers = profile.offers();
-        if let [first, second, ..] = &offers[..] {
-            assert_ne!(
-                (first.config.region, first.config.objective),
-                (second.config.region, second.config.objective)
-            );
+        for (i, offer) in offers.iter().enumerate() {
+            let pair = |o: &Offer| (o.config.region, o.config.objective);
+            assert!(offers[i + 1..].iter().all(|o| pair(o) != pair(offer)));
         }
         for gun in finish(&mut profile).choices {
             assert!(gun.is_legal(), "{gun:?}");

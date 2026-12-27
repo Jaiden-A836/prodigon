@@ -143,6 +143,8 @@ pub struct Profile {
     pub version: u32,
     pub seed: u64,
     pub completed: u32,
+    /// Region bosses beaten.
+    pub bosses: u32,
     pub deployments: u32,
     #[serde(deserialize_with = "known")]
     pub armory: Vec<Gun>,
@@ -163,7 +165,6 @@ pub struct Profile {
     pub history: Vec<(Region, Objective)>,
     pub kills: u32,
     pub deaths: u32,
-    pub best_pit: u32,
 }
 
 impl Default for Profile {
@@ -178,6 +179,7 @@ impl Profile {
             version: 1,
             seed,
             completed: 0,
+            bosses: 0,
             deployments: 0,
             armory: Vec::new(),
             loadout: [None; CARRIED],
@@ -190,7 +192,6 @@ impl Profile {
             recent_rooms: Vec::new(),
             kills: 0,
             deaths: 0,
-            best_pit: 0,
         }
     }
 
@@ -210,64 +211,65 @@ impl Profile {
         Arsenal::new(guns)
     }
 
-    /// The region the next boss stands in, and how many have fallen.
-    pub fn bosses_beaten(&self) -> u32 {
-        self.completed / BOSS_EVERY
+    /// The region the next boss stands in.
+    pub fn boss_region(&self) -> Region {
+        Region::ALL[self.bosses as usize % Region::ALL.len()]
     }
 
-    /// The missions on the table. The same profile always sees the same ones.
+    /// Whether enough missions have been finished for the next boss to show.
+    pub fn boss_due(&self) -> bool {
+        self.completed + 1 >= BOSS_EVERY * (self.bosses + 1)
+    }
+
+    /// The missions on the table: one in every region, another with the second
+    /// table, and whatever rules a region once it can be challenged. The same
+    /// profile always sees the same ones.
     pub fn offers(&self) -> Vec<Offer> {
         let key = u64::from(self.completed) * 1009 + u64::from(self.deployments);
         let mut rng = stream(self.seed ^ key, "offers");
-        let boss = self.completed % BOSS_EVERY == BOSS_EVERY - 1;
-        let count = match self.completed {
-            0..=3 => 1,
-            _ if boss => 1,
-            _ => 3 + self.owned(Upgrade::Offers) as usize,
-        };
-        let mut offers: Vec<Offer> = Vec::new();
-        let beaten = self.bosses_beaten() as usize;
-        for index in 0..count {
-            let open = (beaten + 1).min(Region::ALL.len());
-            let (region, objective) = loop {
-                let region = match self.completed {
-                    0..=4 => Region::Foundry,
-                    _ if boss => Region::ALL[beaten % Region::ALL.len()],
-                    _ => Region::ALL[rng.usize(..open)],
-                };
-                let objective = match self.completed {
-                    0 | 2 => Objective::Relight,
-                    1 => Objective::Purge,
-                    _ if boss => Objective::Boss,
-                    _ => Objective::ROUTINE[rng.usize(..Objective::ROUTINE.len())],
-                };
-                let pair = (region, objective);
-                let repeat = self.history.last() == Some(&pair)
-                    || offers
-                        .iter()
-                        .any(|o| (o.config.region, o.config.objective) == pair);
-                // Recently played pairs come up half as often.
-                let stale = self.history.contains(&pair) && rng.bool();
-                if count == 1 || (!repeat && !stale) {
-                    break pair;
-                }
+        // The first weapons are each promised by a mission until all are had.
+        let mut wanted: Vec<Frame> = [Frame::Riveter, Frame::Boiler, Frame::Lance]
+            .into_iter()
+            .filter(|f| !self.unlocked.contains(f))
+            .collect();
+        rng.shuffle(&mut wanted);
+        let mut objectives = Objective::ROUTINE.to_vec();
+        rng.shuffle(&mut objectives);
+        let mut regions = Region::ALL.to_vec();
+        for _ in 0..self.owned(Upgrade::Offers) {
+            regions.push(Region::ALL[rng.usize(..Region::ALL.len())]);
+        }
+        let boss = self.boss_due().then(|| self.boss_region());
+        regions.extend(boss);
+
+        let base = 1 + (self.completed / 3).min(3);
+        let count = regions.len();
+        let mut offers = Vec::new();
+        for (index, region) in regions.into_iter().enumerate() {
+            let is_boss = boss.is_some() && index == count - 1;
+            let objective = if is_boss {
+                Objective::Boss
+            } else {
+                // Not what was last done there.
+                let fresh = objectives
+                    .iter()
+                    .position(|&o| self.history.last() != Some(&(region, o)));
+                objectives.remove(fresh.unwrap_or(0))
             };
-            let danger = match self.completed {
-                0 | 1 => 1,
-                2..=4 => 2,
-                done => (2 + done / 5 + u32::from(index > 1) - u32::from(index == 0)).clamp(1, 5),
-            };
-            let seed = rng.u64(..);
-            let mut config = mission::Config::new(seed, objective, danger);
+            // The further regions are the harder ones.
+            let further = u32::from(matches!(region, Region::ColdStore | Region::Undercroft));
+            let early = u32::from(self.completed == 0);
+            let danger = (base + further + u32::from(is_boss)).saturating_sub(early * further);
+            let danger = danger.clamp(1, 5);
+            let mut config = mission::Config::new(rng.u64(..), objective, danger);
+            config.region = region;
             config.stale = self.recent_rooms.clone();
             if self.completed > 0 {
                 config.contract = Some(Contract::ALL[rng.usize(..Contract::ALL.len())]);
+            } else {
+                config.size = layout::Size { main: 7, side: 4 };
             }
-            config.region = region;
-            if self.completed == 0 {
-                config.size = crate::arena::layout::Size { main: 5, side: 2 };
-            }
-            if self.completed > 4 && !boss && rng.u32(..5) < danger {
+            if self.completed > 4 && !is_boss && rng.u32(..5) < danger {
                 let mut mutator = Mutator::ALL[rng.usize(..Mutator::ALL.len())];
                 if self.recent_mutators.contains(&mutator) && rng.bool() {
                     mutator = Mutator::ALL[rng.usize(..Mutator::ALL.len())];
@@ -275,13 +277,8 @@ impl Profile {
                 config.mutator = Some(mutator);
             }
             offers.push(Offer {
-                scrap: 30 + 15 * danger + if boss { 80 } else { 0 },
-                promised: match self.completed {
-                    0 => Some(Frame::Riveter),
-                    1 => Some(Frame::Boiler),
-                    2 => Some(Frame::Lance),
-                    _ => None,
-                },
+                scrap: 30 + 15 * danger + if is_boss { 80 } else { 0 },
+                promised: (!wanted.is_empty()).then(|| wanted[index % wanted.len()]),
                 config,
             });
         }
@@ -318,6 +315,7 @@ impl Profile {
         self.history.drain(..excess);
         self.completed += 1;
         let config = &offer.config;
+        self.bosses += u32::from(config.objective == Objective::Boss);
         self.recent_mutators.extend(config.mutator);
         let old = self.recent_mutators.len().saturating_sub(3);
         self.recent_mutators.drain(..old);

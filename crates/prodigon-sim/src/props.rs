@@ -5,18 +5,18 @@
 use bevy::prelude::*;
 
 use crate::{
+    Stats,
     arena::Arena,
     director::{Director, Spawn},
     enemy::{Body, Enemy, Species, Traits},
     events::SimEvent,
     hazards::{Blast, Blasts, Hazard, HazardKind},
     input::PlayerInput,
-    loot::Pickup,
     physics::collides,
     player::Player,
     region::Region,
     tuning::{DT, barrel, player as pt},
-    weapons::{Frame, Gun, Patch, PatchKind, Quality},
+    weapons::{Frame, Gun, Patch, PatchKind},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -193,13 +193,16 @@ fn prop_gun() -> Gun {
     Gun::plain(Frame::Mortar)
 }
 
+/// Scrap in a smashed cache and in an opened locker.
+const CACHE_SCRAP: u32 = 30;
+const LOCKER_SCRAP: u32 = 15;
+
 /// What happens when a prop is spent.
 fn spend(
     commands: &mut Commands,
     prop: &Prop,
     blasts: &mut Blasts,
     enemies: &mut Query<(&mut Enemy, &mut Body)>,
-    rng: &mut fastrand::Rng,
 ) {
     let at = prop.center();
     let mut burst = |radius, damage| {
@@ -248,13 +251,6 @@ fn spend(
                 }
             }
         }
-        PropKind::Cache => {
-            let frame = Frame::ALL[1 + rng.usize(..Frame::ALL.len() - 1)];
-            commands.spawn(Pickup {
-                gun: Gun::roll(rng, frame, Quality::Forged, 2),
-                pos: prop.pos,
-            });
-        }
         _ => {}
     }
 }
@@ -268,6 +264,7 @@ pub fn run(
     mut player: ResMut<Player>,
     mut blasts: ResMut<Blasts>,
     mut director: ResMut<Director>,
+    mut stats: ResMut<Stats>,
     mut props: Query<(Entity, &mut Prop)>,
     mut enemies: Query<(&mut Enemy, &mut Body)>,
     mut events: MessageWriter<SimEvent>,
@@ -386,12 +383,9 @@ pub fn run(
             PropKind::Locker if prop.health > 0.0 || prop.fuse.is_none() => {
                 if input.pressed(|b| b.interact) && delta.length() < REACH && prop.clock == 0.0 {
                     prop.clock = 1.0;
-                    let mut rng = fastrand::Rng::with_seed(prop.pos.x.to_bits().into());
-                    let frame = Frame::ALL[1 + rng.usize(..Frame::ALL.len() - 1)];
-                    let out = prop.pos + (player.pos - prop.pos).with_y(0.0).normalize_or_zero();
-                    commands.spawn(Pickup {
-                        gun: Gun::roll(&mut rng, frame, Quality::Worked, 2),
-                        pos: out,
+                    stats.scrap += LOCKER_SCRAP;
+                    events.write(SimEvent::ScrapFound {
+                        amount: LOCKER_SCRAP,
                     });
                     events.write(SimEvent::PropWorked {
                         kind,
@@ -431,8 +425,13 @@ pub fn run(
         if let Some(fuse) = prop.fuse {
             if fuse <= 0.0 {
                 commands.entity(entity).despawn();
-                let mut rng = fastrand::Rng::with_seed(prop.pos.z.to_bits().into());
-                spend(&mut commands, &prop, &mut blasts, &mut enemies, &mut rng);
+                spend(&mut commands, &prop, &mut blasts, &mut enemies);
+                if kind == PropKind::Cache {
+                    stats.scrap += CACHE_SCRAP;
+                    events.write(SimEvent::ScrapFound {
+                        amount: CACHE_SCRAP,
+                    });
+                }
                 events.write(SimEvent::PropWorked {
                     kind,
                     pos: prop.pos,

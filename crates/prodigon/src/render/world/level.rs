@@ -2,9 +2,12 @@
 //! and each chunk is lit only by what is near it.
 
 use bevy::prelude::*;
-use prodigon_sim::arena::{Arena, BlockKind, tiles};
+use prodigon_sim::arena::{
+    Arena, BlockKind,
+    tiles::{self, Tile},
+};
 
-use super::{CEILING, Light, bake, theme};
+use super::{Light, bake, theme};
 use crate::render::{
     geometry::{Face, MeshBuilder},
     textures::Tex,
@@ -12,8 +15,6 @@ use crate::render::{
 
 /// Tiles along one side of a chunk.
 const CHUNK: usize = 10;
-/// Height at which a solid tile reaches the ceiling.
-const FULL: f32 = 6.9;
 
 /// One mesh and the texture it wears.
 pub struct Piece {
@@ -21,11 +22,22 @@ pub struct Piece {
     pub texture: Tex,
 }
 
-/// Height of a tile and what it is made of.
-fn tile(arena: &Arena, x: usize, y: usize) -> (f32, Option<BlockKind>) {
-    match arena.map.get(y).and_then(|row| row.get(x)) {
-        Some(&mark) => tiles::solid(mark).map_or((0.0, None), |(kind, h)| (h, Some(kind))),
-        None => (7.0, Some(BlockKind::Wall)),
+/// The tile at a column and row, rock beyond the edge.
+fn tile(arena: &Arena, x: usize, y: usize) -> Tile {
+    arena
+        .map
+        .get(y)
+        .and_then(|row| row.get(x))
+        .copied()
+        .unwrap_or(Tile::ROCK)
+}
+
+/// The height of the surface seen looking down on a tile.
+fn surface(tile: Tile) -> f32 {
+    if tile.solid.is_some() {
+        tile.top
+    } else {
+        tile.floor
     }
 }
 
@@ -76,33 +88,29 @@ fn chunk(arena: &Arena, lights: &[Light], left: usize, top: usize, out: &mut Vec
 
     for y in top..(top + CHUNK).min(arena.map.len()) {
         for x in left..(left + CHUNK).min(arena.map[y].len()) {
-            let (height, kind) = tile(arena, x, y);
+            let here = tile(arena, x, y);
             let at = corner(arena, x, y);
             let low = Vec3::new(at.x, 0.0, at.y);
             let high = low + Vec3::new(tiles::TILE, 0.0, tiles::TILE);
-            if height < FULL {
-                match kind {
-                    None => floor.face(low - Vec3::Y, high, Face::Up, 1.0, 3.0, lit),
-                    Some(kind) => walls[slot(kind)].face(
-                        low,
-                        high + Vec3::Y * height,
-                        Face::Up,
-                        1.0,
-                        2.0,
-                        lit,
-                    ),
+            if !here.full() {
+                let up = surface(here);
+                let (from, to) = (low + Vec3::Y * (up - 1.0), high + Vec3::Y * up);
+                match here.solid {
+                    // Raised floors wear the floor, not the step.
+                    None | Some(BlockKind::Platform) => {
+                        floor.face(from, to, Face::Up, 1.0, 3.0, lit);
+                    }
+                    Some(kind) => walls[slot(kind)].face(from, to, Face::Up, 1.0, 2.0, lit),
                 }
                 ceiling.face(
-                    low + Vec3::Y * CEILING,
-                    high + Vec3::Y * (CEILING + 1.0),
+                    low + Vec3::Y * here.ceil,
+                    high + Vec3::Y * (here.ceil + 1.0),
                     Face::Down,
                     2.0,
                     4.0,
                     dim,
                 );
             }
-            let Some(kind) = kind else { continue };
-            // Only the sides that stand above a neighbour can be seen.
             let sides = [
                 (Face::East, x + 1, y),
                 (Face::West, x.wrapping_sub(1), y),
@@ -110,21 +118,49 @@ fn chunk(arena: &Arena, lights: &[Light], left: usize, top: usize, out: &mut Vec
                 (Face::North, x, y.wrapping_sub(1)),
             ];
             for (face, nx, ny) in sides {
-                let beside = tile(arena, nx, ny).0;
-                if beside >= height {
+                let beside = tile(arena, nx, ny);
+                if beside.full() {
                     continue;
                 }
-                let reach = if height >= FULL { CEILING } else { height };
-                let from = low + Vec3::Y * beside;
-                let to = high + Vec3::Y * reach;
-                walls[slot(kind)].face(from, to, face, 1.0, 2.0, lit);
-                if height >= FULL {
-                    let lip = Vec3::new(0.06, 0.0, 0.06);
-                    let base = (high + lip).with_y(beside + 0.45);
-                    skirting.face(from - lip, base, face, 1.0, 2.0, lit);
-                    let under = (low - lip).with_y(height - 0.35);
-                    let over = (high + lip).with_y(height - 0.01);
-                    cornice.face(under, over, face, 1.0, 2.0, lit);
+                let base = surface(beside);
+                // Whatever of this tile stands above the neighbour.
+                if let Some(kind) = here.solid {
+                    let reach = here.top.min(beside.ceil);
+                    if reach > base {
+                        let from = low + Vec3::Y * base;
+                        let to = high + Vec3::Y * reach;
+                        walls[slot(kind)].face(from, to, face, 1.0, 2.0, lit);
+                        // A nosing picks out each step and ledge.
+                        if kind == BlockKind::Platform {
+                            let lip = Vec3::new(0.05, 0.0, 0.05);
+                            let under = (low - lip).with_y(reach - 0.09);
+                            let over = (high + lip).with_y(reach - 0.005);
+                            cornice.face(under, over, face, 1.0, 2.0, lit);
+                        }
+                    }
+                    if here.full() {
+                        let lip = Vec3::new(0.06, 0.0, 0.06);
+                        let edge = (high + lip).with_y(base + 0.45);
+                        skirting.face((low - lip).with_y(base), edge, face, 1.0, 2.0, lit);
+                        let under = (low - lip).with_y(beside.ceil - 0.35);
+                        let over = (high + lip).with_y(beside.ceil - 0.01);
+                        cornice.face(under, over, face, 1.0, 2.0, lit);
+                        continue;
+                    }
+                }
+                // The wall left over a lower roof, seen from the taller side.
+                if !here.full() && beside.ceil > here.ceil {
+                    let from = low + Vec3::Y * here.ceil.max(base);
+                    let to = high + Vec3::Y * beside.ceil;
+                    walls[slot(BlockKind::Wall)].face(from, to, face, 1.0, 2.0, lit);
+                    cornice.face(
+                        (low - Vec3::new(0.06, 0.0, 0.06)).with_y(here.ceil),
+                        (high + Vec3::new(0.06, 0.0, 0.06)).with_y(here.ceil + 0.3),
+                        face,
+                        1.0,
+                        2.0,
+                        lit,
+                    );
                 }
             }
         }

@@ -5,7 +5,6 @@ use bevy::prelude::*;
 use prodigon_sim::{
     base::{Base, Station},
     events::SimEvent,
-    loot::Pickup,
     weapons::{Gun, Patch, PatchKind, Shot, ShotKind},
 };
 
@@ -161,10 +160,6 @@ fn animate(
     }
 }
 
-/// A weapon lying or hanging somewhere in the world.
-#[derive(Component)]
-struct Shown(Gun);
-
 /// One of the weapons on the armory wall.
 #[derive(Component)]
 struct Racked;
@@ -188,44 +183,6 @@ fn spawn_model(
             MeshMaterial3d(material.clone()),
             ChildOf(parent),
         ));
-    }
-}
-
-/// Keeps weapons on the floor looking like what they hold, turning slowly.
-fn pickups(
-    time: Res<Time>,
-    kit: Res<Kit>,
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut found: Query<(Entity, &Pickup, Option<&Shown>, Option<&mut Transform>)>,
-) {
-    let t = time.elapsed_secs();
-    for (entity, pickup, shown, transform) in &mut found {
-        let at = pickup.pos + Vec3::Y * (0.8 + (t * 2.0).sin() * 0.08);
-        let place = Transform::from_translation(at)
-            .with_rotation(Quat::from_rotation_y(t * 1.4))
-            .with_scale(Vec3::splat(DISPLAY));
-        match transform {
-            Some(mut transform) => *transform = place,
-            None => {
-                commands
-                    .entity(entity)
-                    .insert((place, Visibility::default()));
-            }
-        }
-        if shown.is_none_or(|s| s.0 != pickup.gun) {
-            commands
-                .entity(entity)
-                .despawn_related::<Children>()
-                .insert(Shown(pickup.gun));
-            spawn_model(
-                &mut commands,
-                &mut meshes,
-                &kit.material,
-                entity,
-                pickup.gun,
-            );
-        }
     }
 }
 
@@ -292,7 +249,7 @@ impl Plugin for ArmsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, build).add_systems(
             Update,
-            (dress, animate.run_if(world_moving), arcs, pickups, racks).chain(),
+            (dress, animate.run_if(world_moving), arcs, racks).chain(),
         );
     }
 }

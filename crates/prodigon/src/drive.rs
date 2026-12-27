@@ -21,6 +21,7 @@ use bevy_egui::{EguiInput, EguiPreUpdateSet, egui};
 use prodigon_sim::{
     arena::Arena,
     enemy::{Body, Enemy},
+    mission::Mission,
     player::Player,
 };
 
@@ -210,6 +211,63 @@ fn drive(world: &mut World, mut queue: Local<Queue>) {
                 player.pos = Vec3::new(x, floor, z);
                 player.previous_pos = player.pos;
                 player.velocity = Vec3::ZERO;
+            }
+        }
+        // Stands the player a few steps from the mission's key, or from the
+        // door it opens.
+        Some("seek") => {
+            let arena = world.resource::<Arena>();
+            let found = if words.get(1) == Some(&"door") {
+                arena.doors.iter().find(|d| d.keyed).map(|d| {
+                    let middle = (d.block.min + d.block.max) / 2.0;
+                    let foot = Vec3::new(middle.x, d.block.min.y, middle.z);
+                    (foot, arena.rooms[d.room].center())
+                })
+            } else {
+                arena
+                    .key_room
+                    .zip(world.get_resource::<Mission>().and_then(|m| m.key))
+                    .map(|(room, key)| (key, arena.rooms[room].center()))
+            };
+            if let Some((target, from)) = found {
+                // The first spot round the target with a clear view of it.
+                let toward = (from - target).with_y(0.0).normalize_or(Vec3::X);
+                let eye = Vec3::Y * 1.6;
+                let at = [4.5, 3.0, 2.0]
+                    .into_iter()
+                    .flat_map(|far| (0..8u8).map(move |turn| (far, f32::from(turn))))
+                    .map(|(far, turn)| {
+                        let angle = turn * std::f32::consts::FRAC_PI_4;
+                        let mut at = target + Quat::from_rotation_y(angle) * toward * far;
+                        at.y = arena.floor_at(at.with_y(target.y + 0.5));
+                        at
+                    })
+                    .find(|&at| {
+                        arena.tile(at).open()
+                            && arena.line_of_sight(at + eye, target.lerp(at, 0.3) + eye)
+                    })
+                    .unwrap_or(target);
+                let mut player = world.resource_mut::<Player>();
+                player.pos = at;
+                player.previous_pos = at;
+                player.velocity = Vec3::ZERO;
+                face(world, target + Vec3::Y * 1.3);
+            }
+        }
+        // Stands the player in a corner of a mission's room, looking across it.
+        Some("room") => {
+            let arena = world.resource::<Arena>();
+            let index = number(1).unwrap_or(0.0) as usize;
+            if let Some(room) = arena.rooms.get(index) {
+                let centre = room.center();
+                let mut at = centre.lerp(Vec3::new(room.min.x, room.floor, room.min.y), 0.55);
+                at.y = arena.floor_at(at + Vec3::Y * 4.0);
+                info!("drive: {} {:?} floor {}", room.name, room.kind, room.floor);
+                let mut player = world.resource_mut::<Player>();
+                player.pos = at;
+                player.previous_pos = at;
+                player.velocity = Vec3::ZERO;
+                face(world, centre + Vec3::Y * 1.5);
             }
         }
         Some("shot") => {

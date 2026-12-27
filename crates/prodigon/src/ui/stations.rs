@@ -12,6 +12,7 @@ use prodigon_sim::{
     weapons::{Core, Frame, Gun},
 };
 
+use self::table::table;
 use super::{UiSet, UiSounds, widgets};
 use crate::{
     campaign::{self, Campaign},
@@ -19,6 +20,10 @@ use crate::{
     palette,
 };
 
+mod table;
+
+/// The mission table wants the whole screen.
+const TABLE_PANEL: Vec2 = Vec2::new(1230.0, 680.0);
 const PANEL: Vec2 = Vec2::new(940.0, 580.0);
 /// Weapons listed on one page of the wall.
 const PAGE: usize = 8;
@@ -106,32 +111,6 @@ fn offer_lines(offer: &Offer) -> (String, String) {
         detail.push_str(&format!("\nBONUS: {}", contract.brief()));
     }
     (title, detail)
-}
-
-/// The mission table, where the next mission is chosen.
-fn table(ui: &mut Ui, at: Pos2, campaign: &mut Campaign, sounds: &mut UiSounds) {
-    for (i, offer) in campaign.offers.clone().iter().enumerate() {
-        let top = at + Vec2::Y * (i as f32 * 92.0);
-        let (title, detail) = offer_lines(offer);
-        let chosen = campaign.chosen == i;
-        if button(ui, top, Vec2::new(420.0, 40.0), &title, chosen, sounds) {
-            campaign.chosen = i;
-        }
-        label(
-            ui,
-            top + Vec2::new(6.0, 58.0),
-            12.0,
-            palette::PARCHMENT,
-            detail,
-        );
-    }
-    label(
-        ui,
-        at + Vec2::Y * 390.0,
-        14.0,
-        palette::SULFUR,
-        "PICK A MISSION, ARM YOURSELF, THEN TAKE THE LIFT",
-    );
 }
 
 /// The lift, which starts the chosen mission.
@@ -425,10 +404,9 @@ fn range(ui: &mut Ui, at: Pos2, profile: &Profile, commands: &mut Commands, soun
 fn trophies(ui: &Ui, at: Pos2, profile: &Profile) {
     let lines = [
         format!("MISSIONS COMPLETED: {}", profile.completed),
-        format!("BOSSES BROKEN: {}", profile.bosses_beaten()),
+        format!("BOSSES BROKEN: {}", profile.bosses),
         format!("DEATHS: {}", profile.deaths),
         format!("KILLS: {}", profile.kills),
-        format!("BEST PIT SCORE: {}", profile.best_pit),
         format!(
             "WEAPON TYPES: {}/{}",
             profile.unlocked.len(),
@@ -458,10 +436,10 @@ fn trophies(ui: &Ui, at: Pos2, profile: &Profile) {
 }
 
 /// Draws the iron plate and its heading, and says where the contents start.
-fn plate(ui: &mut Ui, full: Rect, title: &str, scrap: u32) -> Pos2 {
+fn plate(ui: &mut Ui, full: Rect, size: Vec2, title: &str, scrap: u32) -> Pos2 {
     ui.painter()
         .rect_filled(full, 0.0, Color32::from_black_alpha(150));
-    let panel = Rect::from_center_size(full.center(), PANEL);
+    let panel = Rect::from_center_size(full.center(), size);
     widgets::panel(ui.painter(), panel, 0.97);
     let corner = panel.left_top();
     label(
@@ -506,7 +484,12 @@ fn station(
     };
     let ctx = contexts.ctx_mut()?;
     widgets::screen(ctx, "station", egui::Order::Middle, |ui, full| {
-        let at = plate(ui, full, station.name(), campaign.profile.scrap);
+        let plate_size = if station == Station::Table {
+            TABLE_PANEL
+        } else {
+            PANEL
+        };
+        let at = plate(ui, full, plate_size, station.name(), campaign.profile.scrap);
         match station {
             Station::Table => table(ui, at, &mut campaign, &mut sounds),
             Station::Lift => lift(ui, at, &campaign, &mut sounds, &mut intents),
@@ -519,22 +502,20 @@ fn station(
             Station::Pit => {
                 let note = "ENDLESS WAVES. NOTHING IS WON OR LOST.";
                 label(ui, at, 14.0, palette::PARCHMENT, note);
-                label(
-                    ui,
-                    at + Vec2::Y * 30.0,
-                    16.0,
-                    palette::BONE,
-                    format!("BEST SCORE: {}", campaign.profile.best_pit),
-                );
                 let size = Vec2::new(240.0, 48.0);
-                if button(ui, at + Vec2::Y * 70.0, size, "DROP IN", true, &mut sounds) {
+                if button(ui, at + Vec2::Y * 40.0, size, "DROP IN", true, &mut sounds) {
                     intents.write(Intent::Practice);
                 }
             }
             Station::Trophies => trophies(ui, at, &campaign.profile),
         }
-        let back = full.center() + Vec2::new(PANEL.x / 2.0 - 170.0, PANEL.y / 2.0 - 56.0);
         let size = Vec2::new(140.0, 36.0);
+        // The table fills its plate, so its way out sits with the heading.
+        let back = if station == Station::Table {
+            full.center() + Vec2::new(plate_size.x / 2.0 - 360.0, 16.0 - plate_size.y / 2.0)
+        } else {
+            full.center() + Vec2::new(PANEL.x / 2.0 - 170.0, PANEL.y / 2.0 - 56.0)
+        };
         if button(ui, back, size, "BACK (ESC)", false, &mut sounds) {
             intents.write(Intent::Back);
         }
@@ -559,7 +540,7 @@ fn debrief(
     };
     let ctx = contexts.ctx_mut()?;
     widgets::screen(ctx, "debrief", egui::Order::Middle, |ui, full| {
-        let at = plate(ui, full, "BACK ALIVE", campaign.profile.scrap);
+        let at = plate(ui, full, PANEL, "BACK ALIVE", campaign.profile.scrap);
         let mut line = format!("+{} SCRAP", report.scrap);
         if !report.unlocked.is_empty() {
             line.push_str("   NOW AVAILABLE:");

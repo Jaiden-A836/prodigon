@@ -76,11 +76,12 @@ fn think(app: &mut App, routes: &mut NavField, tick: u32) {
         ((-d.x).atan2(-d.z), d.y.atan2(Vec2::new(d.x, d.z).length()))
     };
     let goal = match nearest {
-        Some((at, distance, true, warded)) => {
+        // A warded one is closed with, round whatever is in the way.
+        Some((at, distance, true, warded)) if !warded || distance < 3.0 => {
             (yaw, pitch) = toward(eye, at);
             held.fire = true;
             held.melee = distance < 2.6 && tick % 24 < 12;
-            held.grenade = distance > 4.0 && tick.is_multiple_of(240);
+            held.grenade = (distance > 4.0 || warded) && tick.is_multiple_of(240);
             held.weapon = [
                 (distance > 9.0 && distance <= 16.0) || distance < 2.2,
                 (2.2..=9.0).contains(&distance),
@@ -119,6 +120,7 @@ fn think(app: &mut App, routes: &mut NavField, tick: u32) {
         held.interact = (cleared || errand.is_some()) && tick % 20 < 10;
         // Hop when pressed against a ledge.
         held.jump = tick % 50 < 2;
+        held.grenade = tick.is_multiple_of(240);
     }
     let mut input = world.resource_mut::<PlayerInput>();
     input.movement = walk.normalize_or_zero();

@@ -84,11 +84,6 @@ pub enum SimEvent {
         attack: Attack,
         pos: Vec3,
     },
-    /// A kill extended the chain to this length.
-    Chain {
-        length: u32,
-    },
-    OverdriveStarted,
     SectorStarted {
         sector: u32,
     },
@@ -113,7 +108,11 @@ pub enum SimEvent {
     ObjectiveComplete,
     /// The player left by the lift.
     Extracted,
-    PickedUp,
+    /// The key to a locked way was picked up.
+    KeyTaken,
+    ScrapFound {
+        amount: u32,
+    },
     /// A prop did what it does: burst, stamped, threw or opened.
     /// A lying body is blown apart.
     CorpseGibbed {

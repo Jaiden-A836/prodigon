@@ -5,19 +5,18 @@ use fastrand::Rng;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    arena::{Arena, Placed, layout, rooms::RoomKind},
+    arena::{Arena, Placed, RoomKind, layout},
     contract::{Contract, Tally},
     director::{Director, Mutator, Spawn},
     enemy::{Body, Enemy, Movement, Species, Trait, Traits},
     events::SimEvent,
     input::PlayerInput,
-    loot::Pickup,
     nav::NavField,
     player::Player,
     props::PropKind,
     region::Region,
     seed::stream,
-    weapons::{Frame, Gun, Quality},
+    weapons::Frame,
 };
 
 /// What a mission asks for.
@@ -209,6 +208,8 @@ pub struct Encounter {
     /// Waves still to come, the next one last.
     pub waves: Vec<Vec<Spawn>>,
     pub state: FightState,
+    /// A fight met again on the way out, which may be run past.
+    pub returned: bool,
 }
 
 /// Something in a room that the objective is about.
@@ -225,6 +226,10 @@ pub struct Mission {
     pub config: Config,
     pub encounters: Vec<Encounter>,
     pub generators: Vec<Generator>,
+    /// Where the key to the locked way lies, until it is taken.
+    pub key: Option<Vec3>,
+    /// Whether the way back has been filled again.
+    alarmed: bool,
     /// Where the core lies, when nobody is holding it.
     pub core: Option<Vec3>,
     pub carrying: bool,
@@ -242,8 +247,6 @@ pub struct Mission {
     pub rooms_entered: Vec<bool>,
     /// What stands about the rooms.
     pub props: Vec<(Vec3, PropKind)>,
-    /// Weapons lying about when the mission starts.
-    pub loot: Vec<Pickup>,
     pub seconds: f32,
     pub tally: Tally,
 }
@@ -265,6 +268,8 @@ impl Mission {
         let mut mission = Self {
             encounters: Vec::new(),
             generators: Vec::new(),
+            key: None,
+            alarmed: false,
             core: None,
             carrying: false,
             drill: None,
@@ -276,7 +281,6 @@ impl Mission {
             extracted: false,
             exit_room,
             rooms_entered: vec![false; arena.rooms.len()],
-            loot: Vec::new(),
             props: Vec::new(),
             seconds: 0.0,
             tally: Tally::default(),
@@ -412,10 +416,14 @@ impl Mission {
                 fight,
                 waves,
                 state: FightState::Dormant,
+                returned: false,
             });
         }
         mission.rooms_entered[0] = true;
-        mission.loot = scatter_loot(&mission.config, &arena);
+        mission.key = arena.key_room.map(|i| {
+            let room = &arena.rooms[i];
+            room.spawns.first().copied().unwrap_or(room.objective)
+        });
         mission.props = furnish(&mission.config, &arena, &mission);
         (mission, arena)
     }
@@ -424,7 +432,7 @@ impl Mission {
     pub fn unfinished(&self) -> usize {
         self.encounters
             .iter()
-            .filter(|e| e.state != FightState::Done && !e.waves.is_empty())
+            .filter(|e| e.state != FightState::Done && !e.waves.is_empty() && !e.returned)
             .count()
     }
 
@@ -437,6 +445,9 @@ impl Mission {
     pub fn targets(&self, arena: &Arena) -> Vec<Vec3> {
         if self.complete {
             return vec![arena.terminal];
+        }
+        if let Some(key) = self.key {
+            return vec![key];
         }
         match self.config.objective {
             Objective::Retrieve => self.core.into_iter().collect(),
@@ -521,41 +532,6 @@ pub fn boss(region: Region) -> Species {
         Region::ColdStore => Species::MotherStitch,
         Region::Undercroft => Species::Bellkeeper,
     }
-}
-
-/// A weapon in every treasure room, and one more somewhere off the path.
-fn scatter_loot(config: &Config, arena: &Arena) -> Vec<Pickup> {
-    let mut rng = stream(config.seed, "rooms loot");
-    if config.frames.is_empty() {
-        return Vec::new();
-    }
-    let mut rooms: Vec<usize> = (1..arena.rooms.len())
-        .filter(|&i| arena.rooms[i].kind == RoomKind::Treasure)
-        .collect();
-    let side: Vec<usize> = (1..arena.rooms.len())
-        .filter(|&i| !arena.rooms[i].main && !rooms.contains(&i))
-        .collect();
-    if !side.is_empty() {
-        rooms.push(side[rng.usize(..side.len())]);
-    }
-    rooms
-        .into_iter()
-        .map(|i| {
-            let room = &arena.rooms[i];
-            let frame = config.frames[rng.usize(..config.frames.len())];
-            let quality = match rng.u32(..10) + config.danger {
-                0..6 => Quality::Worked,
-                6..11 => Quality::Forged,
-                _ => Quality::Cursed,
-            };
-            // Beside the objective spot, so that neither hides the other.
-            let at = room.objective + Vec3::new(1.2, 0.0, 1.2);
-            Pickup {
-                gun: Gun::roll(&mut rng, frame, quality, config.mark),
-                pos: at.with_y(arena.floor_at(at + Vec3::Y * 4.0)),
-            }
-        })
-        .collect()
 }
 
 /// A wave bought from a room's budget: mixed roles, at most two heavies.
@@ -783,6 +759,10 @@ pub fn run(
     }
 
     errand(mission, &input, &mut player, &mut events);
+    if take_key(mission, &mut arena, &mut director, player.pos) {
+        events.write(SimEvent::KeyTaken);
+        nav.refresh(&arena);
+    }
     hunt(mission, &arena, &mut director, &mut enemies, &mut events);
 
     // Starting a generator is what wakes its room.
@@ -851,7 +831,7 @@ pub fn run(
                     mission.done += 1;
                     events.write(SimEvent::ObjectiveStep);
                 }
-                if mission.nests.contains(&index) {
+                if mission.nests.contains(&index) && !mission.encounters[index].returned {
                     mission.done += 1;
                     events.write(SimEvent::ObjectiveStep);
                 }
@@ -863,6 +843,7 @@ pub fn run(
     if !mission.complete && mission.done >= mission.config.objective.count() {
         mission.complete = true;
         events.write(SimEvent::ObjectiveComplete);
+        raise_alarm(mission, &arena);
     }
     if input.pressed(|b| b.interact) && mission.lift_in_reach(&arena, player.pos) {
         mission.extracted = true;
@@ -877,11 +858,88 @@ fn room_holds(room: &Placed, at: Vec3) -> bool {
     room.contains(at, 0.5)
 }
 
+/// Picks up the key underfoot, which opens the locked way and springs what
+/// was waiting by it.
+fn take_key(
+    mission: &mut Mission,
+    arena: &mut Arena,
+    director: &mut Director,
+    player: Vec3,
+) -> bool {
+    let Some(key) = mission.key else {
+        return false;
+    };
+    if (key - player).xz().length() > 1.6 || (key.y - player.y).abs() > 2.0 {
+        return false;
+    }
+    mission.key = None;
+    for door in arena.doors.iter_mut().filter(|d| d.keyed) {
+        door.keyed = false;
+        door.locked = false;
+    }
+    let Some(room) = arena.key_room else {
+        return true;
+    };
+    if let Some(gate) = mission.fight_in(room) {
+        let mut rng = stream(mission.config.seed, "key");
+        let budget = 8 + 3 * mission.config.danger;
+        let config = &mission.config;
+        let wave = squad(
+            &mut rng,
+            &config.roster,
+            budget,
+            config.danger,
+            gate,
+            &arena.rooms[room],
+        );
+        let encounter = &mut mission.encounters[gate];
+        if encounter.state == FightState::Active {
+            encounter.waves.push(wave);
+        } else {
+            encounter.state = FightState::Active;
+            director.release(gate, wave);
+        }
+    }
+    true
+}
+
+/// Once the work is done, something waits in every other room on the way back.
+fn raise_alarm(mission: &mut Mission, arena: &Arena) {
+    if mission.alarmed {
+        return;
+    }
+    mission.alarmed = true;
+    let mut rng = stream(mission.config.seed, "alarm");
+    let done: Vec<usize> = (0..mission.encounters.len())
+        .filter(|&i| {
+            let e = &mission.encounters[i];
+            e.state == FightState::Done && mission.rooms_entered[e.room]
+        })
+        .collect();
+    for &gate in done.iter().step_by(2) {
+        let budget = 5 + 2 * mission.config.danger;
+        let room = mission.encounters[gate].room;
+        let wave = squad(
+            &mut rng,
+            &mission.config.roster,
+            budget,
+            mission.config.danger,
+            gate,
+            &arena.rooms[room],
+        );
+        let encounter = &mut mission.encounters[gate];
+        encounter.fight = Fight::Ambush;
+        encounter.state = FightState::Dormant;
+        encounter.returned = true;
+        encounter.waves = vec![wave];
+    }
+}
+
 /// Shuts and locks a room's doors, or lets them go.
 fn seal(arena: &mut Arena, room: usize, shut: bool) {
     for door in &mut arena.doors {
         if door.room == room {
-            door.locked = shut;
+            door.locked = shut || door.keyed;
             if shut {
                 door.open = false;
             }

@@ -17,9 +17,6 @@ use crate::{
     },
 };
 
-/// How far a door slides down when open.
-const SUNK: f32 = 6.9;
-
 #[derive(Component)]
 pub struct DoorSlab(usize);
 
@@ -33,6 +30,10 @@ pub struct Core(usize);
 
 #[derive(Component)]
 pub struct LiftRing;
+
+/// The key to the locked way, until it is taken.
+#[derive(Component)]
+pub struct IronKey;
 
 /// The core to be carried out, while it is not in hand.
 #[derive(Component)]
@@ -66,6 +67,15 @@ pub fn furnish(
         },
         texture: textures.get(Tex::Flat),
     });
+    // Gold, lit from within so it reads in a dark room.
+    let brass = materials.add(RetroMaterial {
+        params: RetroParams {
+            tint: (super::linear(palette::GOLD) * 1.2).extend(1.0),
+            glow: glow(palette::GOLD, 0.25),
+            ..default()
+        },
+        texture: textures.get(Tex::Plate),
+    });
     let mut material = |tex: Tex| {
         materials.add(RetroMaterial {
             params: RetroParams::default(),
@@ -86,11 +96,13 @@ pub fn furnish(
         let mut slab = MeshBuilder::default();
         slab.cuboid(-thin / 2.0, thin / 2.0, 1.0, 2.0, shade);
         let mut bands = MeshBuilder::default();
-        for y in [-2.6, -0.6, 1.6] {
+        let tall = door.block.max.y - door.block.min.y;
+        for y in [-0.36 * tall, -0.08 * tall, 0.23 * tall] {
             let half = (thin / 2.0 + Vec3::splat(0.06)).with_y(0.16);
             bands.cuboid(Vec3::Y * y - half, Vec3::Y * y + half, 1.0, 1.0, shade);
         }
-        let sunk = SUNK * door.lift;
+        let tall = door.block.max.y - door.block.min.y;
+        let sunk = tall * door.lift;
         let entity = commands
             .spawn((
                 DoorSlab(index),
@@ -170,6 +182,29 @@ pub fn furnish(
             Mesh3d(cube.clone()),
             MeshMaterial3d(material(Tex::Grime)),
             Transform::from_translation(at + Vec3::Y * 1.5).with_scale(Vec3::splat(0.55)),
+            ChildOf(root),
+        ));
+    }
+
+    if mission.key.is_some() {
+        // A bow, a shaft and two teeth, large enough to be seen across a hall.
+        let mut key = MeshBuilder::default();
+        for (low, high) in [
+            (Vec3::new(-0.3, 0.55, -0.14), Vec3::new(0.3, 0.7, 0.14)),
+            (Vec3::new(-0.3, 0.15, -0.14), Vec3::new(0.3, 0.3, 0.14)),
+            (Vec3::new(-0.3, 0.3, -0.14), Vec3::new(-0.15, 0.55, 0.14)),
+            (Vec3::new(0.15, 0.3, -0.14), Vec3::new(0.3, 0.55, 0.14)),
+            (Vec3::new(-0.07, -0.7, -0.14), Vec3::new(0.07, 0.15, 0.14)),
+            (Vec3::new(0.07, -0.7, -0.14), Vec3::new(0.32, -0.54, 0.14)),
+            (Vec3::new(0.07, -0.42, -0.14), Vec3::new(0.24, -0.28, 0.14)),
+        ] {
+            key.cuboid(low, high, 0.5, 1.0, shade);
+        }
+        commands.spawn((
+            IronKey,
+            Mesh3d(meshes.add(key.build())),
+            MeshMaterial3d(brass.clone()),
+            Transform::default(),
             ChildOf(root),
         ));
     }
@@ -343,13 +378,23 @@ pub fn animate(
     mut materials: ResMut<Assets<RetroMaterial>>,
     mut prizes: Query<(&mut Transform, &mut Visibility), (With<Prize>, Without<DoorSlab>)>,
     mut bits: Query<&mut Transform, (With<Bit>, Without<DoorSlab>, Without<Prize>)>,
+    mut keys: Query<
+        (&mut Transform, &mut Visibility),
+        (
+            With<IronKey>,
+            Without<DoorSlab>,
+            Without<Prize>,
+            Without<Bit>,
+        ),
+    >,
 ) {
     for (slab, mut transform) in &mut doors {
         let Some(door) = arena.doors.get(slab.0) else {
             continue;
         };
         // Drawn exactly where the simulation has it, so what looks solid is.
-        transform.translation.y = (door.block.min.y + door.block.max.y) / 2.0 - SUNK * door.lift;
+        let tall = door.block.max.y - door.block.min.y;
+        transform.translation.y = door.block.min.y + tall * (0.5 - door.lift);
     }
     let t = time.elapsed_secs();
     let mut set = |handle: &Handle<RetroMaterial>, tint: f32, value: Vec4| {
@@ -362,7 +407,9 @@ pub fn animate(
         }
     };
     for (lamp, material) in &lamps {
-        if arena.doors.get(lamp.0).is_some_and(|d| d.locked) {
+        if arena.doors.get(lamp.0).is_some_and(|d| d.keyed) {
+            set(&material.0, 0.1, glow(palette::GOLD, 0.6));
+        } else if arena.doors.get(lamp.0).is_some_and(|d| d.locked) {
             set(&material.0, 1.0, glow(palette::BLOOD, 0.9));
         } else {
             set(&material.0, 0.3, glow(palette::COPPER, 0.15));
@@ -375,6 +422,17 @@ pub fn animate(
                 *transform = Transform::from_translation(at + Vec3::Y * 0.9)
                     .with_rotation(Quat::from_rotation_y(t * 1.6))
                     .with_scale(Vec3::splat(0.4));
+                *visibility = Visibility::Inherited;
+            }
+            None => *visibility = Visibility::Hidden,
+        }
+    }
+    for (mut transform, mut visibility) in &mut keys {
+        match mission.key {
+            Some(at) => {
+                let bob = (t * 2.4).sin() * 0.12;
+                *transform = Transform::from_translation(at + Vec3::Y * (1.6 + bob))
+                    .with_rotation(Quat::from_rotation_y(t * 2.0));
                 *visibility = Visibility::Inherited;
             }
             None => *visibility = Visibility::Hidden,

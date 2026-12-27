@@ -431,7 +431,7 @@ pub fn damage(
         amount,
         burst: enemy.role != Role::Fodder,
     });
-    stats.score_kill(spec.score * bonus as u32, events);
+    stats.kills += 1;
 }
 
 /// What a death leaves in the world: a corpse, and whatever a trait does.
@@ -561,7 +561,8 @@ pub fn think(
                 enemy.perched = false;
                 enemy.delay = 0.35;
             } else {
-                body.pos.y = arena.floor_at(body.pos.with_y(0.0)) + PERCH_HEIGHT;
+                body.pos.y =
+                    (arena.floor_at(body.pos) + PERCH_HEIGHT).min(arena.tile(body.pos).ceil - 1.0);
                 body.previous_pos = body.pos;
             }
             continue;

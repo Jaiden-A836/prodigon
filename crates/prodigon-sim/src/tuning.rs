@@ -71,15 +71,6 @@ pub mod barrel {
     pub const FUSE: f32 = 0.12;
 }
 
-pub mod chain {
-    /// Seconds a kill keeps the chain alive.
-    pub const WINDOW: f32 = 4.0;
-    /// Chain length that starts overdrive.
-    pub const OVERDRIVE: u32 = 5;
-    /// Weapon cooldown multiplier during overdrive.
-    pub const HASTE: f32 = 0.7;
-}
-
 pub mod slag {
     /// Damage per second of standing in a slag pool.
     pub const DPS: f32 = 16.0;

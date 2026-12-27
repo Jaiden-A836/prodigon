@@ -24,14 +24,14 @@ reverse.
 | `player.rs` | `Player`, movement, damage and regeneration |
 | `vitals.rs` | Plating and health |
 | `weapons.rs`, `weapons/` | `Arsenal`, gun-bash, grenade; guns, firing, hits and projectiles |
-| `mission.rs`, `contract.rs`, `loot.rs` | Encounters, objectives, bonus conditions, pickups |
+| `mission.rs`, `contract.rs` | Encounters, objectives, the key, bonus conditions |
 | `campaign.rs`, `region.rs`, `base.rs` | Saved profile, offers, regions, the base |
 | `props.rs` | Things standing about a room |
 | `enemy.rs` | `Role`, `Attack`, `AiState`, `Enemy`, `Body` and the one state machine |
 | `hazards.rs` | Projectiles, grenades, barrels, blasts, waves and area hazards |
 | `director.rs` | `Director`, waves, gates, mutators, sectors and the terminal |
 | `arena.rs` | `Arena`: layouts, blocks, doors, floor height, spawn points and ray casts |
-| `arena/` | `tiles`, `templates`, `grid`, `rooms` (48 templates) and `layout` (the generator) |
+| `arena/` | `tiles`, `templates` (the Pit and base), `grid` and `layout` (the mission generator) |
 | `seed.rs` | Separate random streams drawn from one seed |
 | `nav.rs`, `physics.rs` | Enemy routing and body collision |
 | `events.rs` | [`SimEvent`](simulation-events.md) |

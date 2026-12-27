@@ -13,7 +13,6 @@ pub mod enemy;
 pub mod events;
 pub mod hazards;
 pub mod input;
-pub mod loot;
 pub mod mission;
 pub mod nav;
 pub mod physics;
@@ -39,7 +38,6 @@ use crate::{
     events::SimEvent,
     hazards::{Blasts, Bolt, Grenade, Hazard, Wave},
     input::PlayerInput,
-    loot::Pickup,
     mission::Mission,
     nav::NavField,
     player::Player,
@@ -71,34 +69,8 @@ impl SimTime {
 #[derive(Resource, Clone, Copy, Debug, Default)]
 pub struct Stats {
     pub kills: u32,
-    pub score: u32,
-    /// Kills in quick succession.
-    pub chain: u32,
-    /// Seconds left before the chain breaks.
-    pub chain_timer: f32,
-    pub best_chain: u32,
-}
-
-impl Stats {
-    /// Counts a kill, extending the chain it multiplies the score by.
-    pub fn score_kill(&mut self, value: u32, events: &mut MessageWriter<SimEvent>) {
-        self.kills += 1;
-        self.chain += 1;
-        self.chain_timer = tuning::chain::WINDOW;
-        self.best_chain = self.best_chain.max(self.chain);
-        self.score += value * self.chain.min(10);
-        if self.chain >= 2 {
-            events.write(SimEvent::Chain { length: self.chain });
-        }
-        if self.chain == tuning::chain::OVERDRIVE {
-            events.write(SimEvent::OverdriveStarted);
-        }
-    }
-
-    /// Whether the chain is long enough to speed the weapons up.
-    pub fn overdrive(&self) -> bool {
-        self.chain >= tuning::chain::OVERDRIVE
-    }
+    /// Scrap turned up in the level, paid out only on getting back.
+    pub scrap: u32,
 }
 
 /// Adds the headless game simulation to an app.
@@ -115,7 +87,7 @@ impl Plugin for SimPlugin {
                 (
                     advance_time,
                     director::signals,
-                    (mission::run, base::run, loot::take, contract::run).chain(),
+                    (mission::run, base::run, contract::run).chain(),
                     director::run,
                     arena::open_doors,
                     player::movement,
@@ -137,7 +109,6 @@ impl Plugin for SimPlugin {
                     enemy::gib_corpses,
                     director::interact,
                     player::regenerate,
-                    cool_chain,
                     latch_input,
                 )
                     .chain()
@@ -149,15 +120,6 @@ impl Plugin for SimPlugin {
 
 fn advance_time(mut time: ResMut<SimTime>) {
     time.tick += 1;
-}
-
-fn cool_chain(mut stats: ResMut<Stats>) {
-    if stats.chain_timer > 0.0 {
-        stats.chain_timer -= tuning::DT;
-        if stats.chain_timer <= 0.0 {
-            stats.chain = 0;
-        }
-    }
 }
 
 fn latch_input(mut input: ResMut<PlayerInput>) {
@@ -183,7 +145,6 @@ pub fn start_mission(world: &mut World, config: mission::Config) {
     let rng = SimRng(seed::stream(config.seed, "combat"));
     let (mission, arena) = Mission::new(config);
     let director = Director::mission(mission.config.mutator, mission.encounters.len() + 1);
-    let loot = mission.loot.clone();
     let props = mission.props.clone();
     world.insert_resource(mission);
     begin(world, arena, director, rng);
@@ -191,9 +152,6 @@ pub fn start_mission(world: &mut World, config: mission::Config) {
         Some(Mutator::LowGravity) => world.resource_mut::<Player>().gravity = 0.45,
         Some(Mutator::Brittle) => world.resource_mut::<Player>().threat = 1.5,
         _ => {}
-    }
-    for pickup in loot {
-        world.spawn(pickup);
     }
     for (pos, kind) in props {
         world.spawn(Prop::new(kind, pos));
@@ -239,7 +197,6 @@ fn begin(world: &mut World, mut arena: Arena, director: Director, rng: SimRng) {
             With<Prop>,
             With<Shot>,
             With<Patch>,
-            With<Pickup>,
         )>>()
         .iter(world)
         .collect();

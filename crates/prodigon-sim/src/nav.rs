@@ -17,7 +17,7 @@ const CLEARANCE: f32 = 0.45;
 /// The highest ledge an enemy steps off.
 const DROP: f32 = 3.0;
 /// Routes longer than this are not worked out; ten per metre.
-const REACH: u32 = 1600;
+const REACH: u32 = 3000;
 const AROUND: [(i32, i32); 8] = [
     (-1, -1),
     (-1, 0),

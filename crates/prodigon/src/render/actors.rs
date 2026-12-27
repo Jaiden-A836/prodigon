@@ -594,11 +594,12 @@ fn animate_gibs(
             gib.velocity.z *= -0.4;
             next = transform.translation;
         }
-        let floor = 0.09 * transform.scale.y;
+        let floor = arena.floor_at(transform.translation) + 0.09 * transform.scale.y;
         if next.y < floor {
             next.y = floor;
             if gib.velocity.y < -3.5 {
-                decals.add(Mark::Splat, next.with_y(0.0), Vec3::Y, 0.45, 0.85);
+                let splat = next.with_y(arena.floor_at(transform.translation));
+                decals.add(Mark::Splat, splat, Vec3::Y, 0.45, 0.85);
             }
             gib.velocity *= Vec3::new(0.6, -0.3, 0.6);
             gib.spin *= 0.55;

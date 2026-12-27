@@ -32,8 +32,6 @@ pub enum Sfx {
     Chime,
     Heal,
     Burst,
-    Chain,
-    Overdrive,
     Swing,
     Bash,
     Throw,
@@ -76,9 +74,9 @@ impl Sfx {
         use Sfx::*;
         let mut all = vec![
             Hit, Kill, Gib, Ricochet, PlatingHit, HealthHit, Death, Heartbeat, RegenStart, Chime,
-            Heal, Burst, Chain, Overdrive, Swing, Bash, Throw, Bounce, Explosion, Shove, Bite,
-            Spit, Cannon, Slash, Slam, Teleport, Step, Land, Slide, Jump, Click, Hover, Impact,
-            Clunk, Alarm, Hiss, Breath, Groan, Drip, Rise, Clear, Gate, Door,
+            Heal, Burst, Swing, Bash, Throw, Bounce, Explosion, Shove, Bite, Spit, Cannon, Slash,
+            Slam, Teleport, Step, Land, Slide, Jump, Click, Hover, Impact, Clunk, Alarm, Hiss,
+            Breath, Groan, Drip, Rise, Clear, Gate, Door,
         ];
         all.extend(Frame::ALL.iter().map(|&frame| Gun(frame)));
         for kind in Kind::ALL {
@@ -661,12 +659,11 @@ pub fn render(sfx: Sfx, take: u64) -> Vec<f32> {
             layer(&mut out, &low(hum, 2400.0), 0.0, 1.0);
             (0.28, Some((6.0, 0.6, 0.3)))
         }
-        Sfx::Chime | Sfx::Heal | Sfx::Burst | Sfx::Overdrive | Sfx::Chain => {
+        Sfx::Chime | Sfx::Heal | Sfx::Burst => {
             let (notes, spacing, decay): (&[f32], f32, f32) = match sfx {
                 Sfx::Chime => (&[660.0, 990.0], 0.07, 12.0),
                 Sfx::Heal => (&[440.0, 660.0], 0.04, 18.0),
                 Sfx::Burst => (&[330.0, 495.0, 660.0, 990.0], 0.05, 8.0),
-                Sfx::Chain => (&[880.0, 1320.0], 0.03, 16.0),
                 _ => (&[165.0, 247.0, 330.0, 495.0, 660.0], 0.06, 4.0),
             };
             for (i, &hz) in notes.iter().enumerate() {
@@ -677,7 +674,7 @@ pub fn render(sfx: Sfx, take: u64) -> Vec<f32> {
                 });
                 layer(&mut out, &low(note, 3600.0), i as f32 * spacing, 1.0);
             }
-            let peak = if sfx == Sfx::Overdrive { 0.6 } else { 0.3 };
+            let peak = 0.3;
             (peak, Some((9.0, 0.9, 0.35)))
         }
         Sfx::Swing => {

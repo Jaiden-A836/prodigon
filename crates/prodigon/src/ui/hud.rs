@@ -14,7 +14,7 @@ use prodigon_sim::{
     events::SimEvent,
     mission::Mission,
     player::Player,
-    tuning::{chain, grenade, player as pt},
+    tuning::{grenade, player as pt},
     weapons::{Arsenal, CRUCIBLE_CHARGE, Frame},
 };
 
@@ -153,19 +153,10 @@ fn hud(
         let bar = Rect::from_min_max(Pos2::new(full.left(), full.bottom() - BAR), full.max);
         plate(painter, bar);
         survivability(painter, bar, &player, &feedback);
-        portrait(
-            painter,
-            bar,
-            time.elapsed_secs(),
-            &player,
-            &stats,
-            &feel,
-            &feedback,
-        );
+        portrait(painter, bar, time.elapsed_secs(), &player, &feel, &feedback);
         arsenal(painter, bar, &player.arsenal);
         reticle(painter, full.center(), &player.arsenal);
         hit_marks(painter, full.center(), &feel);
-        chain_counter(painter, full.center(), &stats, &feel);
         if arena_run {
             objective(
                 painter, full, &director, &arena, &player, &settings, &feedback,
@@ -278,14 +269,6 @@ fn corners(
         painter,
         right,
         Align2::RIGHT_TOP,
-        24.0,
-        widgets::color(palette::SULFUR),
-        format!("{:06}", stats.score),
-    );
-    widgets::text(
-        painter,
-        right + Vec2::new(0.0, 30.0),
-        Align2::RIGHT_TOP,
         13.0,
         widgets::color(palette::PARCHMENT),
         format!("KILLS {}", stats.kills),
@@ -293,7 +276,7 @@ fn corners(
     if let Some(mutator) = director.mutator {
         widgets::text(
             painter,
-            right + Vec2::new(0.0, 60.0),
+            right + Vec2::new(0.0, 30.0),
             Align2::RIGHT_TOP,
             14.0,
             widgets::color(palette::SULFUR),
@@ -368,7 +351,7 @@ fn block(painter: &Painter, rect: Rect) {
 }
 
 /// A weapon's silhouette; `+` takes the trim colour.
-fn icon(frame: Frame) -> [&'static str; 6] {
+pub(super) fn icon(frame: Frame) -> [&'static str; 6] {
     match frame {
         Frame::Stub => [
             "................",
@@ -606,7 +589,6 @@ fn portrait(
     bar: Rect,
     time: f32,
     player: &Player,
-    stats: &Stats,
     feel: &Feel,
     feedback: &Feedback,
 ) {
@@ -620,8 +602,7 @@ fn portrait(
             _ => 3,
         },
         hurt: feedback.health > 0.0 || feedback.plating > 0.1,
-        grinning: feel.kill > 0.0 || (feel.chain >= 3 && feel.chain_time > 0.0),
-        overdrive: stats.overdrive(),
+        grinning: feel.kill > 0.0,
         // The eyes wander while nothing is happening.
         gaze: [0, 0, -1, 0, 1, 0][(time / 0.9) as usize % 6],
     };
@@ -780,40 +761,6 @@ fn hit_marks(painter: &Painter, center: Pos2, feel: &Feel) {
         painter.line_segment(
             [center + dir * gap, center + dir * (gap + 7.0)],
             Stroke::new(width, ink),
-        );
-    }
-}
-
-/// Kills in quick succession, with the time left to keep them going.
-fn chain_counter(painter: &Painter, center: Pos2, stats: &Stats, feel: &Feel) {
-    if feel.chain < 2 || feel.chain_time <= 0.0 {
-        return;
-    }
-    let overdrive = stats.overdrive();
-    let at = center + Vec2::Y * 64.0;
-    let tint = if overdrive {
-        palette::SULFUR
-    } else {
-        palette::BONE
-    };
-    widgets::text(
-        painter,
-        at,
-        Align2::CENTER_CENTER,
-        if overdrive { 26.0 } else { 20.0 },
-        widgets::faded(tint, feel.chain_time * 2.0),
-        if overdrive {
-            format!("OVERDRIVE x{}", feel.chain)
-        } else {
-            format!("x{} CHAIN", feel.chain)
-        },
-    );
-    let left = (stats.chain_timer / chain::WINDOW).clamp(0.0, 1.0);
-    if left > 0.0 {
-        painter.rect_filled(
-            Rect::from_center_size(at + Vec2::Y * 18.0, Vec2::new(120.0 * left, 3.0)),
-            0.0,
-            widgets::color(palette::OCHRE),
         );
     }
 }

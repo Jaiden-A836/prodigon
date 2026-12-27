@@ -10,7 +10,7 @@ use super::{
 };
 use crate::props::Prop;
 use crate::{
-    SimRng, Stats,
+    SimRng,
     arena::Arena,
     enemy::{AiState, Body, Enemy, Hit, Role},
     events::SimEvent,
@@ -18,7 +18,7 @@ use crate::{
     input::PlayerInput,
     physics::body_aabb,
     player::Player,
-    tuning::{DT, barrel, chain, grenade, melee},
+    tuning::{DT, barrel, grenade, melee},
 };
 
 /// Seconds between the rounds of a burst.
@@ -63,7 +63,6 @@ enum Struck {
 pub fn arsenal(
     input: Res<PlayerInput>,
     arena: Res<Arena>,
-    stats: Res<Stats>,
     mut player: ResMut<Player>,
     mut rack: Rack,
 ) {
@@ -95,7 +94,7 @@ pub fn arsenal(
         look: player.look(),
         forward: Vec3::new(-player.yaw.sin(), 0.0, -player.yaw.cos()),
     };
-    let mut haste = if stats.overdrive() { chain::HASTE } else { 1.0 };
+    let mut haste = 1.0;
     if player.arsenal.haste > 0.0 {
         haste *= 0.5;
     }

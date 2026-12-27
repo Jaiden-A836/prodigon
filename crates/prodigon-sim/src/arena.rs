@@ -2,7 +2,6 @@
 
 pub mod grid;
 pub mod layout;
-pub mod rooms;
 pub mod templates;
 pub mod tiles;
 
@@ -16,7 +15,8 @@ use crate::{
 };
 
 use self::grid::Grid;
-pub use self::layout::Placed;
+pub use self::layout::{Placed, RoomKind};
+use self::tiles::Tile;
 
 const WALL_HEIGHT: f32 = 7.0;
 /// How close the player comes before an unlocked door opens.
@@ -68,6 +68,8 @@ pub struct Door {
     pub lift: f32,
     /// Stays shut when the player walks up to it.
     pub locked: bool,
+    /// Locked until the key is found, whatever else happens.
+    pub keyed: bool,
     /// The room it closes off.
     pub room: usize,
 }
@@ -112,10 +114,12 @@ pub struct Arena {
     pub pools: Vec<(Vec3, Vec2)>,
     pub torches: Vec<Torch>,
     pub lights: Vec<Light>,
-    /// The tile marks the level was drawn from.
-    pub map: Vec<Vec<u8>>,
+    /// The tiles the level was built from, by row.
+    pub map: Vec<Vec<Tile>>,
     /// Rooms of a generated level; the hand-made arenas have none.
     pub rooms: Vec<Placed>,
+    /// The room a key lies in, when a way on is locked.
+    pub key_room: Option<usize>,
 }
 
 /// Seconds a door takes to open or close.
@@ -207,13 +211,15 @@ pub fn open_doors(
 pub const LAYOUTS: u32 = 3;
 
 impl Arena {
-    /// A bare level drawn from a tile map, with no spawn points or props.
+    /// A bare level drawn from a map of marks, with no spawn points or props.
     pub fn new(name: &'static str, id: u64, map: &[&str]) -> Self {
-        let blocks = tiles::blocks(map);
-        let size = Vec2::new(
-            map.first().map_or(0, |row| row.len()) as f32,
-            map.len() as f32,
-        );
+        Self::from_tiles(name, id, tiles::parse(map))
+    }
+
+    /// A bare level built from tiles.
+    pub fn from_tiles(name: &'static str, id: u64, map: Vec<Vec<Tile>>) -> Self {
+        let blocks = tiles::blocks(&map);
+        let size = Vec2::new(map.first().map_or(0, Vec::len) as f32, map.len() as f32);
         // The outermost ring of tiles is wall.
         let half = (size / 2.0 - Vec2::ONE) * tiles::TILE;
         Self {
@@ -230,12 +236,24 @@ impl Arena {
             terminal: Vec3::ZERO,
             vents: Vec::new(),
             barrels: Vec::new(),
-            pools: tiles::pools(map),
+            pools: tiles::pools(&map),
             torches: Vec::new(),
             lights: Vec::new(),
-            map: map.iter().map(|row| row.as_bytes().to_vec()).collect(),
+            map,
             rooms: Vec::new(),
+            key_room: None,
         }
+    }
+
+    /// The tile under a point.
+    pub fn tile(&self, at: Vec3) -> Tile {
+        let low = self.min - Vec2::splat(tiles::TILE);
+        let cell = ((at.xz() - low) / tiles::TILE).floor().max(Vec2::ZERO);
+        self.map
+            .get(cell.y as usize)
+            .and_then(|row| row.get(cell.x as usize))
+            .copied()
+            .unwrap_or(Tile::ROCK)
     }
 
     /// The module used by a sector (sectors start at 1).
@@ -466,6 +484,7 @@ mod tests {
             open: false,
             lift: 0.0,
             locked: false,
+            keyed: false,
             room: 0,
         });
         let (from, to) = (Vec3::new(-2.0, 1.0, 0.0), Vec3::new(2.0, 1.0, 0.0));

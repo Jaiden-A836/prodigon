@@ -143,11 +143,8 @@ pub fn enter_pit(world: &mut World) {
 
 /// Settles a death or an abandoned mission.
 pub fn fallen(world: &mut World) {
-    let score = world.resource::<Stats>().score;
     let mut campaign = world.resource_mut::<Campaign>();
-    if campaign.pit {
-        campaign.profile.best_pit = campaign.profile.best_pit.max(score);
-    } else if campaign.deployed.take().is_some() {
+    if !campaign.pit && campaign.deployed.take().is_some() {
         campaign.profile.died();
     }
     save(world);
@@ -156,6 +153,7 @@ pub fn fallen(world: &mut World) {
 /// Collects a successful mission.
 pub fn extracted(world: &mut World) {
     let carried = world.resource::<Player>().arsenal.guns;
+    let found = world.resource::<Stats>().scrap;
     let kept = world
         .get_resource::<Mission>()
         .is_some_and(Mission::contract_met);
@@ -164,6 +162,8 @@ pub fn extracted(world: &mut World) {
         return;
     };
     let mut debrief = campaign.profile.extracted(&offer, carried);
+    campaign.profile.scrap += found;
+    debrief.scrap += found;
     if kept {
         // The extra condition pays half as much again.
         let bonus = offer.scrap / 2;

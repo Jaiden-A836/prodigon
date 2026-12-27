@@ -7,12 +7,11 @@ use bevy_egui::{
     egui::{Align2, Order, Painter, Pos2, Rect, Shape, Stroke, Vec2},
 };
 use prodigon_sim::{
-    arena::{Arena, rooms::RoomKind, tiles::TILE},
+    arena::{Arena, RoomKind, tiles::TILE},
     base::{self, Base},
     campaign::Upgrade,
     enemy::Enemy,
     events::SimEvent,
-    loot::{self, Pickup},
     mission::{Mission, elite_name},
     player::Player,
 };
@@ -153,7 +152,7 @@ fn map(
     };
     let origin = arena.min - bevy::math::Vec2::splat(TILE);
     let tile = |x: usize, y: usize| arena.map.get(y).and_then(|row| row.get(x)).copied();
-    let floor = |x: usize, y: usize| tile(x, y).is_some_and(|mark| mark != b'#');
+    let floor = |x: usize, y: usize| tile(x, y).is_some_and(|t| !t.full());
     let rows = arena.map.len();
     let columns = arena.map.first().map_or(0, |row| row.len());
     let range = |centre: f32, start: f32, count: usize| {
@@ -168,12 +167,16 @@ fn map(
             if !floor(x, y) || !shown(middle) {
                 continue;
             }
-            let mark = tile(x, y).unwrap_or(b'.');
-            let tint = match mark {
-                b'~' => palette::RUST,
-                b'1'..=b'9' => palette::STONE_LIGHT,
-                b'c' | b'C' | b'p' | b'P' => palette::STONE_DARK,
-                _ => palette::STONE,
+            let Some(here) = tile(x, y) else { continue };
+            // Higher ground shows lighter than what is underfoot, lower darker.
+            let tint = if here.slag {
+                palette::RUST
+            } else if !here.open() || here.floor < player.pos.y - 1.0 {
+                palette::STONE_DARK
+            } else if here.floor > player.pos.y + 1.0 {
+                palette::STONE_LIGHT
+            } else {
+                palette::STONE
             };
             let ends = [
                 low,
@@ -213,7 +216,9 @@ fn map(
         } else {
             bevy::math::Vec2::Y * (high.y - low.y) / 2.0
         };
-        let tint = if door.locked {
+        let tint = if door.keyed {
+            palette::SULFUR
+        } else if door.locked {
             palette::BLOOD
         } else {
             palette::BONE
@@ -286,13 +291,8 @@ impl Notices {
             .collect();
         for event in events {
             let text = match event {
-                SimEvent::PickedUp => {
-                    let new = carried.iter().find(|name| !self.carried.contains(name));
-                    match new {
-                        Some(name) => format!("YOU GOT THE {name}"),
-                        None => continue,
-                    }
-                }
+                SimEvent::ScrapFound { amount } => format!("{amount} SCRAP"),
+                SimEvent::KeyTaken => "YOU GOT THE IRON KEY".into(),
                 SimEvent::RoomSealed => "THE DOORS SLAM SHUT".into(),
                 SimEvent::RoomCleared => "THE ROOM IS CLEAR".into(),
                 SimEvent::ObjectiveStep => "OBJECTIVE ADVANCED".into(),
@@ -320,7 +320,6 @@ fn draw(
     base: Option<Res<Base>>,
     mission: Option<Res<Mission>>,
     enemies: Query<&Enemy>,
-    found: Query<(Entity, &Pickup)>,
     time: Res<Time>,
     mut events: MessageReader<SimEvent>,
     mut notices: Local<Notices>,
@@ -350,7 +349,7 @@ fn draw(
             };
             text(painter, head, 15.0, palette::BRONZE, goal);
             if let Some(station) = base::in_reach(player.pos) {
-                prompt = Some((format!("[{key}] {}", station.name()), None));
+                prompt = Some(format!("[{key}] {}", station.name()));
             }
         } else if let Some(mission) = &mission {
             let objective = mission.config.objective;
@@ -369,7 +368,7 @@ fn draw(
             let keen = campaign.profile.owned(Upgrade::Cartography) > 0;
             map(painter, full, mission, &arena, &player, keen);
             if let Some(label) = mission.use_label(&arena, player.pos) {
-                prompt = Some((format!("[{key}] {label}"), None));
+                prompt = Some(format!("[{key}] {label}"));
             }
             let bar = Rect::from_center_size(head + Vec2::Y * 62.0, Vec2::new(320.0, 10.0));
             if let Some(drill) = mission.drill.filter(|d| d.running && d.progress < 1.0) {
@@ -386,31 +385,15 @@ fn draw(
                 text(painter, head + Vec2::Y * 62.0, 14.0, palette::BONE, name);
             }
         }
-        if let Some((_, gun)) = loot::in_reach(player.pos, found.iter()) {
-            let slot = loot::slot_for(&player);
-            let swap = match player.arsenal.guns[slot] {
-                Some(held) => format!("REPLACES {}", held.name()),
-                None => format!("INTO SLOT {}", slot + 1),
-            };
-            let note = match gun.twist {
-                Some(twist) => format!("{}: {}", twist.name(), twist.note()),
-                None => gun.frame.spec().job.to_string(),
-            };
-            prompt = Some((format!("[{key}] TAKE {}", gun.name()), Some((note, swap))));
-        }
         for (i, (line, left)) in notices.lines.iter().enumerate() {
             let at = full.min + Vec2::new(16.0, 84.0 + i as f32 * 20.0);
             let tint = widgets::faded(palette::PARCHMENT, *left);
             widgets::text(painter, at, Align2::LEFT_TOP, 15.0, tint, line);
         }
         boss_bar(painter, full, &enemies);
-        if let Some((line, detail)) = prompt {
+        if let Some(line) = prompt {
             let at = full.center() + Vec2::new(0.0, 80.0);
             text(painter, at, 20.0, palette::BONE, line);
-            if let Some((note, swap)) = detail {
-                text(painter, at + Vec2::Y * 24.0, 13.0, palette::GOLD, note);
-                text(painter, at + Vec2::Y * 42.0, 12.0, palette::BRONZE, swap);
-            }
         }
     });
     Ok(())

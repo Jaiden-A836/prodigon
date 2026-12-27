@@ -1,33 +1,55 @@
-//! Joins hand-made rooms into a mission level from a seed.
+//! Grows a mission level from a seed.
 //!
-//! Rooms sit in the cells of a coarse grid, so they can never overlap: a main
-//! path is walked from the start to the exit, side rooms branch off it and a
-//! neighbour or two is joined back to make a loop.
+//! Rooms of irregular shape are set down one after another, each joined to an
+//! earlier one by a passage that may bend and climb. A main way leads from the
+//! start to the exit, side rooms branch off it and a few extra passages close
+//! loops. Only then is each room furnished: ledges with stairs up to them,
+//! stepped daises, slag pits with a way over, columns and crates.
+
+use std::collections::VecDeque;
 
 use bevy::prelude::*;
 use fastrand::Rng;
 
 use super::{
-    Arena, Block, BlockKind, Door, Light, Torch, WALL_HEIGHT,
-    rooms::{self, Room, RoomKind},
-    tiles::{self, TILE},
+    Arena, Block, BlockKind, Door, Light, Torch,
+    tiles::{STEP, TILE, Tile},
 };
 use crate::region::Region;
 use crate::seed::stream;
 
-/// Cells across and down the grid rooms are placed on.
-const SPAN: i32 = 5;
-/// Tiles along one side of a cell.
-const CELL: usize = 20;
+/// Tiles across and down the space a level grows in.
+const SPAN: i32 = 110;
+/// Floors lie between no steps and this many above the ground.
+const TOP_LEVEL: i32 = 15;
+/// Metres from a passage floor to its roof.
+const PASSAGE_HEIGHT: f32 = 4.8;
+/// Extra passages that close loops, at most.
+const LOOPS: usize = 4;
+
+/// What a room is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoomKind {
+    Small,
+    Medium,
+    Large,
+    Objective,
+    Vertical,
+    Treasure,
+}
 
 /// One placed room.
 #[derive(Clone, Debug)]
 pub struct Placed {
     pub name: &'static str,
     pub kind: RoomKind,
-    /// Ground corners of the floor inside the walls.
+    /// Ground corners of the space inside the outer walls.
     pub min: Vec2,
     pub max: Vec2,
+    /// Height of the main floor.
+    pub floor: f32,
+    /// Height of the roof.
+    pub ceil: f32,
     /// Rooms passed through from the start.
     pub depth: u32,
     /// Whether it lies on the way from the start to the exit.
@@ -42,7 +64,7 @@ pub struct Placed {
 impl Placed {
     pub fn center(&self) -> Vec3 {
         let c = (self.min + self.max) / 2.0;
-        Vec3::new(c.x, 0.0, c.y)
+        Vec3::new(c.x, self.floor, c.y)
     }
 
     /// Whether a point is at least `inset` inside the walls.
@@ -54,120 +76,6 @@ impl Placed {
     }
 }
 
-/// The room graph before it is drawn.
-struct Plan {
-    cells: Vec<IVec2>,
-    edges: Vec<(usize, usize)>,
-    /// How many of the first cells form the main path.
-    main: usize,
-}
-
-const STEPS: [IVec2; 4] = [IVec2::X, IVec2::Y, IVec2::NEG_X, IVec2::NEG_Y];
-
-fn inside(cell: IVec2) -> bool {
-    (0..SPAN).contains(&cell.x) && (0..SPAN).contains(&cell.y)
-}
-
-/// Walks the main path, then hangs side rooms and loops on it.
-fn plan(rng: &mut Rng, main: usize, side: usize) -> Plan {
-    let cells = loop {
-        let start = IVec2::new(rng.i32(0..SPAN), rng.i32(0..SPAN));
-        let mut path = vec![start];
-        while path.len() < main {
-            let here = path[path.len() - 1];
-            let open: Vec<IVec2> = STEPS
-                .iter()
-                .map(|&s| here + s)
-                .filter(|&c| inside(c) && !path.contains(&c))
-                .collect();
-            if open.is_empty() {
-                break;
-            }
-            path.push(open[rng.usize(..open.len())]);
-        }
-        if path.len() == main {
-            break path;
-        }
-    };
-    let mut plan = Plan {
-        edges: (1..main).map(|i| (i - 1, i)).collect(),
-        cells,
-        main,
-    };
-    for _ in 0..side * 64 {
-        if plan.cells.len() == main + side {
-            break;
-        }
-        // Nothing branches off the exit.
-        let from = rng.usize(..plan.cells.len());
-        if from == main - 1 {
-            continue;
-        }
-        let to = plan.cells[from] + STEPS[rng.usize(..4)];
-        if inside(to) && !plan.cells.contains(&to) {
-            plan.edges.push((from, plan.cells.len()));
-            plan.cells.push(to);
-        }
-    }
-    // Join a neighbouring pair or two that are not yet joined.
-    let exit = main - 1;
-    let mut spare = Vec::new();
-    for a in 0..plan.cells.len() {
-        for b in a + 1..plan.cells.len() {
-            let gap = plan.cells[a] - plan.cells[b];
-            let joined = plan.edges.iter().any(|&e| e == (a, b) || e == (b, a));
-            if gap.x.abs() + gap.y.abs() == 1 && !joined && a != exit && b != exit {
-                spare.push((a, b));
-            }
-        }
-    }
-    for _ in 0..2 {
-        if !spare.is_empty() {
-            let pick = rng.usize(..spare.len());
-            plan.edges.push(spare.swap_remove(pick));
-        }
-    }
-    plan
-}
-
-/// Turns a drawn room by quarter turns and mirrors it.
-fn turned(map: &[&str], turn: u8) -> Vec<Vec<u8>> {
-    let n = map.len();
-    let at = |x: usize, y: usize| {
-        let x = if turn & 4 != 0 { n - 1 - x } else { x };
-        let (x, y) = match turn & 3 {
-            0 => (x, y),
-            1 => (y, n - 1 - x),
-            2 => (n - 1 - x, n - 1 - y),
-            _ => (n - 1 - y, x),
-        };
-        map[y].as_bytes()[x]
-    };
-    (0..n).map(|y| (0..n).map(|x| at(x, y)).collect()).collect()
-}
-
-/// Picks a room of a kind, preferring ones used least so far.
-fn pick(
-    rng: &mut Rng,
-    set: &'static [Room],
-    kinds: &[RoomKind],
-    used: &mut [u32],
-) -> &'static Room {
-    let fits = |i: &usize| kinds.contains(&set[*i].kind);
-    let least = (0..set.len())
-        .filter(fits)
-        .map(|i| used[i])
-        .min()
-        .unwrap_or(0);
-    let pool: Vec<usize> = (0..set.len())
-        .filter(fits)
-        .filter(|&i| used[i] == least)
-        .collect();
-    let choice = pool[rng.usize(..pool.len())];
-    used[choice] += 1;
-    &set[choice]
-}
-
 /// How big a mission is.
 #[derive(Clone, Copy, Debug)]
 pub struct Size {
@@ -177,116 +85,928 @@ pub struct Size {
 
 impl Default for Size {
     fn default() -> Self {
-        Self { main: 7, side: 4 }
+        Self { main: 10, side: 7 }
     }
+}
+
+/// The outline of a room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shape {
+    /// Corners cut off at a slant.
+    Octagon,
+    /// Four arms about a wide middle.
+    Cross,
+    /// Round, as near as tiles allow.
+    Round,
+    /// Corners bitten out unevenly.
+    Broken,
+    /// Walls broken by buttresses.
+    Buttressed,
+}
+
+const SHAPES: [Shape; 5] = [
+    Shape::Octagon,
+    Shape::Cross,
+    Shape::Round,
+    Shape::Broken,
+    Shape::Buttressed,
+];
+
+/// The floor of a room, in tiles from its low corner.
+struct Outline {
+    wide: i32,
+    deep: i32,
+    floor: Vec<bool>,
+}
+
+impl Outline {
+    fn has(&self, x: i32, y: i32) -> bool {
+        (0..self.wide).contains(&x)
+            && (0..self.deep).contains(&y)
+            && self.floor[(y * self.wide + x) as usize]
+    }
+
+    /// Cuts a shape out of a rectangle. The middle four tiles of every side are
+    /// always kept, so that a passage can meet them.
+    fn cut(rng: &mut Rng, shape: Shape, wide: i32, deep: i32) -> Self {
+        let cut = (wide.min(deep) / 4).max(2);
+        let bites: [(i32, i32); 4] = std::array::from_fn(|_| {
+            (
+                rng.i32(0..=(wide / 2 - 3).max(0)),
+                rng.i32(0..=(deep / 2 - 3).max(0)),
+            )
+        });
+        let mut floor = vec![false; (wide * deep) as usize];
+        for y in 0..deep {
+            for x in 0..wide {
+                // Distance in from the nearest corner.
+                let (i, j) = (x.min(wide - 1 - x), y.min(deep - 1 - y));
+                let corner = usize::from(x * 2 >= wide) + 2 * usize::from(y * 2 >= deep);
+                let middle = (x * 2 - (wide - 1)).abs() <= 3 || (y * 2 - (deep - 1)).abs() <= 3;
+                let keep = match shape {
+                    Shape::Octagon => i + j >= cut,
+                    Shape::Cross => middle || i >= cut || j >= cut,
+                    Shape::Round => {
+                        let at = Vec2::new(
+                            (x * 2 - (wide - 1)) as f32 / wide as f32,
+                            (y * 2 - (deep - 1)) as f32 / deep as f32,
+                        );
+                        middle || at.length() <= 1.04
+                    }
+                    Shape::Broken => middle || i >= bites[corner].0 || j >= bites[corner].1,
+                    Shape::Buttressed => middle || (i > 0 && j > 0) || (i + j) % 3 == 1,
+                };
+                floor[(y * wide + x) as usize] = keep;
+            }
+        }
+        Self { wide, deep, floor }
+    }
+}
+
+/// A room on the grid before the level is drawn.
+struct Site {
+    at: IVec2,
+    outline: Outline,
+    /// Floor height in steps.
+    level: i32,
+    /// Metres from floor to roof.
+    height: f32,
+    kind: RoomKind,
+    main: bool,
+    /// Sides that already have a passage.
+    used: [bool; 4],
+    /// The room it was grown from.
+    parent: usize,
+}
+
+const SIDES: [IVec2; 4] = [IVec2::X, IVec2::Y, IVec2::NEG_X, IVec2::NEG_Y];
+
+/// One tile of a passage and the floor it has.
+type Run = Vec<(IVec2, i32)>;
+
+struct Passage {
+    ends: (usize, usize),
+    tiles: Run,
+    /// The strip of tiles at each end, where the doors go.
+    doors: [Vec<IVec2>; 2],
+}
+
+/// A passage worked out but for the floor it has to climb to.
+struct Route {
+    /// Straight stretches, each a list of strips across the passage.
+    legs: [Vec<Vec<IVec2>>; 3],
+}
+
+impl Route {
+    fn tiles(&self) -> impl Iterator<Item = IVec2> + '_ {
+        self.legs.iter().flatten().flatten().copied()
+    }
+
+    /// The leg with the most room for stairs, and the steps it can take.
+    fn stairs(&self) -> (usize, i32) {
+        let room = |leg: usize| {
+            let strips = self.legs[leg].len() as i32;
+            // The strips beside a door or a corner stay flat.
+            if leg == 1 { strips - 4 } else { strips - 2 }
+        };
+        let best = (0..3).max_by_key(|&leg| room(leg)).unwrap_or(0);
+        (best, room(best).max(0))
+    }
+
+    /// Lays the floor, climbing from one end to the other.
+    fn lay(&self, from: i32, to: i32) -> Run {
+        let (stair, _) = self.stairs();
+        let rise = (to - from).abs();
+        let mut tiles = Run::new();
+        for (leg, strips) in self.legs.iter().enumerate() {
+            let flat = if leg < stair { from } else { to };
+            let start = (strips.len() as i32 - rise) / 2;
+            for (i, strip) in strips.iter().enumerate() {
+                let level = if leg == stair {
+                    from + (to - from).signum() * (i as i32 - start + 1).clamp(0, rise)
+                } else {
+                    flat
+                };
+                tiles.extend(strip.iter().map(|&at| (at, level)));
+            }
+        }
+        tiles
+    }
+}
+
+/// The level while it is being grown.
+struct Grown {
+    sites: Vec<Site>,
+    passages: Vec<Passage>,
+    /// What claims each tile: nothing, or one more than a room or passage.
+    owner: Vec<u16>,
+}
+
+fn index(at: IVec2) -> usize {
+    (at.y * SPAN + at.x) as usize
+}
+
+fn inside(at: IVec2) -> bool {
+    at.cmpge(IVec2::splat(2)).all() && at.cmplt(IVec2::splat(SPAN - 2)).all()
+}
+
+/// Passage owners count on from this.
+const PASSAGE_OWNER: u16 = 1000;
+
+impl Grown {
+    fn new() -> Self {
+        Self {
+            sites: Vec::new(),
+            passages: Vec::new(),
+            owner: vec![0; (SPAN * SPAN) as usize],
+        }
+    }
+
+    /// Whether a room's rectangle would stand clear of everything.
+    fn clear(&self, at: IVec2, wide: i32, deep: i32) -> bool {
+        (-2..deep + 2).all(|y| {
+            (-2..wide + 2).all(|x| {
+                let here = at + IVec2::new(x, y);
+                inside(here) && self.owner[index(here)] == 0
+            })
+        })
+    }
+
+    fn claim(&mut self, site: Site) -> usize {
+        let id = self.sites.len();
+        for y in 0..site.outline.deep {
+            for x in 0..site.outline.wide {
+                self.owner[index(site.at + IVec2::new(x, y))] = id as u16 + 1;
+            }
+        }
+        self.sites.push(site);
+        id
+    }
+
+    /// Finds the way from one side of a room to the facing side of another: out,
+    /// across and in again.
+    fn route(a: &Site, b: &Site, side: usize, width: i32) -> Option<Route> {
+        let out = SIDES[side];
+        let across = IVec2::new(out.y.abs(), out.x.abs());
+        // Where the passage leaves one room and reaches the other.
+        let mouth = |site: &Site, dir: IVec2| {
+            let (wide, deep) = (site.outline.wide, site.outline.deep);
+            let along = if dir.x != 0 { deep } else { wide };
+            let edge = match (dir.x, dir.y) {
+                (1, _) => IVec2::new(wide, 0),
+                (-1, _) => IVec2::new(-1, 0),
+                (_, 1) => IVec2::new(0, deep),
+                _ => IVec2::new(0, -1),
+            };
+            site.at + edge + across * ((along - width) / 2)
+        };
+        let (start, end) = (mouth(a, out), mouth(b, -out));
+        let gap = (end - start).dot(out) + 1;
+        let shift = (end - start).dot(across);
+        if gap < 2 {
+            return None;
+        }
+        let strip = |at: IVec2| (0..width).map(|i| at + across * i).collect::<Vec<_>>();
+        let mut legs: [Vec<Vec<IVec2>>; 3] = default();
+        if shift == 0 {
+            legs[1] = (0..gap).map(|i| strip(start + out * i)).collect();
+            return Some(Route { legs });
+        }
+        if gap < width + 4 {
+            return None;
+        }
+        let turn = (gap - width) / 2;
+        legs[0] = (0..turn).map(|i| strip(start + out * i)).collect();
+        let corner = start + out * turn;
+        let (low, high) = (shift.min(0), shift.max(0) + width);
+        legs[1] = (low..high)
+            .map(|i| (0..width).map(|j| corner + across * i + out * j).collect())
+            .collect();
+        if shift < 0 {
+            legs[1].reverse();
+        }
+        legs[2] = (turn + width..gap)
+            .map(|i| strip(end - out * (gap - 1 - i)))
+            .collect();
+        Some(Route { legs })
+    }
+
+    /// Whether a passage touches nothing but the two rooms it joins.
+    fn free(&self, route: &Route, a: usize, b: Option<usize>) -> bool {
+        route.tiles().all(|at| {
+            inside(at)
+                && (-1..=1).all(|x| {
+                    (-1..=1).all(|y| {
+                        let owner = self.owner[index(at + IVec2::new(x, y))];
+                        owner == 0
+                            || owner == a as u16 + 1
+                            || b.is_some_and(|b| owner == b as u16 + 1)
+                    })
+                })
+        })
+    }
+
+    fn join(&mut self, a: usize, b: usize, side: usize, route: &Route) {
+        let (from, to) = (self.sites[a].level, self.sites[b].level);
+        let tiles = route.lay(from, to);
+        let strips: Vec<&Vec<IVec2>> = route.legs.iter().flatten().collect();
+        let doors = [strips[0].clone(), strips[strips.len() - 1].clone()];
+        let owner = PASSAGE_OWNER + self.passages.len() as u16;
+        for &(at, _) in &tiles {
+            self.owner[index(at)] = owner;
+        }
+        self.sites[a].used[side] = true;
+        self.sites[b].used[(side + 2) % 4] = true;
+        self.passages.push(Passage {
+            ends: (a, b),
+            tiles,
+            doors,
+        });
+    }
+
+    /// Sets down one more room, joined to an earlier one.
+    fn sprout(&mut self, rng: &mut Rng, parent: usize, kind: RoomKind, main: bool) -> bool {
+        let (wide, deep) = match kind {
+            RoomKind::Small | RoomKind::Treasure => (rng.i32(9..=11), rng.i32(9..=11)),
+            RoomKind::Large => (rng.i32(14..=18), rng.i32(14..=18)),
+            _ => (rng.i32(11..=14), rng.i32(11..=14)),
+        };
+        let side = rng.usize(..4);
+        let from = &self.sites[parent];
+        if from.used[side] {
+            return false;
+        }
+        let out = SIDES[side];
+        let across = IVec2::new(out.y.abs(), out.x.abs());
+        let width = if rng.u32(..3) == 0 { 3 } else { 2 };
+        let gap = rng.i32(3..=10);
+        let shift = if gap >= width + 4 && rng.bool() {
+            rng.i32(-9..=9)
+        } else {
+            0
+        };
+        let size = IVec2::new(wide, deep);
+        let parent_size = IVec2::new(from.outline.wide, from.outline.deep);
+        let middle = from.at * 2 + parent_size;
+        let reach = (parent_size + size).dot(out.abs()) + 2 * gap;
+        let at = (middle + out * reach + across * (2 * shift) - size) / 2;
+        if !self.clear(at, wide, deep) {
+            return false;
+        }
+        let shape = SHAPES[rng.usize(..SHAPES.len())];
+        let outline = Outline::cut(rng, shape, wide, deep);
+        let height = match kind {
+            RoomKind::Large | RoomKind::Vertical => rng.i32(9..=11),
+            RoomKind::Small | RoomKind::Treasure => rng.i32(5..=6),
+            _ => rng.i32(6..=8),
+        } as f32;
+        let mut site = Site {
+            at,
+            outline,
+            level: 0,
+            height,
+            kind,
+            main,
+            used: [false; 4],
+            parent,
+        };
+        let Some(route) = Self::route(from, &site, side, width) else {
+            return false;
+        };
+        if !self.free(&route, parent, None) {
+            return false;
+        }
+        // Climb or drop as far as the passage has room for, staying in bounds.
+        let (_, steps) = route.stairs();
+        let low = (from.level - steps).max(0);
+        let high = (from.level + steps).min(TOP_LEVEL);
+        let far = if rng.bool() { low } else { high };
+        site.level = if rng.u32(..3) == 0 {
+            rng.i32(low..=high)
+        } else {
+            far
+        };
+        let id = self.sites.len();
+        self.claim(site);
+        self.join(parent, id, side, &route);
+        true
+    }
+
+    /// Whether a room can only be reached by way of another.
+    fn behind(&self, mut room: usize, gate: usize) -> bool {
+        while room != 0 {
+            if room == gate {
+                return true;
+            }
+            room = self.sites[room].parent;
+        }
+        false
+    }
+
+    /// Joins two rooms that happen to face each other, closing a loop.
+    fn close(&mut self, a: usize, b: usize) -> bool {
+        let joined = self
+            .passages
+            .iter()
+            .any(|p| p.ends == (a, b) || p.ends == (b, a));
+        if joined {
+            return false;
+        }
+        for side in 0..4 {
+            let (from, to) = (&self.sites[a], &self.sites[b]);
+            if from.used[side] || to.used[(side + 2) % 4] {
+                continue;
+            }
+            let Some(route) = Self::route(from, to, side, 2) else {
+                continue;
+            };
+            let long = route.tiles().count() > 60;
+            let steep = (from.level - to.level).abs() > route.stairs().1;
+            if long || steep || !self.free(&route, a, Some(b)) {
+                continue;
+            }
+            self.join(a, b, side, &route);
+            return true;
+        }
+        false
+    }
+}
+
+/// The first room of the main way that lies beyond the locked door.
+fn gate(size: Size) -> Option<usize> {
+    (size.main >= 7).then_some(size.main / 2)
+}
+
+/// Grows the rooms and passages, starting over until they all fit.
+fn grow(rng: &mut Rng, size: Size) -> Grown {
+    use RoomKind::{Large, Medium, Objective, Small, Treasure, Vertical};
+    loop {
+        let mut grown = Grown::new();
+        let wide = rng.i32(8..=10);
+        let outline = Outline::cut(rng, Shape::Octagon, wide, wide);
+        grown.claim(Site {
+            at: IVec2::new(rng.i32(20..SPAN - 30), rng.i32(20..SPAN - 30)),
+            outline,
+            level: rng.i32(0..=10),
+            height: 6.0,
+            kind: Small,
+            main: true,
+            used: [false; 4],
+            parent: 0,
+        });
+        let exit = size.main - 1;
+        for i in 1..size.main {
+            let kind = if i == exit {
+                Small
+            } else if i % 3 == 0 {
+                [Large, Vertical][rng.usize(..2)]
+            } else {
+                [Medium, Objective, Vertical][rng.usize(..3)]
+            };
+            if !(0..80).any(|_| grown.sprout(rng, i - 1, kind, true)) {
+                break;
+            }
+        }
+        if grown.sites.len() < size.main {
+            continue;
+        }
+        for _ in 0..size.side * 80 {
+            if grown.sites.len() == size.main + size.side {
+                break;
+            }
+            // Nothing branches off the exit.
+            let parent = rng.usize(..grown.sites.len());
+            if parent == exit {
+                continue;
+            }
+            let side = grown.sites.len() - size.main;
+            let kind = [Treasure, Medium, Small, Objective, Large, Vertical][side % 6];
+            grown.sprout(rng, parent, kind, false);
+        }
+        if grown.sites.len() < size.main + size.side {
+            continue;
+        }
+        let mut pairs: Vec<(usize, usize)> = (0..grown.sites.len())
+            .flat_map(|a| (a + 1..grown.sites.len()).map(move |b| (a, b)))
+            // No loop may lead round the locked way.
+            .filter(|&(a, b)| {
+                a != exit
+                    && b != exit
+                    && gate(size).is_none_or(|g| grown.behind(a, g) == grown.behind(b, g))
+            })
+            .collect();
+        rng.shuffle(&mut pairs);
+        let mut loops = 0;
+        for (a, b) in pairs {
+            if loops == LOOPS {
+                break;
+            }
+            loops += usize::from(grown.close(a, b));
+        }
+        return grown;
+    }
+}
+
+/// The names rooms of each kind go by in a region.
+fn names(region: Region, kind: RoomKind) -> &'static [&'static str] {
+    use RoomKind::*;
+    match (region, kind) {
+        (Region::Foundry, Small) => &["SCALE HOUSE", "TOOL CRIB", "COKE STORE"],
+        (Region::Foundry, Medium) => &["MOULD FLOOR", "ROLLING MILL", "ASH YARD"],
+        (Region::Foundry, Large) => &["GREAT FURNACE", "CASTING HALL", "BLAST COURT"],
+        (Region::Foundry, Objective) => &["DYNAMO VAULT", "CRUCIBLE DECK"],
+        (Region::Foundry, Vertical) => &["CHARGING GALLERY", "STACK WELL"],
+        (Region::Foundry, Treasure) => &["PAY OFFICE", "ASSAY ROOM"],
+        (Region::Pumpworks, Small) => &["VALVE CLOSET", "SUMP HEAD", "GAUGE ROOM"],
+        (Region::Pumpworks, Medium) => &["FILTER BEDS", "PIPE CHAPEL", "DRAIN CROSS"],
+        (Region::Pumpworks, Large) => &["SETTLING TANK", "PUMP HALL", "FLOOD BASIN"],
+        (Region::Pumpworks, Objective) => &["MAIN VALVE", "TURBINE PIT"],
+        (Region::Pumpworks, Vertical) => &["INTAKE SHAFT", "CATWALKS"],
+        (Region::Pumpworks, Treasure) => &["DIVERS' LOCKER", "DRY STORE"],
+        (Region::ColdStore, Small) => &["AIRLOCK", "SALT ROOM", "HOOK SHED"],
+        (Region::ColdStore, Medium) => &["CUTTING FLOOR", "BRINE ROW", "RACK AISLE"],
+        (Region::ColdStore, Large) => &["HANGING HALL", "ICE HOUSE", "LOADING DOCK"],
+        (Region::ColdStore, Objective) => &["COMPRESSOR DECK", "THE BLOCK"],
+        (Region::ColdStore, Vertical) => &["HOIST TOWER", "HIGH RACKS"],
+        (Region::ColdStore, Treasure) => &["FOREMAN'S CAGE", "BONDED STORE"],
+        (Region::Undercroft, Small) => &["OSSUARY", "NICHE CELL", "STAIR FOOT"],
+        (Region::Undercroft, Medium) => &["CLOISTER", "TOMB WALK", "PENANCE HALL"],
+        (Region::Undercroft, Large) => &["NAVE", "DEEP COURT", "CHAPTER HOUSE"],
+        (Region::Undercroft, Objective) => &["ALTAR ROOM", "RUNE DAIS"],
+        (Region::Undercroft, Vertical) => &["BELL LOFT", "THE TIERS"],
+        (Region::Undercroft, Treasure) => &["RELIQUARY", "TITHE VAULT"],
+    }
+}
+
+fn pick_name(
+    rng: &mut Rng,
+    region: Region,
+    kind: RoomKind,
+    used: &[Placed],
+    stale: &[String],
+) -> &'static str {
+    let all = names(region, kind);
+    let fresh: Vec<&str> = all
+        .iter()
+        .copied()
+        .filter(|n| !used.iter().any(|r| r.name == *n) && !stale.iter().any(|s| s == n))
+        .collect();
+    if fresh.is_empty() {
+        all[rng.usize(..all.len())]
+    } else {
+        fresh[rng.usize(..fresh.len())]
+    }
+}
+
+/// How a room is furnished. Positions are relative to its low corner.
+#[derive(Clone)]
+struct Plot<'a> {
+    site: &'a Site,
+    tiles: Vec<Tile>,
+    /// Tiles that must stay bare: doorways and the middle.
+    keep: Vec<bool>,
+}
+
+impl Plot<'_> {
+    fn size(&self) -> IVec2 {
+        IVec2::new(self.site.outline.wide, self.site.outline.deep)
+    }
+
+    fn cell(&self, x: i32, y: i32) -> Option<usize> {
+        self.site
+            .outline
+            .has(x, y)
+            .then(|| (y * self.site.outline.wide + x) as usize)
+    }
+
+    fn base(&self) -> f32 {
+        self.site.level as f32 * STEP
+    }
+
+    fn ceil(&self) -> f32 {
+        self.base() + self.site.height
+    }
+
+    /// Sets a tile's floor some steps off the room's, if it is still bare.
+    fn sink(&mut self, x: i32, y: i32, steps: i32, slag: bool) {
+        let Some(i) = self.cell(x, y).filter(|&i| !self.keep[i]) else {
+            return;
+        };
+        let floor = (self.site.level + steps).max(0) as f32 * STEP;
+        self.tiles[i] = Tile {
+            slag,
+            ..Tile::floor(floor, self.ceil())
+        };
+    }
+
+    fn stand(&mut self, x: i32, y: i32, kind: BlockKind, height: f32) {
+        let Some(i) = self.cell(x, y).filter(|&i| !self.keep[i]) else {
+            return;
+        };
+        let tile = self.tiles[i];
+        if tile.open() && !tile.slag {
+            self.tiles[i] = tile.raise(kind, height);
+        }
+    }
+
+    /// A stepped platform in the middle.
+    fn dais(&mut self, rng: &mut Rng) {
+        let c = self.size() / 2;
+        let half = rng.i32(2..=3);
+        for y in -half - 1..half + 1 {
+            for x in -half - 1..half + 1 {
+                let ring = (x * 2 + 1).abs().max((y * 2 + 1).abs()) / 2;
+                let (px, py) = (c.x + x, c.y + y);
+                // The middle may be raised even though it is kept bare.
+                if let Some(i) = self.cell(px, py) {
+                    let steps = (half + 1 - ring).clamp(1, 3);
+                    let floor = (self.site.level + steps) as f32 * STEP;
+                    self.tiles[i] = Tile::floor(floor, self.ceil());
+                }
+            }
+        }
+    }
+
+    /// A raised walk down one or two walls, with a stair at one end.
+    fn ledge(&mut self, rng: &mut Rng) {
+        let size = self.size();
+        let first = rng.usize(..4);
+        let sides = if rng.bool() {
+            vec![first]
+        } else {
+            vec![first, (first + 2) % 4]
+        };
+        for side in sides {
+            if self.site.used[side] {
+                continue;
+            }
+            let height = rng.i32(4..=6);
+            let deep = 2;
+            let long = if side % 2 == 0 { size.y } else { size.x };
+            let turned = rng.bool();
+            for i in 0..long {
+                let climb = if turned { long - 1 - i } else { i };
+                let steps = climb.min(height);
+                for j in 0..deep {
+                    let (x, y) = match side {
+                        0 => (size.x - 1 - j, i),
+                        1 => (i, size.y - 1 - j),
+                        2 => (j, i),
+                        _ => (i, j),
+                    };
+                    if steps > 0 {
+                        self.sink(x, y, steps, false);
+                    }
+                }
+            }
+        }
+    }
+
+    /// A slag pit with a step round it and a way straight over.
+    fn pit(&mut self, rng: &mut Rng) {
+        let size = self.size();
+        let inset = IVec2::new(size.x / 4, size.y / 4);
+        let bridge = rng.bool();
+        let deep = self.site.level.min(2);
+        for y in inset.y..size.y - inset.y {
+            for x in inset.x..size.x - inset.x {
+                let over = if bridge {
+                    (x * 2 - (size.x - 1)).abs() <= 2
+                } else {
+                    (y * 2 - (size.y - 1)).abs() <= 2
+                };
+                if over {
+                    continue;
+                }
+                let edge = x == inset.x
+                    || y == inset.y
+                    || x == size.x - inset.x - 1
+                    || y == size.y - inset.y - 1;
+                let steps = if edge { -deep.min(1) } else { -deep };
+                self.sink(x, y, steps, !edge);
+            }
+        }
+    }
+
+    /// Columns set out evenly, floor to roof or broken short.
+    fn columns(&mut self, rng: &mut Rng) {
+        let size = self.size();
+        let pitch = rng.i32(3..=4);
+        let height = if rng.bool() { self.site.height } else { 3.2 };
+        for y in (2..size.y - 2).step_by(pitch as usize) {
+            for x in (2..size.x - 2).step_by(pitch as usize) {
+                let (mx, my) = (size.x - 1 - x, size.y - 1 - y);
+                for (px, py) in [(x, y), (mx, y), (x, my), (mx, my)] {
+                    if x <= size.x / 2 && y <= size.y / 2 {
+                        self.stand(px, py, BlockKind::Pillar, height);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Crates and low walls to fight around.
+    fn clutter(&mut self, rng: &mut Rng) {
+        let size = self.size();
+        for _ in 0..size.x * size.y / 40 {
+            let at = IVec2::new(rng.i32(2..size.x - 2), rng.i32(2..size.y - 2));
+            let along = if rng.bool() { IVec2::X } else { IVec2::Y };
+            let (kind, height) = match rng.u32(..5) {
+                0 => (BlockKind::Pillar, 2.4),
+                1 => (BlockKind::Crate, 2.4),
+                _ => (BlockKind::Crate, 1.2),
+            };
+            for i in 0..rng.i32(1..=3) {
+                let p = at + along * i;
+                self.stand(p.x, p.y, kind, height);
+            }
+        }
+    }
+
+    /// Whether every open tile can still be walked to from a doorway.
+    fn walkable(&self, doors: &[IVec2]) -> bool {
+        let size = self.size();
+        let at = |i: usize| IVec2::new(i as i32 % size.x, i as i32 / size.x);
+        let mut seen = vec![false; self.tiles.len()];
+        // From one doorway only, so that the others have to connect to it.
+        let mut queue: VecDeque<usize> = doors
+            .iter()
+            .take(1)
+            .filter_map(|&d| self.cell(d.x, d.y))
+            .collect();
+        for &i in &queue {
+            seen[i] = true;
+        }
+        while let Some(i) = queue.pop_front() {
+            for side in SIDES {
+                let next = at(i) + side;
+                if let Some(j) = self.cell(next.x, next.y)
+                    && !seen[j]
+                    && self.tiles[j].open()
+                    && (self.tiles[j].floor - self.tiles[i].floor).abs() < STEP * 1.1
+                {
+                    seen[j] = true;
+                    queue.push_back(j);
+                }
+            }
+        }
+        (0..self.tiles.len()).all(|i| {
+            let p = at(i);
+            !self.site.outline.has(p.x, p.y) || !self.tiles[i].open() || seen[i]
+        })
+    }
+}
+
+/// Furnishes a room, dropping anything that would cut part of it off.
+fn furnish<'a>(
+    rng: &mut Rng,
+    region: Region,
+    site: &'a Site,
+    doors: &[IVec2],
+    plain: bool,
+) -> Plot<'a> {
+    let (wide, deep) = (site.outline.wide, site.outline.deep);
+    let base = Tile::floor(
+        site.level as f32 * STEP,
+        site.level as f32 * STEP + site.height,
+    );
+    let mut plot = Plot {
+        site,
+        tiles: vec![base; (wide * deep) as usize],
+        keep: vec![false; (wide * deep) as usize],
+    };
+    for y in 0..deep {
+        for x in 0..wide {
+            let i = (y * wide + x) as usize;
+            let near = doors
+                .iter()
+                .any(|d| (d.x - x).abs().max((d.y - y).abs()) <= 1);
+            let middle = (x * 2 - (wide - 1)).abs() <= 1 && (y * 2 - (deep - 1)).abs() <= 1;
+            plot.keep[i] = near || middle;
+        }
+    }
+    if plain {
+        return plot;
+    }
+    #[derive(Clone, Copy)]
+    enum Feature {
+        Dais,
+        Ledge,
+        Pit,
+        Columns,
+        Clutter,
+    }
+    use Feature::*;
+    let favoured = match region {
+        Region::Foundry => [Pit, Ledge],
+        Region::Pumpworks => [Pit, Pit],
+        Region::ColdStore => [Clutter, Ledge],
+        Region::Undercroft => [Columns, Dais],
+    };
+    let mut features = match site.kind {
+        RoomKind::Objective => vec![Dais, Columns],
+        RoomKind::Vertical => vec![Ledge, Columns],
+        RoomKind::Large => vec![favoured[rng.usize(..2)], Ledge, Columns, Clutter],
+        RoomKind::Medium => vec![
+            favoured[rng.usize(..2)],
+            [Dais, Ledge, Pit, Columns][rng.usize(..4)],
+        ],
+        RoomKind::Small | RoomKind::Treasure => vec![[Columns, Ledge, Dais][rng.usize(..3)]],
+    };
+    features.push(Clutter);
+    for feature in features {
+        let mut next = plot.clone();
+        match feature {
+            Dais => next.dais(rng),
+            Ledge => next.ledge(rng),
+            Pit => next.pit(rng),
+            Columns => next.columns(rng),
+            Clutter => next.clutter(rng),
+        }
+        if next.walkable(doors) {
+            plot = next;
+        }
+    }
+    plot
 }
 
 /// Draws a whole level. The same seed and size give the same level.
 pub fn generate(seed: u64, size: Size, region: Region, stale: &[String]) -> Arena {
-    let set = rooms::of(region);
-    let mut rng = stream(seed, "layout");
-    let mut rooms_rng = stream(seed, "rooms");
-    let plan = plan(&mut rng, size.main.max(2), size.side);
-    let exit = plan.main - 1;
+    let size = Size {
+        main: size.main.max(2),
+        side: size.side,
+    };
+    let grown = grow(&mut stream(seed, "layout"), size);
+    let mut rng = stream(seed, "rooms");
+    let exit = size.main - 1;
 
-    let tiles_wide = CELL * SPAN as usize + 2;
-    let mut map = vec![vec![b'#'; tiles_wide]; tiles_wide];
-    let origin = tiles_wide as f32 * TILE * -0.5;
-    let world = |x: usize, y: usize| Vec2::new(origin + x as f32 * TILE, origin + y as f32 * TILE);
-    let centre = |x: usize, y: usize| {
-        let at = world(x, y) + TILE / 2.0;
-        Vec3::new(at.x, 0.0, at.y)
+    // Trim the space to what was built, with rock all round.
+    let used = |i: usize| grown.owner[i] != 0;
+    let spots = (0..grown.owner.len())
+        .filter(|&i| used(i))
+        .map(|i| IVec2::new(i as i32 % SPAN, i as i32 / SPAN));
+    let (low, high) = spots.fold((IVec2::MAX, IVec2::MIN), |(l, h), p| (l.min(p), h.max(p)));
+    let low = low - IVec2::splat(2);
+    let cells = high - low + IVec2::splat(3);
+    let mut map = vec![vec![Tile::ROCK; cells.x as usize]; cells.y as usize];
+    let origin = Vec2::new(cells.x as f32, cells.y as f32) * TILE * -0.5;
+    let world = |p: IVec2| origin + (p - low).as_vec2() * TILE;
+    let centre = |p: IVec2, floor: f32| {
+        let at = world(p) + TILE / 2.0;
+        Vec3::new(at.x, floor, at.y)
+    };
+    let mut put = |p: IVec2, tile: Tile| {
+        let p = p - low;
+        map[p.y as usize][p.x as usize] = tile;
     };
 
-    let mut used = vec![0; set.len()];
-    let mut placed = Vec::new();
-    // Where each room's floor starts in tiles, and its wall-to-wall width.
-    let mut frames = Vec::new();
-    for (i, cell) in plan.cells.iter().enumerate() {
-        use RoomKind::{Large, Medium, Objective, Small, Treasure, Vertical};
-        let kinds: &[RoomKind] = if i == 0 || i == exit {
-            &[Small]
-        } else if i >= plan.main {
-            &[Objective, Small, Medium, Treasure]
-        } else if i % 3 == 0 {
-            &[Large, Vertical]
-        } else {
-            &[Medium, Objective, Vertical]
-        };
-        let mut room = pick(&mut rooms_rng, set, kinds, &mut used);
-        // A room played last time gets one chance to be swapped out.
-        if stale.iter().any(|s| s == room.name) && rooms_rng.bool() {
-            room = pick(&mut rooms_rng, set, kinds, &mut used);
+    for passage in &grown.passages {
+        for &(at, level) in &passage.tiles {
+            let floor = level as f32 * STEP;
+            put(at, Tile::floor(floor, floor + PASSAGE_HEIGHT));
         }
-        // The two ends stay plain so that the lift is easy to find.
-        let drawn = turned(room.map, rooms_rng.u8(..8));
-        let n = drawn.len();
-        let base = |c: i32| 1 + c as usize * CELL + (CELL - n) / 2;
-        let (left, top) = (base(cell.x), base(cell.y));
+    }
+
+    let mut placed: Vec<Placed> = Vec::new();
+    for (i, site) in grown.sites.iter().enumerate() {
+        // The tiles just inside each doorway of this room, from its corner.
+        let doors: Vec<IVec2> = grown
+            .passages
+            .iter()
+            .flat_map(|p| {
+                let near = |end: usize| p.doors[end].iter();
+                let strip = if p.ends.0 == i {
+                    Some(near(0))
+                } else {
+                    (p.ends.1 == i).then(|| near(1))
+                };
+                strip.into_iter().flatten()
+            })
+            .map(|&out| {
+                let local = out - site.at;
+                local.clamp(
+                    IVec2::ZERO,
+                    IVec2::new(site.outline.wide - 1, site.outline.deep - 1),
+                )
+            })
+            .collect();
+        let plot = furnish(&mut rng, region, site, &doors, i == 0 || i == exit);
         let mut info = Placed {
-            name: room.name,
-            kind: room.kind,
-            min: world(left + 1, top + 1),
-            max: world(left + n - 1, top + n - 1),
+            name: pick_name(&mut rng, region, site.kind, &placed, stale),
+            kind: site.kind,
+            min: world(site.at),
+            max: world(site.at + plot.size()),
+            floor: plot.base(),
+            ceil: plot.ceil(),
             depth: 0,
-            main: i < plan.main,
+            main: site.main,
             spawns: Vec::new(),
             posts: Vec::new(),
             props: Vec::new(),
             objective: Vec3::ZERO,
             neighbours: Vec::new(),
         };
-        info.objective = info.center();
-        for (y, row) in drawn.iter().enumerate() {
-            for (x, &mark) in row.iter().enumerate() {
-                let at = centre(left + x, top + y);
-                match mark {
-                    b'e' => info.spawns.push(at),
-                    b'A' => info.posts.push(at),
-                    b'b' => info.props.push(at),
-                    b'o' => info.objective = at,
-                    _ => {}
+        let middle = plot.size() / 2;
+        let mut free = Vec::new();
+        let mut roomy = Vec::new();
+        for y in 0..site.outline.deep {
+            for x in 0..site.outline.wide {
+                let Some(c) = plot.cell(x, y) else { continue };
+                let tile = plot.tiles[c];
+                put(site.at + IVec2::new(x, y), tile);
+                if (x, y) == (middle.x, middle.y) {
+                    info.objective = centre(site.at + middle, tile.floor);
                 }
-                map[top + y][left + x] = mark;
+                let by_door = doors
+                    .iter()
+                    .any(|d| (d.x - x).abs().max((d.y - y).abs()) <= 1);
+                let by_middle = (x - middle.x).abs().max((y - middle.y).abs()) <= 1;
+                // The big ones do not fit against a wall.
+                let open = (-1..=1).all(|dx| {
+                    (-1..=1).all(|dy| {
+                        plot.cell(x + dx, y + dy)
+                            .is_some_and(|n| plot.tiles[n].open())
+                    })
+                });
+                if tile.open() && !tile.slag && !by_door && !by_middle {
+                    let at = centre(site.at + IVec2::new(x, y), tile.floor);
+                    free.push(at);
+                    if open {
+                        roomy.push(at);
+                    }
+                }
             }
         }
-        frames.push((left, top, n));
+        rng.shuffle(&mut free);
+        let level = |at: &Vec3| (at.y - info.floor).abs() < 0.1;
+        let big = matches!(site.kind, RoomKind::Large | RoomKind::Vertical);
+        let mut take = |count: usize, fits: &dyn Fn(&Vec3) -> bool| {
+            let mut taken: Vec<Vec3> = Vec::new();
+            free.retain(|at| {
+                let far = taken.iter().all(|t| t.distance(*at) > 2.5);
+                let wanted = taken.len() < count && far && fits(at);
+                if wanted {
+                    taken.push(*at);
+                }
+                !wanted
+            });
+            taken
+        };
+        info.posts = take(2, &|at| level(at) && roomy.contains(at));
+        info.spawns = take(if big { 14 } else { 8 }, &|_| true);
+        info.props = take(if big { 5 } else { 3 }, &level);
         placed.push(info);
     }
 
-    // Corridors run from wall to wall through the middles of facing sides.
-    let mut doorways = Vec::new();
-    for &(a, b) in &plan.edges {
-        let step = plan.cells[b] - plan.cells[a];
-        let (near, far) = if step.x + step.y > 0 { (a, b) } else { (b, a) };
-        let (left, top, n) = frames[near];
-        let (far_left, far_top, _) = frames[far];
-        let (mid_x, mid_y) = (left + n / 2 - 1, top + n / 2 - 1);
-        if step.x != 0 {
-            for row in &mut map[mid_y..mid_y + 2] {
-                row[left + n - 1..=far_left].fill(b'.');
-            }
-            doorways.push((
-                near,
-                world(left + n - 1, mid_y),
-                Vec2::new(TILE, 2.0 * TILE),
-            ));
-            doorways.push((far, world(far_left, mid_y), Vec2::new(TILE, 2.0 * TILE)));
-        } else {
-            for row in &mut map[top + n - 1..=far_top] {
-                row[mid_x..mid_x + 2].fill(b'.');
-            }
-            doorways.push((near, world(mid_x, top + n - 1), Vec2::new(2.0 * TILE, TILE)));
-            doorways.push((far, world(mid_x, far_top), Vec2::new(2.0 * TILE, TILE)));
-        }
+    for passage in &grown.passages {
+        let (a, b) = passage.ends;
         placed[a].neighbours.push(b);
         placed[b].neighbours.push(a);
     }
-
     // Depth is the number of doors from the start.
     let mut seen = vec![false; placed.len()];
     seen[0] = true;
-    let mut queue = std::collections::VecDeque::from([0]);
+    let mut queue = VecDeque::from([0]);
     while let Some(here) = queue.pop_front() {
         for next in placed[here].neighbours.clone() {
             if !seen[next] {
@@ -297,103 +1017,178 @@ pub fn generate(seed: u64, size: Size, region: Region, stale: &[String]) -> Aren
         }
     }
 
-    let rows: Vec<String> = map
-        .iter()
-        .map(|row| String::from_utf8_lossy(row).into_owned())
-        .collect();
-    let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
-    let mut arena = Arena::new(region.name(), seed, &rows);
+    wall_up(&mut map);
+
+    let mut arena = Arena::from_tiles(region.name(), seed, map);
     arena.player_start = placed[0].center();
     arena.terminal = placed[exit].center();
-    arena.doors = doorways
-        .into_iter()
-        .map(|(room, corner, size)| Door {
-            block: Block {
-                min: Vec3::new(corner.x, 0.0, corner.y),
-                max: Vec3::new(corner.x + size.x, WALL_HEIGHT, corner.y + size.y),
-                kind: BlockKind::Wall,
-            },
-            open: false,
-            lift: 0.0,
-            locked: false,
-            room,
+    let locked = gate(size).map(|g| (g - 1, g));
+    // The key lies as far from the start as it can without passing the lock:
+    // down a side way for choice.
+    arena.key_room = gate(size).and_then(|g| {
+        (1..placed.len())
+            .filter(|&i| !grown.behind(i, g))
+            .max_by_key(|&i| (!placed[i].main, placed[i].depth, i))
+    });
+    for passage in &grown.passages {
+        let level = |p: IVec2| {
+            passage
+                .tiles
+                .iter()
+                .find(|t| t.0 == p)
+                .map_or(0.0, |t| t.1 as f32 * STEP)
+        };
+        for (strip, room) in [
+            (&passage.doors[0], passage.ends.0),
+            (&passage.doors[1], passage.ends.1),
+        ] {
+            let first = strip.iter().copied().fold(IVec2::MAX, IVec2::min);
+            let last = strip.iter().copied().fold(IVec2::MIN, IVec2::max);
+            let floor = level(first);
+            let (from, to) = (world(first), world(last + IVec2::ONE));
+            arena.doors.push(Door {
+                block: Block {
+                    min: Vec3::new(from.x, floor, from.y),
+                    max: Vec3::new(to.x, floor + PASSAGE_HEIGHT, to.y),
+                    kind: BlockKind::Wall,
+                },
+                open: false,
+                lift: 0.0,
+                locked: locked == Some(passage.ends),
+                keyed: locked == Some(passage.ends),
+                room,
+            });
+        }
+    }
+    let passages: Vec<Vec3> = grown
+        .passages
+        .iter()
+        .map(|p| {
+            let (at, level) = p.tiles[p.tiles.len() / 2];
+            centre(at, level as f32 * STEP)
         })
         .collect();
-    light(&mut arena, &placed, &mut stream(seed, "lights"));
+    light(&mut arena, &placed, &passages, &mut stream(seed, "lights"));
     arena.rooms = placed;
     arena
 }
 
-/// Lamps over each room and passage, and torches along the walls.
-fn light(arena: &mut Arena, rooms: &[Placed], rng: &mut Rng) {
-    for room in rooms {
-        let c = room.center();
-        let half = (room.max - room.min) / 2.0;
-        arena.lights.push(Light {
-            pos: c.with_y(5.8),
-            warm: true,
-        });
-        for (x, z) in [(-1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (1.0, -1.0)] {
-            if half.x > 9.0 || x * z > 0.0 {
-                arena.lights.push(Light {
-                    pos: c + Vec3::new(half.x * 0.6 * x, 5.8, half.y * 0.6 * z),
-                    warm: false,
-                });
-            }
-        }
-    }
-    for door in arena.doors.clone() {
-        let c = (door.block.min + door.block.max) / 2.0;
-        arena.lights.push(Light {
-            pos: Vec3::new(c.x, 4.5, c.z),
-            warm: rng.bool(),
-        });
-    }
-    for room in rooms {
-        let inner = (room.max - room.min) / 2.0;
-        let c = room.center();
-        // Two torches to a wall, clear of the doorway in the middle.
-        for side in [-0.55, 0.55] {
-            for (pos, normal) in [
-                (Vec3::new(inner.x * side, 3.0, -inner.y + 0.25), Vec3::Z),
-                (Vec3::new(inner.x * side, 3.0, inner.y - 0.25), Vec3::NEG_Z),
-                (Vec3::new(-inner.x + 0.25, 3.0, inner.y * side), Vec3::X),
-                (Vec3::new(inner.x - 0.25, 3.0, inner.y * side), Vec3::NEG_X),
-            ] {
-                arena.torches.push(Torch {
-                    pos: c + pos,
-                    normal,
-                });
+/// Raises the rock beside each space to its roof, so that nothing can be
+/// jumped on to from a high floor. Rock further in is all one height.
+fn wall_up(map: &mut [Vec<Tile>]) {
+    let rock = |t: &Tile| t.solid == Some(BlockKind::Wall);
+    let highest = map
+        .iter()
+        .flatten()
+        .filter(|t| !rock(t))
+        .fold(0.0f32, |top, t| top.max(t.ceil));
+    let tops: Vec<Vec<f32>> = (0..map.len())
+        .map(|y| {
+            (0..map[y].len())
+                .map(|x| {
+                    let around = map[y.saturating_sub(1)..(y + 2).min(map.len())]
+                        .iter()
+                        .flat_map(|row| &row[x.saturating_sub(1)..(x + 2).min(row.len())])
+                        .filter(|t| !rock(t))
+                        .fold(0.0f32, |top, t| top.max(t.ceil));
+                    if around > 0.0 { around } else { highest }
+                })
+                .collect()
+        })
+        .collect();
+    for (row, tops) in map.iter_mut().zip(tops) {
+        for (tile, top) in row.iter_mut().zip(tops) {
+            if rock(tile) {
+                tile.top = top;
+                tile.ceil = top;
             }
         }
     }
 }
 
-/// Whether the floor in a map can all be reached, doors open.
+/// Lamps over each room and passage, and torches along the walls.
+fn light(arena: &mut Arena, rooms: &[Placed], passages: &[Vec3], rng: &mut Rng) {
+    for room in rooms {
+        let c = room.center();
+        let half = (room.max - room.min) / 2.0;
+        let y = room.ceil - 1.2;
+        arena.lights.push(Light {
+            pos: c.with_y(y),
+            warm: true,
+        });
+        for (x, z) in [(-1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (1.0, -1.0)] {
+            if half.x > 11.0 || x * z > 0.0 {
+                let pos = Vec3::new(c.x + half.x * 0.5 * x, y, c.z + half.y * 0.5 * z);
+                arena.lights.push(Light { pos, warm: false });
+            }
+        }
+    }
+    for &at in passages {
+        arena.lights.push(Light {
+            pos: at + Vec3::Y * (PASSAGE_HEIGHT - 0.6),
+            warm: rng.bool(),
+        });
+    }
+    for room in rooms {
+        // Walls of the room that a torch can hang on.
+        let mut faces = Vec::new();
+        let mut x = room.min.x + TILE / 2.0;
+        while x < room.max.x {
+            let mut z = room.min.y + TILE / 2.0;
+            while z < room.max.y {
+                let at = Vec3::new(x, room.floor, z);
+                let tile = arena.tile(at);
+                if tile.open() && !tile.slag {
+                    for side in [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {
+                        if arena.tile(at + side * TILE).full() {
+                            faces.push(Torch {
+                                pos: at.with_y(tile.floor + 3.0) + side * (TILE / 2.0 - 0.25),
+                                normal: -side,
+                            });
+                        }
+                    }
+                }
+                z += TILE;
+            }
+            x += TILE;
+        }
+        rng.shuffle(&mut faces);
+        let mut hung: Vec<Torch> = Vec::new();
+        for torch in faces {
+            if hung.len() < 7 && hung.iter().all(|t| t.pos.distance(torch.pos) > 6.0) {
+                hung.push(torch);
+            }
+        }
+        arena.torches.extend(hung);
+    }
+}
+
+/// Whether all the floor can be walked to from the start, doors open, without
+/// ever climbing or dropping more than a step.
 pub fn all_floor_reachable(arena: &Arena) -> bool {
     let rows = arena.map.len();
     let cols = arena.map.first().map_or(0, Vec::len);
-    let floor = |x: usize, y: usize| tiles::solid(arena.map[y][x]).is_none();
-    let Some(start) = (0..rows)
-        .flat_map(|y| (0..cols).map(move |x| (x, y)))
-        .find(|&(x, y)| floor(x, y))
-    else {
-        return false;
-    };
+    let start = arena.player_start;
+    let low = arena.min - Vec2::splat(TILE);
+    let cell = ((start.xz() - low) / TILE).floor();
     let mut seen = vec![false; rows * cols];
-    seen[start.1 * cols + start.0] = true;
-    let mut stack = vec![start];
+    let first = (cell.x as usize, cell.y as usize);
+    seen[first.1 * cols + first.0] = true;
+    let mut stack = vec![first];
     while let Some((x, y)) = stack.pop() {
         for (nx, ny) in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
-            // The outer ring is solid, so neighbours stay in bounds.
-            let low = tiles::solid(arena.map[ny][nx]).is_none_or(|(_, h)| h <= 1.2);
-            if low && !seen[ny * cols + nx] {
+            // The outer ring is rock, so neighbours stay in bounds.
+            let next = arena.map[ny][nx];
+            if next.open()
+                && !seen[ny * cols + nx]
+                && (next.floor - arena.map[y][x].floor).abs() < STEP * 1.1
+            {
                 seen[ny * cols + nx] = true;
                 stack.push((nx, ny));
             }
         }
     }
-    (0..rows).all(|y| (0..cols).all(|x| !floor(x, y) || seen[y * cols + x]))
+    (0..rows).all(|y| (0..cols).all(|x| !arena.map[y][x].open() || seen[y * cols + x]))
 }
 
 #[cfg(test)]
@@ -401,39 +1196,60 @@ mod tests {
     use super::*;
     use crate::{nav::NavField, physics::collides};
 
-    /// Every room has floor at all four sockets however it is turned.
-    #[test]
-    fn rooms_keep_their_sockets_when_turned() {
-        for room in Region::ALL.iter().flat_map(|&r| rooms::of(r)) {
-            for turn in 0..8 {
-                let map = turned(room.map, turn);
-                let n = map.len();
-                for i in [n / 2 - 1, n / 2] {
-                    for (x, y) in [(i, 1), (i, n - 2), (1, i), (n - 2, i)] {
-                        assert!(tiles::solid(map[y][x]).is_none(), "{} {turn}", room.name);
-                    }
-                }
-            }
-        }
-    }
-
     /// Many seeds: the right size, everything reachable and nothing buried.
     #[test]
     fn levels_are_sound() {
         for seed in 0..500 {
             let region = Region::ALL[seed as usize % 4];
             let arena = generate(seed, Size::default(), region, &[]);
-            assert!(
-                (10..=16).contains(&arena.rooms.len()),
-                "seed {seed} count {}",
-                arena.rooms.len()
-            );
+            assert_eq!(arena.rooms.len(), 17, "seed {seed}");
             assert!(all_floor_reachable(&arena), "seed {seed} reach");
             for room in &arena.rooms {
+                assert!(room.spawns.len() >= 2, "seed {seed} {} spawns", room.name);
                 for &at in room.spawns.iter().chain(&room.posts).chain(&room.props) {
                     assert!(!collides(&arena, at, 0.3, 1.0), "seed {seed} {}", room.name);
                 }
             }
+        }
+    }
+
+    /// A locked way has a key that can be got to without passing it.
+    #[test]
+    fn keys_come_before_locks() {
+        for seed in 0..200 {
+            let arena = generate(seed, Size::default(), Region::Foundry, &[]);
+            let key = arena.key_room.expect("a key");
+            assert!(arena.doors.iter().any(|d| d.keyed), "seed {seed}");
+            let mut seen = vec![false; arena.rooms.len()];
+            seen[0] = true;
+            let mut stack = vec![0];
+            while let Some(here) = stack.pop() {
+                for &next in &arena.rooms[here].neighbours {
+                    let shut = arena.doors.iter().any(|d| d.keyed && d.room == here)
+                        && arena.doors.iter().any(|d| d.keyed && d.room == next);
+                    if !seen[next] && !shut {
+                        seen[next] = true;
+                        stack.push(next);
+                    }
+                }
+            }
+            assert!(seen[key], "seed {seed} key behind its own lock");
+            assert!(
+                !seen[arena.rooms.len() - 1] || seen.iter().any(|s| !s),
+                "seed {seed}"
+            );
+        }
+    }
+
+    /// Levels use height: several floors, well apart.
+    #[test]
+    fn levels_climb() {
+        for seed in 0..50 {
+            let arena = generate(seed, Size::default(), Region::Foundry, &[]);
+            let floors = arena.rooms.iter().map(|r| r.floor);
+            let low = floors.clone().fold(f32::MAX, f32::min);
+            let high = floors.fold(f32::MIN, f32::max);
+            assert!(high - low >= 2.0, "seed {seed} only {}", high - low);
         }
     }
 

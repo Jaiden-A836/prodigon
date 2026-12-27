@@ -12,7 +12,6 @@ pub struct Mood {
     pub wounds: u8,
     pub hurt: bool,
     pub grinning: bool,
-    pub overdrive: bool,
     /// Where the eyes rest: -1, 0 or 1.
     pub gaze: i8,
 }
@@ -128,17 +127,15 @@ pub fn draw(painter: &Painter, rect: Rect, mood: Mood) {
         }
     }
     // The lamps behind the visor stand for the eyes: narrowed when hit, wide on
-    // a kill and sulfur during overdrive.
-    let lamp = widgets::color(if mood.overdrive {
-        palette::SULFUR
-    } else if mood.hurt {
+    // a kill.
+    let lamp = widgets::color(if mood.hurt {
         palette::BLOOD
     } else {
         [222, 150, 60]
     });
     let rows: &[u8] = if mood.hurt {
         &[11]
-    } else if mood.grinning || mood.overdrive {
+    } else if mood.grinning {
         &[9, 10, 11]
     } else {
         &[10, 11]
