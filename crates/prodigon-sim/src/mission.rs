@@ -392,10 +392,10 @@ impl Mission {
                 .map(|t| (t.1, mission.plan[t.1]));
             let goal = role.map(|r| r.1);
             let mutator = mission.config.mutator;
-            let mut budget = 6 + 3 * mission.config.danger + 2 * room.depth.min(6);
+            let mut budget = 3 + 3 * mission.config.danger + room.depth.min(6);
             // A hall holds a small war of its own.
             if room.kind == RoomKind::Large {
-                budget *= 2;
+                budget = budget * 3 / 2;
             }
             if mutator == Some(Mutator::Swarm) {
                 budget = budget * 7 / 5;
@@ -945,7 +945,21 @@ fn squad(
         heavies += u32::from(species.role() == crate::enemy::Role::Anchor);
         picks.push(species);
     }
-    let spot = |rng: &mut Rng, heavy: bool| {
+    // Shooters take the high ground and a few of the small lie under water;
+    // the rest hold the floor.
+    let mut perches = room.perches.clone();
+    rng.shuffle(&mut perches);
+    let mut pools = room.pools.clone();
+    let mut spot = |rng: &mut Rng, species: Species| {
+        let heavy = species.role() == crate::enemy::Role::Anchor;
+        let walks = species.spec().movement == Movement::Walk;
+        if walks && crate::enemy::shoots(species) && let Some(at) = perches.pop() {
+            return at;
+        }
+        let small = species.spec().cost <= 2;
+        if walks && small && rng.u32(..3) == 0 && let Some(at) = pools.pop() {
+            return at;
+        }
         let spots = if heavy && !room.posts.is_empty() {
             &room.posts
         } else {
@@ -976,7 +990,7 @@ fn squad(
             Spawn {
                 species,
                 gate,
-                pos: Some(spot(rng, species.role() == crate::enemy::Role::Anchor)),
+                pos: Some(spot(rng, species)),
                 traits,
             }
         })
@@ -1397,4 +1411,22 @@ pub fn elite_name(species: Species, traits: Traits) -> String {
     let mut name: Vec<&str> = traits.iter().map(Trait::name).collect();
     name.push(species.spec().name);
     name.join(" ")
+}
+
+#[cfg(test)]
+mod balance {
+    use super::*;
+
+    /// A level holds enough to fight without becoming a slog.
+    #[test]
+    fn a_level_is_neither_empty_nor_crowded() {
+        for danger in 1..=4 {
+            for seed in 0..40 {
+                let config = Config::new(seed, Objective::Relight, danger);
+                let (mut mission, arena) = Mission::new(config);
+                let count = mission.residents(&arena).len();
+                assert!((80..=220).contains(&count), "seed {seed} at {danger}: {count}");
+            }
+        }
+    }
 }

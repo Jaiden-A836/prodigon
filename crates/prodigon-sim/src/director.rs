@@ -395,7 +395,9 @@ fn trouble(
                 let x = room.min.x + rng.0.f32() * (room.max.x - room.min.x);
                 let z = room.min.y + rng.0.f32() * (room.max.y - room.min.y);
                 let at = Vec3::new(x, 0.0, z);
-                patch(at.with_y(arena.floor_at(at + Vec3::Y * 4.0)), 2.2, 1.2, 4.0);
+                // Looked for from above the highest gallery of this room.
+                let above = at.with_y(room.floor + 5.0);
+                patch(at.with_y(arena.floor_at(above)), 2.2, 1.2, 4.0);
             }
         }
         Mutator::IronRain => patch(player.pos.with_y(arena.floor_at(player.pos)), 1.8, 1.1, 0.4),

@@ -12,6 +12,10 @@ use crate::{
 pub enum SimEvent {
     PlatingHit,
     HealthHit,
+    /// The player broke the surface of water going in.
+    Splash {
+        pos: Vec3,
+    },
     PlatingRegenStarted,
     PlatingRegenComplete,
     /// Where the last damage to the player came from.

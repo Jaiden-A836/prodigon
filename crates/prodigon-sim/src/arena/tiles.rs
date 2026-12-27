@@ -28,6 +28,10 @@ pub struct Tile {
     pub floor: f32,
     pub ceil: f32,
     pub slag: bool,
+    /// The uphill way of a stair tile: that half stands one step higher.
+    pub stair: Option<(i8, i8)>,
+    /// Height of the water standing over the floor.
+    pub water: Option<f32>,
 }
 
 impl Tile {
@@ -37,6 +41,8 @@ impl Tile {
         floor: 0.0,
         ceil: WALL_HEIGHT,
         slag: false,
+        stair: None,
+        water: None,
     };
 
     /// Bare floor at a height, raised floors being solid beneath.
@@ -47,7 +53,27 @@ impl Tile {
             floor,
             ceil,
             slag: false,
+            stair: None,
+            water: None,
         }
+    }
+
+    /// The heights a walker meets at the edge facing `side`.
+    pub fn edge(&self, side: (i8, i8)) -> (f32, f32) {
+        let low = self.floor;
+        match self.stair {
+            None => (low, low),
+            Some(up) if up == side => (low + STEP, low + STEP),
+            Some((x, y)) if (-x, -y) == side => (low, low),
+            Some(_) => (low, low + STEP),
+        }
+    }
+
+    /// Whether one can walk from this tile across its `side` edge onto `next`.
+    pub fn leads(&self, next: &Self, side: (i8, i8)) -> bool {
+        let (a, b) = self.edge(side);
+        let (c, d) = next.edge((-side.0, -side.1));
+        next.open() && [a, b].iter().any(|h| (h - c).abs().min((h - d).abs()) < STEP * 1.1)
     }
 
     /// An obstacle standing `height` over the floor.
@@ -135,6 +161,31 @@ fn rectangles<K: PartialEq + Copy>(
     found
 }
 
+/// The upper half of every stair tile.
+fn treads(map: &[Vec<Tile>]) -> impl Iterator<Item = Block> + '_ {
+    let rows = map.len();
+    let width = map.first().map_or(0, Vec::len);
+    let origin = Vec2::new(width as f32, rows as f32) * TILE * -0.5;
+    map.iter().enumerate().flat_map(move |(y, row)| {
+        row.iter().enumerate().filter_map(move |(x, tile)| {
+            let up = tile.stair?;
+            let corner = origin + Vec2::new(x as f32, y as f32) * TILE;
+            let (min, max) = tread(corner, up);
+            Some(Block {
+                min: Vec3::new(min.x, 0.0, min.y),
+                max: Vec3::new(max.x, tile.floor + STEP, max.y),
+                kind: BlockKind::Platform,
+            })
+        })
+    })
+}
+
+/// Ground corners of the raised half of a stair tile.
+pub fn tread(corner: Vec2, up: (i8, i8)) -> (Vec2, Vec2) {
+    let lean = Vec2::new(f32::from(up.0), f32::from(up.1)) * TILE / 2.0;
+    (corner + lean.max(Vec2::ZERO), corner + TILE + lean.min(Vec2::ZERO))
+}
+
 /// The solid blocks of a map, standing on the ground.
 pub fn blocks(map: &[Vec<Tile>]) -> Vec<Block> {
     rectangles(map, |t| t.solid.map(|kind| (kind, t.top)))
@@ -144,6 +195,7 @@ pub fn blocks(map: &[Vec<Tile>]) -> Vec<Block> {
             max: Vec3::new(max.x, height, max.y),
             kind,
         })
+        .chain(treads(map))
         .collect()
 }
 

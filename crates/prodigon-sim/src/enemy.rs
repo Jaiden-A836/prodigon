@@ -806,7 +806,11 @@ fn leave_behind(commands: &mut Commands, enemy: &Enemy, body: &Body, gib: bool) 
 }
 
 /// Puts a new enemy into a running fight.
-pub fn summon(world: &mut World, species: Species, gate: usize, pos: Vec3) -> Entity {
+pub fn summon(world: &mut World, species: Species, gate: usize, mut pos: Vec3) -> Entity {
+    // Nothing is ever called up inside a ledge or a stair.
+    if let Some(arena) = world.get_resource::<Arena>() {
+        pos.y = pos.y.max(arena.floor_at(pos + Vec3::Y * CLIMB));
+    }
     let entity = world
         .spawn((Enemy::new(species, gate, pos, 0.4), Body::new(species, pos)))
         .id();
@@ -818,6 +822,8 @@ pub fn summon(world: &mut World, species: Species, gate: usize, pos: Vec3) -> En
     entity
 }
 
+/// How far above a spot a summoned monster looks for the floor to stand on.
+const CLIMB: f32 = 3.5;
 /// Preferred distance band of a strafing Duelist.
 const DUELIST_BAND: (f32, f32) = (9.0, 15.0);
 const ANCHOR_PATIENCE: f32 = 8.0;
@@ -832,6 +838,12 @@ const PERCH_HEIGHT: f32 = 5.0;
 const BULWARK_TURN: f32 = 1.4;
 /// Pack leaders speed up fodder within this range.
 const PACK_RANGE: f32 = 9.0;
+
+/// Whether a species fights from range, and so wants height over its mark.
+pub fn shoots(species: Species) -> bool {
+    let probe = Enemy::new(species, 0, Vec3::ZERO, 0.0);
+    !species.is_boss() && probe.choose_attack(14.0, false).spec().commit_range >= 14.0
+}
 
 /// Runs every enemy's state machine and moves it.
 pub fn think(
@@ -917,6 +929,9 @@ pub fn think(
         }
         if enemy.role == Role::Fodder && leaders.iter().any(|l| l.distance(body.pos) < PACK_RANGE) {
             speed *= 1.25;
+        }
+        if arena.water_depth(body.pos) > crate::tuning::water::WADE {
+            speed *= crate::tuning::water::WADE_PACE;
         }
         if enemy.perched {
             // It hangs until the player comes under it, or something hits it.
@@ -1173,6 +1188,14 @@ pub fn think(
             _ => {}
         }
 
+        // A shooter holding high ground keeps it while it can see its mark.
+        if body.pos.y - player.pos.y > 1.2
+            && enemy.state != AiState::Execution
+            && shoots(enemy.species)
+            && arena.line_of_sight(body.center(), goal_middle)
+        {
+            wish = Vec3::ZERO;
+        }
         let body = &mut *body;
         body.velocity.x = wish.x * speed + enemy.knock.x;
         body.velocity.z = wish.z * speed + enemy.knock.z;

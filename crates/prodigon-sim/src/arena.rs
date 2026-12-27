@@ -508,6 +508,13 @@ impl Arena {
         Some((distance, best.1))
     }
 
+    /// How deep in water a body with its feet here stands.
+    pub fn water_depth(&self, at: Vec3) -> f32 {
+        self.tile(at)
+            .water
+            .map_or(0.0, |surface| (surface - at.y).max(0.0))
+    }
+
     /// Whether a point on the ground lies in a slag pool.
     pub fn in_slag(&self, at: Vec3) -> bool {
         self.pools.iter().any(|(centre, half)| {

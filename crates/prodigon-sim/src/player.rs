@@ -5,6 +5,7 @@ use bevy::prelude::*;
 
 use crate::world::Rules;
 use crate::{
+    tuning::water,
     arena::Arena,
     events::SimEvent,
     input::PlayerInput,
@@ -196,6 +197,14 @@ pub fn movement(
     } else {
         WALK
     };
+    let depth = arena.water_depth(player.pos);
+    let speed = if depth > water::SWIM {
+        speed * water::SWIM_PACE
+    } else if depth > water::WADE {
+        speed * water::WADE_PACE
+    } else {
+        speed
+    };
     player.rush = (player.rush - DT).max(0.0);
     let speed = if player.rush > 0.0 {
         speed * RUSH_PACE
@@ -243,7 +252,9 @@ pub fn movement(
     player.velocity.x = horizontal.x;
     player.velocity.z = horizontal.y;
 
-    if input.pressed(|b| b.jump) && player.grounded {
+    if depth > water::SWIM {
+        // Holding jump strokes upward; near the top a fresh press kicks out.
+    } else if input.pressed(|b| b.jump) && player.grounded {
         player.velocity.y = JUMP_SPEED;
         player.slide = 0.0;
         events.write(SimEvent::Jumped);
@@ -254,7 +265,20 @@ pub fn movement(
     }
     player.leapt &= !player.grounded;
     let weight = player.gravity * Rules::factor(player.rules.gravity);
-    player.velocity.y -= GRAVITY * weight * DT;
+    if depth > water::SWIM {
+        let top = depth < water::SWIM + 0.35;
+        player.velocity.y = if input.pressed(|b| b.jump) && top {
+            water::LEAP
+        } else if input.held.jump && !top {
+            water::STROKE
+        } else if input.held.jump {
+            player.velocity.y.max(0.0)
+        } else {
+            player.velocity.y.clamp(-water::SINK, water::LEAP) - 3.0 * DT
+        };
+    } else {
+        player.velocity.y -= GRAVITY * weight * DT;
+    }
     grapple(player, &arena, &input, &mut events);
 
     let falling = -player.velocity.y;
@@ -268,6 +292,10 @@ pub fn movement(
         DT,
     );
     player.grounded = moved.grounded;
+    if depth == 0.0 && falling > 2.0 && arena.water_depth(player.pos) > 0.0 {
+        let pos = player.pos;
+        events.write(SimEvent::Splash { pos });
+    }
     let pad = |p: &Vec3| p.xz().distance(player.pos.xz()) < 1.0 && (p.y - player.pos.y).abs() < 0.3;
     if moved.grounded && arena.pads.iter().any(pad) {
         player.velocity.y = PAD_SPEED;
@@ -275,7 +303,7 @@ pub fn movement(
         let pos = player.pos;
         events.write(SimEvent::PadThrew { pos });
     }
-    if moved.grounded && !was_grounded && falling > 6.0 {
+    if moved.grounded && !was_grounded && falling > 6.0 && depth == 0.0 {
         events.write(SimEvent::Landed { speed: falling });
     }
 }

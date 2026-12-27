@@ -79,6 +79,19 @@ pub mod barrel {
     pub const FUSE: f32 = 0.12;
 }
 
+pub mod water {
+    /// Depth at which it drags at the legs, and at which one has to swim.
+    pub const WADE: f32 = 0.3;
+    pub const SWIM: f32 = 1.3;
+    /// Share of speed kept while wading and while swimming.
+    pub const WADE_PACE: f32 = 0.72;
+    pub const SWIM_PACE: f32 = 0.55;
+    pub const SINK: f32 = 1.4;
+    pub const STROKE: f32 = 3.6;
+    /// Upward speed of a kick out from the surface.
+    pub const LEAP: f32 = 6.2;
+}
+
 pub mod slag {
     /// Damage per second of standing in a slag pool.
     pub const DPS: f32 = 16.0;

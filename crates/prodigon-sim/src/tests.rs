@@ -856,3 +856,101 @@ fn a_dash_and_a_relic_do_their_work() {
     let player = app.world().resource::<Player>();
     assert!(player.holds(Relic::Aegis));
 }
+
+/// Stairs are walked up, and deep water can be swum out of.
+#[test]
+fn stairs_are_climbed_and_pools_are_left() {
+    use crate::arena::{Arena, tiles::TILE, tiles::Tile};
+    use crate::input::PlayerInput;
+    use crate::mission::{Config, Objective};
+    use crate::player::Player;
+
+    let mut app = App::new();
+    app.add_plugins(SimPlugin);
+    let mut config = Config::new(4, Objective::Relight, 1);
+    config.region = crate::region::Region::Pumpworks;
+    crate::start_mission(app.world_mut(), config);
+    let arena = app.world().resource::<Arena>().clone();
+    let corner = arena.min - Vec2::splat(TILE);
+    let tiles: Vec<(Tile, Vec3)> = arena
+        .map
+        .iter()
+        .enumerate()
+        .flat_map(|(y, row)| {
+            row.iter().enumerate().map(move |(x, &tile)| {
+                let at = corner + (Vec2::new(x as f32, y as f32) + 0.5) * TILE;
+                (tile, Vec3::new(at.x, tile.floor, at.y))
+            })
+        })
+        .collect();
+    let walk = |app: &mut App, from: Vec3, to: Vec3, swim: bool| {
+        let mut player = app.world_mut().resource_mut::<Player>();
+        player.pos = from;
+        player.velocity = Vec3::ZERO;
+        for tick in 0..600 {
+            let pos = app.world().resource::<Player>().pos;
+            if (to - pos).with_y(0.0).length() < 0.4 {
+                break;
+            }
+            let dir = (to - pos).with_y(0.0).normalize();
+            let mut input = app.world_mut().resource_mut::<PlayerInput>();
+            input.yaw = (-dir.x).atan2(-dir.z);
+            input.movement = Vec2::Y;
+            input.held.jump = swim && tick % 30 < 20;
+            app.world_mut().run_schedule(SimTick);
+        }
+        app.world().resource::<Player>().pos
+    };
+
+    let &(tile, stair) = tiles
+        .iter()
+        .find(|(t, _)| t.stair.is_some())
+        .expect("a stair");
+    let (x, z) = tile.stair.expect("a stair");
+    let up = Vec3::new(f32::from(x), 0.0, f32::from(z)) * TILE;
+    let end = walk(&mut app, stair - up, stair + up, false);
+    assert!(end.y > stair.y + 0.5, "climbed only to {end}");
+
+    let depth = |(t, at): &(Tile, Vec3)| {
+        t.water
+            .filter(|_| t.solid.is_none() || t.top == t.floor)
+            .map_or(0.0, |s| s - at.y)
+    };
+    let &(_, deep) = tiles
+        .iter()
+        .max_by(|a, b| depth(a).total_cmp(&depth(b)))
+        .expect("water");
+    assert!(arena.water_depth(deep) > crate::tuning::water::SWIM);
+    // The way out, tile by tile, to the nearest dry floor.
+    let mut came = std::collections::HashMap::new();
+    let mut queue = std::collections::VecDeque::from([deep]);
+    let mut shore = None;
+    while let Some(here) = queue.pop_front() {
+        let tile = arena.tile(here);
+        if tile.water.is_none() {
+            shore = Some(here);
+            break;
+        }
+        for (x, z) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let next = here + Vec3::new(f32::from(x), 0.0, f32::from(z)) * TILE;
+            let there = arena.tile(next);
+            let next = next.with_y(there.floor);
+            let key = next.xz().as_ivec2();
+            if there.open() && tile.leads(&there, (x, z)) && !came.contains_key(&key) {
+                came.insert(key, here);
+                queue.push_back(next);
+            }
+        }
+    }
+    let mut path = vec![shore.expect("a shore")];
+    while let Some(&before) = came.get(&path[path.len() - 1].xz().as_ivec2())
+        && path[path.len() - 1].xz().distance(deep.xz()) > 0.5
+    {
+        path.push(before);
+    }
+    let mut end = deep;
+    for &next in path.iter().rev().skip(1) {
+        end = walk(&mut app, end, next, true);
+    }
+    assert_eq!(arena.water_depth(end), 0.0, "still in the water at {end}");
+}

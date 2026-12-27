@@ -247,7 +247,7 @@ fn around(arena: &Arena, post: Vec3, index: u32, reach: f32, height: f32) -> Vec
         .map(|share| post + out * reach * share)
         .find(|&at| arena.line_of_sight(post + Vec3::Y * 2.0, at + Vec3::Y * 2.0))
         .unwrap_or(post + out * 2.0);
-    at.with_y(arena.floor_at(at) + height)
+    at.with_y(arena.floor_at(at + Vec3::Y * 4.0) + height)
 }
 
 /// Calls helpers into the fight at the given spots.
