@@ -1,0 +1,165 @@
+{
+ "slug": "build-war-earth-overhaul",
+ "title": "Build the war for Earth overhaul",
+ "goal": "",
+ "status": "active",
+ "created": 1798350074.441855,
+ "source": "agent",
+ "next_id": 19,
+ "steps": [
+  {
+   "id": 1,
+   "text": "Quick fixes: lamp fixtures, base music, menu trim",
+   "state": "todo",
+   "draft": false,
+   "checks": {},
+   "result": null
+  },
+  {
+   "id": 2,
+   "text": "Unlimited saves and main menu; old progress becomes the first save",
+   "state": "todo",
+   "draft": false,
+   "checks": {},
+   "result": null
+  },
+  {
+   "id": 3,
+   "text": "New Bastion and slipgate travel",
+   "state": "todo",
+   "draft": false,
+   "checks": {},
+   "result": null
+  },
+  {
+   "id": 4,
+   "text": "Vanguards, playable intro, story beats table",
+   "state": "todo",
+   "draft": false,
+   "checks": {},
+   "result": null
+  },
+  {
+   "id": 5,
+   "text": "Monsters placed at load, waking, closets, infighting",
+   "state": "todo",
+   "draft": false,
+   "checks": {},
+   "result": null
+  },
+  {
+   "id": 6,
+   "text": "Open areas: new generator, bridges, lifts, air routing, first set pieces",
+   "state": "todo",
+   "draft": false,
+   "checks": {},
+   "result": null
+  },
+  {
+   "id": 7,
+   "text": "Situations, side objectives, survivors, relays, recall, Black Iron, living-machine scenery",
+   "state": "todo",
+   "draft": false,
+   "checks": {},
+   "result": null
+  },
+  {
+   "id": 8,
+   "text": "Body parts, shoving, traps, weapon and kill feel on existing content (Gnasher first, user tries it)",
+   "state": "todo",
+   "draft": false,
+   "checks": {},
+   "result": null
+  },
+  {
+   "id": 9,
+   "text": "Items: rarity, stats, six part slots, bench",
+   "state": "todo",
+   "draft": false,
+   "checks": {},
+   "result": null
+  },
+  {
+   "id": 10,
+   "text": "New weapons, melee and grenades",
+   "state": "todo",
+   "draft": false,
+   "checks": {},
+   "result": null
+  },
+  {
+   "id": 11,
+   "text": "Monsters: strains, flyers, passives, parasites, reactions",
+   "state": "todo",
+   "draft": false,
+   "checks": {},
+   "result": null
+  },
+  {
+   "id": 12,
+   "text": "World map: fronts, regions, names, global mutators",
+   "state": "todo",
+   "draft": false,
+   "checks": {},
+   "result": null
+  },
+  {
+   "id": 13,
+   "text": "Modular bosses",
+   "state": "todo",
+   "draft": false,
+   "checks": {},
+   "result": null
+  },
+  {
+   "id": 14,
+   "text": "World events, sieges, recruits, nemesis, wagers",
+   "state": "todo",
+   "draft": false,
+   "checks": {},
+   "result": null
+  },
+  {
+   "id": 15,
+   "text": "Six new Places",
+   "state": "todo",
+   "draft": false,
+   "checks": {},
+   "result": null
+  },
+  {
+   "id": 16,
+   "text": "Uniques, modules, relics, cursed gear, movement kit, daily war",
+   "state": "todo",
+   "draft": false,
+   "checks": {},
+   "result": null
+  },
+  {
+   "id": 17,
+   "text": "Story fronts, Heart, endless play",
+   "state": "todo",
+   "draft": false,
+   "checks": {},
+   "result": null
+  },
+  {
+   "id": 18,
+   "text": "Tuning, speed and docs",
+   "state": "todo",
+   "draft": false,
+   "checks": {},
+   "result": null
+  }
+ ],
+ "notes": [
+  {
+   "at": 1798350074.778007,
+   "text": "Approved design and build rules: /Users/jaidenallen/.claude/plans/we-need-to-plan-nifty-noodle.md. Read the matching section before each step. User plays after steps 2, 4, 7, 11 and 18, and approves Gnasher body parts in step 8 before other monsters. No code written yet."
+  }
+ ],
+ "log": [],
+ "touched": [],
+ "start_head": "77150172021a84147ad96af0bde836713df5a2d0",
+ "updated": 1798350079.659986
+}

@@ -2,7 +2,7 @@
 
 <!-- Rendered from task.json. Change it with `dotfiles ai task`, not by editing this file. -->
 
-Status: active · started 2026-12-26 14:02 · updated 2026-12-26 22:45
+Status: done · started 2026-12-26 14:02 · updated 2026-12-26 23:41
 
 ## Goal
 
@@ -31,12 +31,10 @@ I storngly suggest you look up thigns about game design and from other video gam
 5. [x] Enemies: species data, 8 new monsters, elite traits; user playtest
 6. [x] Places: props, 3 more regions, 36 rooms, remaining objectives, mutators, contracts
 7. [x] Remaining weapons, named weapons, bosses, the Pit, trophy hall, upgrades, music; user playtest
-8. [ ] Tuning: pacing, balance, performance, docs
 
 ## Handoff
 
-- Done: 7 of 8 steps.
-- Next: step 8, Tuning: pacing, balance, performance, docs
+- Done: 7 of 7 steps.
 - Files touched: `crates/prodigon/src/ui/stations.rs`, `crates/prodigon/src/render/props.rs`
 
 ## Log
