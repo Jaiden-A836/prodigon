@@ -2,7 +2,7 @@
 
 <!-- Rendered from task.json. Change it with `dotfiles ai task`, not by editing this file. -->
 
-Status: active · started 2026-12-26 14:02 · updated 2026-12-26 19:50
+Status: active · started 2026-12-26 14:02 · updated 2026-12-26 21:45
 
 ## Goal
 
@@ -57,3 +57,4 @@ I storngly suggest you look up thigns about game design and from other video gam
 - 2026-12-26 18:39 prompt: <task-notification> <task-id>bpe2ow4ea</task-id> <tool-use-id>toolu_01CH1EyCUpNY1wZqnMiKh1XA</tool-use-id> <output-file>/private/tmp/claude-
 - 2026-12-26 18:47 prompt: <task-notification> <task-id>bjuq81ydi</task-id> <tool-use-id>toolu_01Pvb7MfqA87gFJGFsk6jZki</tool-use-id> <output-file>/private/tmp/claude-
 - 2026-12-26 19:50 prompt: commit/push all changes
+- 2026-12-26 20:10 prompt: ok so now I want you to do this next: I want you to grealty upgrade the UI in the mission table: it should be more of a more of a cooler loo
