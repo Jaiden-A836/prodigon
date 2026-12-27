@@ -58,13 +58,24 @@ The health, plating and grenade readouts sit in bolted iron blocks.
 
 The rules behind health, plating and chains are in [combat](../game/combat.md).
 
+On a mission the HUD adds:
+
+| Readout | Shows |
+| --- | --- |
+| Corner tags | Stone plates holding the mission name, score and kills |
+| Compass | A turning brass band of headings, with the objective's mark and distance |
+| Map | The floor around the player, turned to the view; rooms stay dark until found, doors show as bars (red when locked) |
+| Notices | Short lines at top left, such as a weapon taken or a room sealing |
+
+Panels and buttons are riveted stone with a bronze rim.
+
 ## Screens
 
 ```text
 Main menu ──Play──> Intro (first time) ──> In game <──> Paused
      │                                        │            │
      └──Settings <────────────────────────────┼────────────┘
-                                         Game over ──> Retry or Main menu
+                                         Game over ──> Return to base or Main menu
 ```
 
 | Screen | Contents and keys |
