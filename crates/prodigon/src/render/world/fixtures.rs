@@ -630,7 +630,8 @@ pub fn animate(
         } else if arena.doors.get(lamp.0).is_some_and(|d| d.locked) {
             set(&material.0, 1.0, glow(palette::BLOOD, 0.9));
         } else {
-            set(&material.0, 0.3, glow(palette::COPPER, 0.15));
+            // Dark enough underneath to read as a lamp, not a blank grey box.
+            set(&material.0, 0.1, glow(palette::COPPER, 0.45));
         }
     }
     let Some(mission) = mission else { return };

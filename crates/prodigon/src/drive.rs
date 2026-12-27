@@ -90,6 +90,7 @@ fn key_code(name: &str) -> Option<KeyCode> {
         "Ctrl" => ControlLeft,
         "Escape" => Escape,
         "Enter" => Enter,
+        "Tab" => Tab,
         "1" => Digit1,
         "2" => Digit2,
         "3" => Digit3,

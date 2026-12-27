@@ -74,15 +74,14 @@ fn parts(gun: &Gun) -> String {
     all.join(" / ")
 }
 
-/// Name, grade and what it does, in three rows.
+/// Name, grade, parts and what it does, in four rows.
 fn describe(ui: &Ui, at: Pos2, gun: &Gun) {
     label(ui, at, 16.0, bench::tint(gun.rarity), gun.name());
     let grade = format!(
-        "{} {}  MARK {}  -  {}",
+        "{} {}  MARK {}",
         gun.rarity.name(),
         gun.frame.spec().name,
-        gun.mark,
-        parts(gun)
+        gun.mark
     );
     label(ui, at + Vec2::Y * 18.0, 13.0, palette::PARCHMENT, grade);
     let rule = match gun.twist {
@@ -93,7 +92,8 @@ fn describe(ui: &Ui, at: Pos2, gun: &Gun) {
             gun.frame.spec().secondary
         ),
     };
-    label(ui, at + Vec2::Y * 33.0, 13.0, palette::GOLD, rule);
+    label(ui, at + Vec2::Y * 33.0, 13.0, palette::PARCHMENT, parts(gun));
+    label(ui, at + Vec2::Y * 48.0, 13.0, palette::GOLD, rule);
 }
 
 /// The title and details shown for one mission on offer.
@@ -175,12 +175,12 @@ fn pages(ui: &mut Ui, at: Pos2, count: usize, view: &mut View, sounds: &mut UiSo
 fn armory(ui: &mut Ui, at: Pos2, profile: &mut Profile, view: &mut View, sounds: &mut UiSounds) {
     label(ui, at, 14.0, palette::SULFUR, "CARRIED");
     for slot in 0..CARRIED {
-        let top = at + Vec2::Y * (32.0 + slot as f32 * 92.0);
+        let top = at + Vec2::Y * (32.0 + slot as f32 * 108.0);
         label(ui, top, 13.0, palette::SLATE, format!("SLOT {}", slot + 2));
         match profile.loadout[slot] {
             Some(gun) => {
                 describe(ui, top + Vec2::Y * 18.0, &gun);
-                let under = top + Vec2::Y * 62.0;
+                let under = top + Vec2::Y * 80.0;
                 if button(ui, under, Vec2::new(100.0, 22.0), "HANG UP", false, sounds) {
                     profile.unequip(slot);
                 }
@@ -482,8 +482,9 @@ fn range(ui: &mut Ui, at: Pos2, profile: &Profile, commands: &mut Commands, soun
         label(ui, at, 13.0, palette::PARCHMENT, "NOTHING YET");
     }
     for (i, &species) in profile.slain.iter().enumerate() {
-        let top = at + Vec2::new((i % 4) as f32 * 222.0, 28.0 + (i / 4) as f32 * 46.0);
-        let size = Vec2::new(212.0, 36.0);
+        // Six across, so that every kind fits on the plate at once.
+        let top = at + Vec2::new((i % 6) as f32 * 148.0, 28.0 + (i / 6) as f32 * 38.0);
+        let size = Vec2::new(142.0, 32.0);
         if button(ui, top, size, species.spec().name, false, sounds) {
             commands.queue(move |world: &mut World| {
                 let spot = Station::Range.pos() + Vec3::new(2.0, 0.0, -14.0);
@@ -534,10 +535,10 @@ fn trophies(ui: &Ui, at: Pos2, profile: &Profile) {
             line,
         );
     }
-    let right = at + Vec2::X * 450.0;
+    let right = at + Vec2::X * 340.0;
     label(ui, right, 14.0, palette::SULFUR, "MONSTERS SLAIN");
     for (i, species) in profile.slain.iter().enumerate() {
-        let top = right + Vec2::new((i % 2) as f32 * 220.0, 30.0 + (i / 2) as f32 * 26.0);
+        let top = right + Vec2::new((i % 3) as f32 * 180.0, 30.0 + (i / 3) as f32 * 22.0);
         let tint = if species.is_boss() {
             palette::SULFUR
         } else {

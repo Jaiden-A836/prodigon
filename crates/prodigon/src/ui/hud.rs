@@ -159,9 +159,12 @@ fn hud(
         reticle(painter, full.center(), &player.arsenal);
         hit_marks(painter, full.center(), &feel);
         if let Some((who, words, _)) = campaign.radio.filter(|_| base.is_none()) {
+            // Spoken lines are set in capitals, the same as the captions.
+            let words = words.to_uppercase();
             for (line, y, size, colour) in [
-                (who.name(), 132.0, 14.0, palette::SULFUR),
-                (words, 154.0, 17.0, palette::BONE),
+                // Below the list of optional work, which ends near 150.
+                (who.name(), 172.0, 14.0, palette::SULFUR),
+                (words.as_str(), 194.0, 17.0, palette::BONE),
             ] {
                 widgets::text(
                     painter,
@@ -986,7 +989,8 @@ fn telemetry(
         )
     }));
     let block = Rect::from_min_size(
-        Pos2::new(full.right() - 376.0, full.top() + 76.0),
+        // The left side, under the notices: the map has the right.
+        Pos2::new(full.left() + 24.0, full.top() + 200.0),
         Vec2::new(352.0, 24.0 + lines.len() as f32 * 18.0),
     );
     widgets::panel(painter, block, 0.8);
