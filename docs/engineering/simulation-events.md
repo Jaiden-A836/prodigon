@@ -62,8 +62,6 @@ start in the same frame.
 
 | Event | Payload | Sent when | Consumers |
 | --- | --- | --- | --- |
-| `Chain` | `length` | A kill extends the chain to two or more | audio, fx |
-| `OverdriveStarted` | none | The chain reaches the overdrive length | audio, fx |
 | `GateOpened` | `wave` | The next wave is released | audio |
 | `SectorCleared` | none | No enemy is alive or waiting | audio |
 | `SectorStarted` | `sector` | The terminal moves the run on | audio, fx, actors, hud |
@@ -81,7 +79,8 @@ start in the same frame.
 | `RoomSealed`, `RoomCleared` | none | A lockdown starts and ends |
 | `ObjectiveStep`, `ObjectiveComplete` | none | The objective moves on |
 | `Extracted` | none | The player leaves by the lift |
-| `PickedUp` | none | A weapon or cache is taken |
+| `KeyTaken` | none | The key to the locked way is picked up | audio, UI |
+| `ScrapFound` | `amount` | A cache or locker is broken open |
 | `PropWorked` | `kind`, `pos` | A prop goes off or is used |
 | `StationUsed` | station | A base station is opened |
 
