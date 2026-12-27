@@ -68,6 +68,23 @@ start in the same frame.
 | `SectorCleared` | none | No enemy is alive or waiting | audio |
 | `SectorStarted` | `sector` | The terminal moves the run on | audio, fx, actors, hud |
 
+## Missions
+
+| Event | Payload | Sent when |
+| --- | --- | --- |
+| `Fired` | `frame` | A weapon fires |
+| `Arc` | endpoints | Lightning jumps |
+| `Hooked` | `from` | A tether catches the player |
+| `Raised` | `pos` | A corpse gets up |
+| `CorpseGibbed` | `pos`, `species` | A lying body is burst |
+| `DoorMoved`, `DoorStopped` | `pos` | A door starts sliding, or comes to rest |
+| `RoomSealed`, `RoomCleared` | none | A lockdown starts and ends |
+| `ObjectiveStep`, `ObjectiveComplete` | none | The objective moves on |
+| `Extracted` | none | The player leaves by the lift |
+| `PickedUp` | none | A weapon or cache is taken |
+| `PropWorked` | `kind`, `pos` | A prop goes off or is used |
+| `StationUsed` | station | A base station is opened |
+
 ## Adding an event
 
 Add the variant in `events.rs`, write it from a system with
