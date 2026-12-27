@@ -35,10 +35,20 @@ pub enum Tex {
     Stone,
     /// Molten slag.
     Slag,
+    /// Brick overgrown with slime.
+    Moss,
+    /// Iron plate under rime.
+    Frost,
+    /// Great blocks of dark dressed stone.
+    Ashlar,
+    /// Water with current running through it.
+    Water,
+    /// Something thick and unwholesome.
+    Murk,
 }
 
 impl Tex {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 16] = [
         Self::Flat,
         Self::Concrete,
         Self::Plate,
@@ -50,6 +60,11 @@ impl Tex {
         Self::Grime,
         Self::Stone,
         Self::Slag,
+        Self::Moss,
+        Self::Frost,
+        Self::Ashlar,
+        Self::Water,
+        Self::Murk,
     ];
 }
 
@@ -257,6 +272,68 @@ fn texel(tex: Tex, x: u32, y: u32, n: f32, m: f32) -> Rgb {
                 [235, 225, 150]
             } else {
                 [46, 44, 26]
+            }
+        }
+        Tex::Moss => {
+            let (block, u, v) = masonry(x, y, 16, 8);
+            let tone = 0.7 + hash(block, 7) * 0.5;
+            let brick = shade([104, 72, 54], base * tone);
+            let slime = mix(brick, [58, 84, 40], (n + m + 0.25) * 1.6);
+            if u == 0 || v == 0 {
+                shade([40, 44, 30], base)
+            } else if v == 1 {
+                shade(slime, 1.25)
+            } else {
+                slime
+            }
+        }
+        Tex::Frost => {
+            let bevel = match edge(32) {
+                0 => 0.5,
+                1 => 1.25,
+                _ => 1.0,
+            };
+            let iron = shade([86, 96, 104], base * bevel);
+            let rime = ((m * 2.2 + 0.2) + (y as f32 / SIZE as f32 - 0.5) * 0.5).clamp(0.0, 1.0);
+            if rivet(32, 4) {
+                [160, 172, 180]
+            } else {
+                mix(iron, shade([176, 190, 196], 1.0 + speck), rime)
+            }
+        }
+        Tex::Ashlar => {
+            let (block, u, v) = masonry(x, y, 64, 32);
+            let tone = 0.72 + hash(block, 13) * 0.4;
+            let color = shade([70, 62, 68], base * tone);
+            let crack = (n * 11.0 - m * 6.0).sin().abs() < 0.06;
+            if u <= 1 || v <= 1 {
+                shade([26, 22, 26], base)
+            } else if v <= 4 {
+                shade(color, 1.3)
+            } else if v >= 29 || crack {
+                shade(color, 0.6)
+            } else {
+                color
+            }
+        }
+        Tex::Water => {
+            let ripple = (n * 8.0 + m * 6.0 + y as f32 * 0.2).sin();
+            if ripple.abs() < 0.07 {
+                [178, 220, 226]
+            } else if ripple > 0.5 {
+                shade([44, 92, 96], 1.0 + speck)
+            } else {
+                shade([22, 56, 66], base)
+            }
+        }
+        Tex::Murk => {
+            let swirl = (n * 6.0 - m * 10.0).sin().abs();
+            if swirl < 0.12 {
+                [150, 188, 72]
+            } else if swirl < 0.4 {
+                shade([72, 88, 34], 1.0 + speck)
+            } else {
+                shade([28, 26, 30], base)
             }
         }
         Tex::Slag => {

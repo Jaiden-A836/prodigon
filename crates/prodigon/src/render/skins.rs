@@ -2,7 +2,9 @@
 
 use noise::{Fbm, MultiFractal, NoiseFn, Perlin};
 
-use super::monsters::{Kind, tile};
+use prodigon_sim::enemy::Species;
+
+use super::monsters::tile;
 
 /// Side of a skin atlas in pixels: four by four cells.
 pub const SIZE: u32 = 128;
@@ -21,41 +23,154 @@ struct Coat {
     eye: Rgb,
 }
 
-/// The colours of one kind of monster.
-fn coat(kind: Kind) -> Coat {
-    match kind {
-        Kind::Gnasher => Coat {
-            hide: [134, 72, 50],
-            belly: [166, 112, 84],
-            plate: [96, 88, 80],
-            leather: [78, 48, 32],
-            trim: [120, 68, 36],
-            eye: [255, 214, 64],
-        },
-        Kind::Retcher => Coat {
-            hide: [112, 104, 52],
-            belly: [146, 134, 74],
-            plate: [96, 88, 70],
-            leather: [70, 60, 34],
-            trim: [110, 90, 40],
-            eye: [214, 255, 80],
-        },
-        Kind::Warden => Coat {
-            hide: [120, 96, 84],
-            belly: [140, 116, 100],
-            plate: [98, 108, 114],
-            leather: [86, 60, 40],
-            trim: [142, 80, 40],
-            eye: [255, 62, 30],
-        },
-        Kind::Hulk => Coat {
-            hide: [176, 156, 138],
-            belly: [188, 164, 146],
-            plate: [112, 92, 76],
-            leather: [120, 96, 84],
-            trim: [132, 76, 42],
-            eye: [255, 150, 40],
-        },
+/// The colours of one species.
+fn coat(species: Species) -> Coat {
+    use Species as S;
+    let of = |hide, belly, plate, leather, trim, eye| Coat {
+        hide,
+        belly,
+        plate,
+        leather,
+        trim,
+        eye,
+    };
+    match species {
+        S::Gnasher => of(
+            [134, 72, 50],
+            [166, 112, 84],
+            [96, 88, 80],
+            [78, 48, 32],
+            [120, 68, 36],
+            [255, 214, 64],
+        ),
+        S::Retcher => of(
+            [112, 104, 52],
+            [146, 134, 74],
+            [96, 88, 70],
+            [70, 60, 34],
+            [110, 90, 40],
+            [214, 255, 80],
+        ),
+        S::Warden => of(
+            [120, 96, 84],
+            [140, 116, 100],
+            [98, 108, 114],
+            [86, 60, 40],
+            [142, 80, 40],
+            [255, 62, 30],
+        ),
+        S::Hulk => of(
+            [176, 156, 138],
+            [188, 164, 146],
+            [112, 92, 76],
+            [120, 96, 84],
+            [132, 76, 42],
+            [255, 150, 40],
+        ),
+        S::Skitter => of(
+            [74, 52, 40],
+            [110, 76, 56],
+            [64, 56, 50],
+            [50, 36, 26],
+            [96, 52, 28],
+            [255, 90, 40],
+        ),
+        S::Bloater => of(
+            [140, 110, 60],
+            [180, 150, 90],
+            [90, 80, 60],
+            [80, 60, 34],
+            [120, 90, 40],
+            [255, 170, 40],
+        ),
+        S::Creeper => of(
+            [150, 140, 126],
+            [170, 158, 140],
+            [80, 76, 72],
+            [90, 80, 68],
+            [110, 80, 56],
+            [255, 62, 30],
+        ),
+        S::Shrike => of(
+            [90, 62, 66],
+            [130, 96, 90],
+            [84, 70, 70],
+            [96, 56, 50],
+            [120, 60, 40],
+            [255, 214, 64],
+        ),
+        S::Tether => of(
+            [110, 70, 62],
+            [132, 90, 76],
+            [120, 74, 52],
+            [60, 40, 34],
+            [164, 96, 44],
+            [255, 150, 40],
+        ),
+        S::Sightline => of(
+            [96, 92, 82],
+            [116, 108, 96],
+            [70, 78, 70],
+            [54, 50, 40],
+            [100, 84, 52],
+            [255, 40, 30],
+        ),
+        S::Bulwark => of(
+            [150, 120, 104],
+            [170, 142, 124],
+            [104, 100, 96],
+            [100, 72, 56],
+            [150, 96, 48],
+            [255, 214, 64],
+        ),
+        S::Stitcher => of(
+            [160, 150, 120],
+            [180, 168, 140],
+            [86, 70, 80],
+            [70, 40, 44],
+            [110, 46, 40],
+            [190, 255, 90],
+        ),
+        S::Nest => of(
+            [120, 60, 48],
+            [160, 88, 68],
+            [90, 70, 56],
+            [80, 40, 30],
+            [110, 60, 36],
+            [255, 190, 60],
+        ),
+        S::FurnaceTitan => of(
+            [80, 62, 54],
+            [120, 84, 60],
+            [86, 66, 52],
+            [60, 40, 30],
+            [180, 92, 34],
+            [255, 200, 70],
+        ),
+        S::DrownedEngine => of(
+            [86, 106, 92],
+            [110, 128, 108],
+            [96, 112, 104],
+            [60, 70, 56],
+            [130, 110, 56],
+            [180, 255, 160],
+        ),
+        S::MotherStitch => of(
+            [168, 128, 116],
+            [190, 150, 132],
+            [100, 80, 80],
+            [96, 46, 40],
+            [130, 40, 34],
+            [255, 80, 50],
+        ),
+        S::Bellkeeper => of(
+            [96, 92, 104],
+            [120, 112, 120],
+            [70, 68, 78],
+            [50, 42, 46],
+            [176, 130, 56],
+            [255, 244, 190],
+        ),
     }
 }
 
@@ -212,12 +327,12 @@ fn texel(coat: &Coat, cell: u8, x: u32, y: u32, n: f32, m: f32) -> Rgb {
 }
 
 /// The RGBA pixels of a monster's atlas.
-pub fn paint(kind: Kind) -> Vec<u8> {
-    let coat = coat(kind);
-    let grain = Fbm::<Perlin>::new(11 + kind as u32)
+pub fn paint(species: Species) -> Vec<u8> {
+    let coat = coat(species);
+    let grain = Fbm::<Perlin>::new(11 + species as u32)
         .set_frequency(0.13)
         .set_octaves(4);
-    let blotch = Fbm::<Perlin>::new(53 + kind as u32)
+    let blotch = Fbm::<Perlin>::new(53 + species as u32)
         .set_frequency(0.07)
         .set_octaves(3);
     (0..SIZE * SIZE)

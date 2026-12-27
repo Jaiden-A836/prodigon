@@ -6,6 +6,8 @@ use fundsp::prelude32::{
     AudioUnit, bandpass_hz, highpass_hz, lowpass_hz, resonator_hz, reverb_stereo,
 };
 
+use prodigon_sim::weapons::Frame;
+
 use crate::render::monsters::Kind;
 
 /// Samples per second of every sound.
@@ -14,9 +16,8 @@ pub const RATE: u32 = 32_000;
 /// Every sound effect in the game.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Sfx {
-    Riveter,
-    Boiler,
-    Lance,
+    /// A weapon going off.
+    Gun(Frame),
     /// A round meeting flesh.
     Hit,
     /// The thud that confirms a kill.
@@ -65,6 +66,8 @@ pub enum Sfx {
     Rise,
     Clear,
     Gate,
+    /// Stone and iron grinding, as a door moves.
+    Door,
 }
 
 impl Sfx {
@@ -72,11 +75,12 @@ impl Sfx {
     pub fn all() -> Vec<Self> {
         use Sfx::*;
         let mut all = vec![
-            Riveter, Boiler, Lance, Hit, Kill, Gib, Ricochet, PlatingHit, HealthHit, Death,
-            Heartbeat, RegenStart, Chime, Heal, Burst, Chain, Overdrive, Swing, Bash, Throw,
-            Bounce, Explosion, Shove, Bite, Spit, Cannon, Slash, Slam, Teleport, Step, Land, Slide,
-            Jump, Click, Hover, Impact, Clunk, Alarm, Hiss, Breath, Groan, Drip, Rise, Clear, Gate,
+            Hit, Kill, Gib, Ricochet, PlatingHit, HealthHit, Death, Heartbeat, RegenStart, Chime,
+            Heal, Burst, Chain, Overdrive, Swing, Bash, Throw, Bounce, Explosion, Shove, Bite,
+            Spit, Cannon, Slash, Slam, Teleport, Step, Land, Slide, Jump, Click, Hover, Impact,
+            Clunk, Alarm, Hiss, Breath, Groan, Drip, Rise, Clear, Gate, Door,
         ];
+        all.extend(Frame::ALL.iter().map(|&frame| Gun(frame)));
         for kind in Kind::ALL {
             all.extend([Sight(kind), Windup(kind), Pain(kind), Die(kind)]);
         }
@@ -87,8 +91,8 @@ impl Sfx {
     pub fn takes(self) -> u64 {
         use Sfx::*;
         match self {
-            Riveter | Hit | Step => 5,
-            Boiler | Ricochet | Gib | PlatingHit | HealthHit | Explosion | Pain(_) | Die(_) => 3,
+            Gun(Frame::Riveter | Frame::Furnace | Frame::ArcCoil) | Hit | Step => 5,
+            Gun(_) | Ricochet | Gib | PlatingHit | HealthHit | Explosion | Pain(_) | Die(_) => 3,
             Sight(_) | Windup(_) | Drip => 2,
             _ => 1,
         }
@@ -378,7 +382,7 @@ pub fn render(sfx: Sfx, take: u64) -> Vec<f32> {
     let vary = n.between(0.92, 1.09);
     let mut out = Vec::new();
     let (peak, room) = match sfx {
-        Sfx::Riveter => {
+        Sfx::Gun(Frame::Riveter) => {
             layer(&mut out, &burst(n, 0.05, 90.0, 7000.0), 0.0, 0.9);
             layer(
                 &mut out,
@@ -391,7 +395,7 @@ pub fn render(sfx: Sfx, take: u64) -> Vec<f32> {
             out = drive(out, 1.9);
             (0.62, Some((6.0, 0.35, 0.22)))
         }
-        Sfx::Boiler => {
+        Sfx::Gun(Frame::Boiler) => {
             layer(&mut out, &burst(n, 0.4, 15.0, 5200.0 * vary), 0.0, 1.0);
             layer(
                 &mut out,
@@ -411,7 +415,7 @@ pub fn render(sfx: Sfx, take: u64) -> Vec<f32> {
             layer(&mut out, &clang(n, 0.12, 390.0, 35.0), 0.52, 0.35);
             (0.95, Some((9.0, 0.8, 0.3)))
         }
-        Sfx::Lance => {
+        Sfx::Gun(Frame::Lance) => {
             let mut zap = Phase::default();
             let mut modulator = Phase::default();
             let arc = tone(0.55, |t| {
@@ -429,6 +433,165 @@ pub fn render(sfx: Sfx, take: u64) -> Vec<f32> {
             out = drive(out, 2.2);
             layer(&mut out, &clang(n, 0.8, 660.0, 6.0), 0.02, 0.25);
             (0.9, Some((14.0, 1.4, 0.4)))
+        }
+        Sfx::Gun(Frame::Stub) => {
+            layer(&mut out, &burst(n, 0.14, 40.0, 6000.0 * vary), 0.0, 1.0);
+            layer(
+                &mut out,
+                &thump(0.3, 200.0 * vary, 48.0, 30.0, 14.0),
+                0.0,
+                1.3,
+            );
+            layer(&mut out, &clang(n, 0.2, 700.0 * vary, 30.0), 0.02, 0.25);
+            out = drive(out, 2.0);
+            (0.75, Some((8.0, 0.6, 0.25)))
+        }
+        Sfx::Gun(Frame::Spiker) => {
+            layer(
+                &mut out,
+                &high(burst(n, 0.07, 60.0, 9000.0), 1500.0),
+                0.0,
+                0.8,
+            );
+            layer(
+                &mut out,
+                &thump(0.14, 320.0 * vary, 90.0, 60.0, 30.0),
+                0.0,
+                0.8,
+            );
+            layer(&mut out, &clang(n, 0.3, 1350.0 * vary, 18.0), 0.0, 0.5);
+            (0.62, Some((6.0, 0.4, 0.2)))
+        }
+        Sfx::Gun(Frame::Mortar) => {
+            layer(
+                &mut out,
+                &thump(0.45, 130.0 * vary, 40.0, 18.0, 9.0),
+                0.0,
+                1.5,
+            );
+            layer(&mut out, &splat(n, 0.25), 0.02, 0.6);
+            layer(&mut out, &clang(n, 0.2, 260.0 * vary, 22.0), 0.0, 0.35);
+            out = drive(out, 1.8);
+            (0.85, Some((8.0, 0.6, 0.25)))
+        }
+        Sfx::Gun(Frame::Ripsaw) => {
+            let mut whine = Phase::default();
+            let spin = tone(0.5, |t| {
+                let teeth = 0.6 + 0.4 * (t * 260.0 * TAU).sin();
+                whine.saw((300.0 + 900.0 * (t * 6.0).min(1.0)) * vary) * teeth * env(t, 0.02, 5.0)
+            });
+            layer(&mut out, &band(spin, 1600.0, 1.5), 0.0, 1.0);
+            layer(&mut out, &thump(0.2, 180.0, 60.0, 30.0, 20.0), 0.0, 0.9);
+            layer(&mut out, &clang(n, 0.3, 1100.0 * vary, 20.0), 0.0, 0.25);
+            (0.7, Some((7.0, 0.5, 0.2)))
+        }
+        Sfx::Gun(Frame::ArcCoil) => {
+            let mut hum = Phase::default();
+            let crackle = tone(0.18, |t| {
+                let spit = if n.next() > 0.72 { n.next() } else { 0.0 };
+                (spit + hum.square(110.0 * vary) * 0.35) * env(t, 0.002, 14.0)
+            });
+            layer(&mut out, &high(crackle, 500.0), 0.0, 1.0);
+            layer(&mut out, &thump(0.1, 400.0, 110.0, 50.0, 30.0), 0.0, 0.6);
+            (0.5, Some((5.0, 0.3, 0.15)))
+        }
+        Sfx::Gun(Frame::Harpoon) => {
+            layer(&mut out, &burst(n, 0.12, 45.0, 4000.0), 0.0, 0.9);
+            layer(
+                &mut out,
+                &thump(0.3, 160.0 * vary, 45.0, 25.0, 14.0),
+                0.0,
+                1.3,
+            );
+            // The cable paying out.
+            let mut ratchet = Phase::default();
+            let cable = tone(0.4, |t| {
+                let tick = if ratchet.saw(55.0) > 0.6 {
+                    n.next()
+                } else {
+                    0.0
+                };
+                tick * env(t, 0.01, 5.0)
+            });
+            layer(&mut out, &band(cable, 2400.0, 2.0), 0.06, 0.6);
+            (0.75, Some((8.0, 0.6, 0.2)))
+        }
+        Sfx::Gun(Frame::Ram) => {
+            layer(
+                &mut out,
+                &high(burst(n, 0.3, 14.0, 8000.0), 900.0),
+                0.0,
+                0.5,
+            );
+            layer(
+                &mut out,
+                &thump(0.4, 140.0 * vary, 32.0, 20.0, 10.0),
+                0.08,
+                1.7,
+            );
+            layer(&mut out, &clang(n, 0.35, 190.0 * vary, 16.0), 0.09, 0.7);
+            out = drive(out, 2.4);
+            (0.9, Some((8.0, 0.6, 0.25)))
+        }
+        Sfx::Gun(Frame::Furnace) => {
+            let roar = tone(0.22, |t| n.next() * env(t, 0.03, 10.0));
+            layer(&mut out, &low(roar, 900.0 * vary), 0.0, 1.0);
+            layer(
+                &mut out,
+                &thump(0.16, 90.0 * vary, 55.0, 20.0, 18.0),
+                0.0,
+                0.5,
+            );
+            (0.45, Some((5.0, 0.3, 0.12)))
+        }
+        Sfx::Gun(Frame::Lodestone) => {
+            let mut hum = Phase::default();
+            let pull = tone(0.3, |t| {
+                hum.square((70.0 + 600.0 * t) * vary) * env(t, 0.01, 10.0)
+            });
+            layer(&mut out, &low(pull, 1800.0), 0.0, 0.7);
+            layer(&mut out, &clang(n, 0.25, 430.0 * vary, 22.0), 0.05, 0.8);
+            layer(&mut out, &thump(0.2, 210.0, 60.0, 30.0, 20.0), 0.05, 1.0);
+            (0.7, Some((7.0, 0.5, 0.2)))
+        }
+        Sfx::Gun(Frame::Limpet) => {
+            layer(
+                &mut out,
+                &thump(0.18, 260.0 * vary, 80.0, 40.0, 24.0),
+                0.0,
+                1.1,
+            );
+            layer(&mut out, &splat(n, 0.1), 0.01, 0.35);
+            layer(&mut out, &clang(n, 0.08, 1700.0 * vary, 60.0), 0.09, 0.3);
+            (0.6, Some((6.0, 0.4, 0.2)))
+        }
+        Sfx::Gun(Frame::Toll) => {
+            layer(&mut out, &thump(0.6, 120.0, 45.0, 12.0, 6.0), 0.0, 1.4);
+            layer(&mut out, &clang(n, 2.2, 196.0 * vary, 1.8), 0.0, 1.0);
+            layer(&mut out, &clang(n, 1.8, 233.0 * vary, 2.4), 0.005, 0.5);
+            out = drive(out, 1.5);
+            (0.95, Some((18.0, 2.4, 0.45)))
+        }
+        Sfx::Gun(Frame::Choir) => {
+            let mut low_voice = Phase::default();
+            let mut high_voice = Phase::default();
+            let wail = tone(0.6, |t| {
+                let bend = 1.0 + 0.12 * (t * 9.0 * TAU).sin();
+                (low_voice.saw(210.0 * vary * bend) + high_voice.saw(317.0 * vary * bend))
+                    * 0.5
+                    * env(t, 0.05, 5.0)
+            });
+            layer(&mut out, &band(wail, 900.0, 1.4), 0.0, 1.0);
+            layer(&mut out, &clang(n, 0.2, 800.0, 30.0), 0.0, 0.3);
+            (0.6, Some((12.0, 1.4, 0.4)))
+        }
+        Sfx::Gun(Frame::Crucible) => {
+            let roar = tone(1.2, |t| n.next() * env(t, 0.05, 2.6));
+            layer(&mut out, &low(roar, 700.0), 0.0, 1.0);
+            layer(&mut out, &thump(1.0, 110.0, 28.0, 7.0, 3.5), 0.0, 1.8);
+            layer(&mut out, &clang(n, 1.2, 150.0, 3.0), 0.02, 0.5);
+            out = drive(out, 2.8);
+            (1.0, Some((18.0, 2.2, 0.4)))
         }
         Sfx::Hit => {
             layer(&mut out, &splat(n, 0.13), 0.0, 1.0);
@@ -769,6 +932,15 @@ pub fn render(sfx: Sfx, take: u64) -> Vec<f32> {
                 layer(&mut out, &low(horn, 1500.0), i as f32 * 0.14, 0.6);
             }
             (0.5, Some((18.0, 2.0, 0.45)))
+        }
+        Sfx::Door => {
+            // A latch, then a slow grind under a straining motor.
+            layer(&mut out, &clang(n, 0.12, 150.0, 30.0), 0.0, 0.7);
+            let mut motor = Phase::default();
+            let drive = tone(0.75, |t| motor.saw(38.0 + t * 10.0) * env(t, 0.05, 1.8));
+            layer(&mut out, &low(drive, 300.0), 0.04, 0.9);
+            layer(&mut out, &low(burst(n, 0.75, 2.5, 900.0), 700.0), 0.04, 0.8);
+            (0.6, Some((10.0, 0.9, 0.3)))
         }
         Sfx::Gate => {
             layer(&mut out, &clang(n, 1.2, 82.0, 3.5), 0.0, 1.0);

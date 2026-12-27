@@ -1,13 +1,14 @@
 //! The held weapon, a child of the camera: recoil, pumping, sway and flash.
 
 use bevy::prelude::*;
-use prodigon_sim::{events::SimEvent, player::Player, weapons::Weapon};
+use prodigon_sim::{
+    events::SimEvent,
+    player::Player,
+    weapons::{Frame, Gun, SLOTS},
+};
 
 use super::{
-    CameraSet, RetroMaterial, RetroParams, WorldCamera,
-    guns::{self, Gun},
-    model::Pose,
-    textures::image,
+    CameraSet, RetroMaterial, RetroParams, WorldCamera, guns, model::Pose, textures::image,
     viewing_run,
 };
 use crate::{
@@ -24,12 +25,22 @@ const FLASH: f32 = 0.07;
 #[derive(Component)]
 struct Hand;
 
+/// The model of the weapon in one slot.
 #[derive(Component)]
-struct Held(Weapon);
+struct Held(usize);
 
 /// The part of a weapon that recoils or pumps.
 #[derive(Component)]
-struct Action(Weapon);
+struct Action(Frame);
+
+/// What the models are drawn with, and which guns they were built from.
+#[derive(Resource)]
+struct Rigs {
+    hand: Entity,
+    atlas: Handle<RetroMaterial>,
+    flash: Handle<Mesh>,
+    built: [Option<Gun>; SLOTS],
+}
 
 #[derive(Component)]
 struct Flash(Vec3);
@@ -69,55 +80,91 @@ fn build(
         ))
         .id();
     let rest = Pose::default();
-    let light = Vec3::splat(1.6);
     let flash = meshes.add(guns::flash().mesh(&rest, Vec3::ONE));
-    for Gun {
-        weapon,
-        body,
-        moving,
-        muzzle,
-    } in guns::guns()
-    {
-        let held = commands
+    commands.insert_resource(Rigs {
+        hand,
+        atlas,
+        flash,
+        built: [None; SLOTS],
+    });
+}
+
+/// Rebuilds the models whenever what is carried changes.
+fn arm(
+    mut commands: Commands,
+    player: Res<Player>,
+    mut rigs: ResMut<Rigs>,
+    held: Query<(Entity, &Held)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    let carried = player.arsenal.guns;
+    if rigs.built == carried {
+        return;
+    }
+    let rest = Pose::default();
+    let light = Vec3::splat(1.6);
+    for (slot, gun) in carried.into_iter().enumerate() {
+        if rigs.built[slot] == gun {
+            continue;
+        }
+        for (entity, _) in held.iter().filter(|(_, h)| h.0 == slot) {
+            commands.entity(entity).despawn();
+        }
+        let Some(gun) = gun else { continue };
+        let guns::Rig {
+            frame,
+            body,
+            moving,
+            muzzle,
+        } = guns::model(gun);
+        let model = commands
             .spawn((
-                Held(weapon),
+                Held(slot),
                 Transform::default(),
                 Visibility::Hidden,
-                ChildOf(hand),
+                ChildOf(rigs.hand),
             ))
             .id();
         commands.spawn((
             Mesh3d(meshes.add(body.mesh(&rest, light))),
-            MeshMaterial3d(atlas.clone()),
-            ChildOf(held),
+            MeshMaterial3d(rigs.atlas.clone()),
+            ChildOf(model),
         ));
         commands.spawn((
-            Action(weapon),
+            Action(frame),
             Mesh3d(meshes.add(moving.mesh(&rest, light))),
-            MeshMaterial3d(atlas.clone()),
-            ChildOf(held),
+            MeshMaterial3d(rigs.atlas.clone()),
+            ChildOf(model),
         ));
         commands.spawn((
             Flash(muzzle),
-            Mesh3d(flash.clone()),
-            MeshMaterial3d(atlas.clone()),
+            Mesh3d(rigs.flash.clone()),
+            MeshMaterial3d(rigs.atlas.clone()),
             Transform::from_translation(muzzle),
             Visibility::Hidden,
-            ChildOf(held),
+            ChildOf(model),
         ));
     }
+    rigs.built = carried;
 }
 
 /// How far the moving part has travelled back a time after a shot.
-fn stroke(weapon: Weapon, since: f32) -> f32 {
+fn stroke(frame: Frame, since: f32) -> f32 {
     let arc = |from: f32, to: f32| {
         let u = ((since - from) / (to - from)).clamp(0.0, 1.0);
         (u * std::f32::consts::PI).sin()
     };
-    match weapon {
-        Weapon::Riveter => 0.07 * arc(0.0, 0.1),
-        Weapon::Boiler => 0.13 * arc(0.3, 0.68),
-        Weapon::Lance => 0.09 * arc(0.0, 0.9),
+    match frame {
+        Frame::Riveter | Frame::Spiker => 0.07 * arc(0.0, 0.1),
+        Frame::Boiler => 0.13 * arc(0.3, 0.68),
+        Frame::Lance => 0.09 * arc(0.0, 0.9),
+        Frame::Stub => 0.05 * arc(0.0, 0.2),
+        Frame::Ram => -0.22 * arc(0.0, 0.35),
+        Frame::Harpoon => 0.2 * arc(0.0, 0.8),
+        Frame::Toll => 0.06 * arc(0.0, 0.5),
+        Frame::Mortar | Frame::Limpet | Frame::Choir => 0.06 * arc(0.0, 0.4),
+        Frame::Ripsaw | Frame::Lodestone | Frame::Crucible => 0.1 * arc(0.0, 0.6),
+        Frame::ArcCoil | Frame::Furnace => 0.02 * arc(0.0, 0.1),
     }
 }
 
@@ -149,7 +196,7 @@ fn animate(
         Visibility::Hidden
     };
     for (model, mut visible) in &mut held {
-        let wanted = if model.0 == player.arsenal.weapon {
+        let wanted = if model.0 == player.arsenal.current {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -159,12 +206,16 @@ fn animate(
     let mut fired = false;
     for event in events.read() {
         match *event {
-            SimEvent::Shot { weapon, .. } => {
+            SimEvent::Fired { frame } => {
                 fired = true;
-                motion.kick = match weapon {
-                    Weapon::Riveter => 0.6,
-                    Weapon::Boiler => 2.2,
-                    Weapon::Lance => 1.8,
+                motion.kick = match frame {
+                    Frame::ArcCoil | Frame::Furnace => 0.25,
+                    Frame::Riveter | Frame::Spiker => 0.6,
+                    Frame::Stub | Frame::Lodestone | Frame::Choir => 0.9,
+                    Frame::Harpoon | Frame::Ripsaw | Frame::Limpet => 1.3,
+                    Frame::Boiler | Frame::Mortar => 2.2,
+                    Frame::Lance | Frame::Ram | Frame::Toll => 1.8,
+                    Frame::Crucible => 3.0,
                 };
             }
             SimEvent::Melee { .. } => motion.swing = 1.0,
@@ -251,6 +302,6 @@ pub struct ViewmodelPlugin;
 impl Plugin for ViewmodelPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(PostStartup, build)
-            .add_systems(Update, animate.after(CameraSet));
+            .add_systems(Update, (arm, animate).chain().after(CameraSet));
     }
 }

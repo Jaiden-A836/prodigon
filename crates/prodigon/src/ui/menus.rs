@@ -162,6 +162,7 @@ fn game_over(
     time: Res<ScreenTime>,
     player: Res<Player>,
     director: Res<Director>,
+    mission: Option<Res<prodigon_sim::mission::Mission>>,
     stats: Res<Stats>,
     mut art: Local<Option<logo::Art>>,
     mut sounds: ResMut<UiSounds>,
@@ -204,7 +205,10 @@ fn game_over(
             format!("[ KILLS: {} ]", stats.kills),
         );
         let details = [
-            format!("SECTOR REACHED: {:02}", director.sector),
+            match mission {
+                Some(_) => "WHAT YOU CARRIED IS LOST".to_string(),
+                None => format!("SECTOR REACHED: {:02}", director.sector),
+            },
             format!("CAUSE OF DEATH: {}", player.death.unwrap_or("UNKNOWN")),
         ];
         for (i, line) in details.iter().enumerate() {
@@ -213,12 +217,12 @@ fn game_over(
                 Pos2::new(center, top + 44.0 + i as f32 * 26.0),
                 Align2::CENTER_CENTER,
                 17.0,
-                widgets::color(palette::SLATE_LIGHT),
+                widgets::color(palette::PARCHMENT),
                 line,
             );
         }
         let entries = [
-            ("RETRY", Intent::Restart, -130.0),
+            ("RETURN TO BASE", Intent::Restart, -130.0),
             ("MAIN MENU", Intent::MainMenu, 130.0),
         ];
         for (label, intent, offset) in entries {

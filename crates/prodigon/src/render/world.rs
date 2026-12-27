@@ -1,9 +1,14 @@
 //! The arena module with lighting baked into its vertices.
 
+mod fixtures;
+mod level;
+mod theme;
+
 use bevy::prelude::*;
 use prodigon_sim::{
-    arena::{Arena, BlockKind, HALF},
+    arena::{Arena, BlockKind},
     director::{Director, Mutator},
+    player::Player,
 };
 
 use super::{
@@ -39,7 +44,10 @@ impl Plugin for WorldPlugin {
         app.add_systems(Startup, dust).add_systems(
             Update,
             (
-                rebuild.run_if(resource_exists_and_changed::<Arena>),
+                (rebuild, fixtures::furnish)
+                    .chain()
+                    .run_if(resource_exists_and_changed::<Arena>),
+                fixtures::animate.run_if(resource_exists::<Arena>),
                 animate_relay,
                 drift,
                 light_mood,
@@ -48,6 +56,7 @@ impl Plugin for WorldPlugin {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Light {
     pos: Vec3,
     color: Vec3,
@@ -58,25 +67,19 @@ fn linear(color: palette::Rgb) -> Vec3 {
     LinearRgba::from(Color::srgb_u8(color[0], color[1], color[2])).to_vec3()
 }
 
-/// The light sources baked into a layout.
+/// The light sources baked into a level.
 fn lights(arena: &Arena) -> Vec<Light> {
-    let warm = Vec3::new(1.0, 0.82, 0.55);
-    let cold = Vec3::new(0.55, 0.66, 0.8);
-    let mut lights: Vec<Light> = [
-        (-12.0, -12.0, warm),
-        (11.0, -10.0, cold),
-        (-11.0, 7.0, cold),
-        (12.0, 9.0, warm),
-        (0.0, 0.0, warm),
-        (0.0, 15.0, cold),
-    ]
-    .into_iter()
-    .map(|(x, z, color)| Light {
-        pos: Vec3::new(x, 5.8, z),
-        color: color * 1.5,
-        range: 17.0,
-    })
-    .collect();
+    let theme = theme::of(arena.name);
+    let range = if arena.rooms.is_empty() { 17.0 } else { 15.0 };
+    let mut lights: Vec<Light> = arena
+        .lights
+        .iter()
+        .map(|l| Light {
+            pos: l.pos,
+            color: if l.warm { theme.warm } else { theme.cold } * 1.5,
+            range,
+        })
+        .collect();
     lights.push(Light {
         pos: arena.terminal + Vec3::new(0.0, 2.0, 1.2),
         color: linear(palette::SULFUR) * 2.2,
@@ -106,8 +109,8 @@ pub fn light_at(arena: &Arena, point: Vec3) -> Vec3 {
 /// How strongly the wall torches reach a surface, for the flickering channel.
 fn torchlight(arena: &Arena, from: Vec3, normal: Vec3) -> f32 {
     let mut total = 0.0;
-    for &torch in &arena.torches {
-        let delta = torch + Vec3::Y * 0.2 - from;
+    for torch in &arena.torches {
+        let delta = torch.pos + Vec3::Y * 0.2 - from;
         let distance = delta.length();
         let facing = normal.dot(delta / distance.max(0.001));
         let falloff = (1.0 - distance / 7.0).max(0.0);
@@ -148,13 +151,47 @@ fn bake(arena: &Arena, lights: &[Light], point: Vec3, normal: Vec3) -> Color4 {
     [total.x, total.y, total.z, torchlight(arena, from, normal)]
 }
 
-fn texture_of(kind: BlockKind) -> Tex {
-    match kind {
-        BlockKind::Wall => Tex::Stone,
-        BlockKind::Pillar => Tex::Rust,
-        BlockKind::Crate => Tex::Crate,
-        BlockKind::Platform => Tex::Grate,
-    }
+/// Caged lanterns, each hung from the ceiling by an iron chain.
+fn lamps(
+    lights: &[prodigon_sim::arena::Light],
+    (pane, iron): &(Handle<RetroMaterial>, Handle<RetroMaterial>),
+) -> Vec<(Handle<RetroMaterial>, Transform)> {
+    let part = |material: &Handle<RetroMaterial>, at: Vec3, size: Vec3| {
+        (
+            material.clone(),
+            Transform::from_translation(at).with_scale(size),
+        )
+    };
+    lights
+        .iter()
+        .flat_map(|light| {
+            let at = light.pos + Vec3::Y * 0.5;
+            let mut pieces = vec![part(pane, at, Vec3::new(0.34, 0.42, 0.34))];
+            for side in [-0.26, 0.26] {
+                pieces.push(part(iron, at + Vec3::Y * side, Vec3::new(0.64, 0.1, 0.64)));
+            }
+            for x in [-0.23, 0.23] {
+                for z in [-0.23, 0.23] {
+                    let post = at + Vec3::new(x, 0.0, z);
+                    pieces.push(part(iron, post, Vec3::new(0.08, 0.5, 0.08)));
+                }
+            }
+            // Links turned a quarter to each other read as a chain.
+            let mut y = at.y + 0.31;
+            let mut turned = false;
+            while y < CEILING {
+                let size = if turned {
+                    Vec3::new(0.08, 0.26, 0.2)
+                } else {
+                    Vec3::new(0.2, 0.26, 0.08)
+                };
+                pieces.push(part(iron, Vec3::new(at.x, y + 0.11, at.z), size));
+                turned = !turned;
+                y += 0.22;
+            }
+            pieces
+        })
+        .collect()
 }
 
 /// Replaces the level geometry when the layout changes.
@@ -165,17 +202,25 @@ fn rebuild(
     old: Query<Entity, With<ArenaRoot>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<RetroMaterial>>,
-    mut built: Local<Option<&'static str>>,
+    mut built: Local<Option<u64>>,
 ) {
     // A restart reinserts the same module; keep its baked mesh.
-    if *built == Some(arena.name) && !old.is_empty() {
+    if *built == Some(arena.id) && !old.is_empty() {
         return;
     }
-    *built = Some(arena.name);
+    *built = Some(arena.id);
     for entity in &old {
         commands.entity(entity).despawn();
     }
 
+    // A sulfur flame behind the bars, not a white block.
+    let flame = materials.add(RetroMaterial {
+        params: RetroParams {
+            tint: Vec4::new(1.0, 0.66, 0.24, 1.0),
+            ..default()
+        },
+        texture: textures.get(Tex::Flat),
+    });
     let lights = lights(&arena);
     let lit = |p: Vec3, n: Vec3| bake(&arena, &lights, p, n);
     let molten = materials.add(RetroMaterial {
@@ -183,7 +228,7 @@ fn rebuild(
             warp: 1.0,
             ..default()
         },
-        texture: textures.get(Tex::Slag),
+        texture: textures.get(theme::of(arena.name).liquid),
     });
     let rim = materials.add(RetroMaterial {
         params: RetroParams {
@@ -220,7 +265,76 @@ fn rebuild(
             .id()
     };
 
-    let (low, high) = (Vec3::new(-HALF, -1.0, -HALF), Vec3::new(HALF, 0.0, HALF));
+    // Torch brackets; the flames themselves are particles. They are too small
+    // to be worth tracing, so they are lit flat.
+    let mut brackets = MeshBuilder::default();
+    for torch in &arena.torches {
+        let (at, inward) = (torch.pos, torch.normal);
+        let wall = at - inward * 0.22;
+        for (from, to, half) in [
+            (wall - Vec3::Y * 0.35, at - Vec3::Y * 0.1, 0.05),
+            (at - Vec3::Y * 0.1, at + Vec3::Y * 0.06, 0.13),
+        ] {
+            let pad = Vec3::splat(half);
+            brackets.cuboid(from.min(to) - pad, from.max(to) + pad, 0.5, 0.5, |_, _| {
+                [0.45, 0.38, 0.3, 0.0]
+            });
+        }
+    }
+    add(
+        &mut commands,
+        brackets.build(),
+        surface(Tex::Grime, true),
+        default(),
+    );
+
+    // Pools of molten slag inside a low iron rim.
+    for &(centre, half) in &arena.pools {
+        let half = Vec3::new(half.x, 0.0, half.y);
+        let (low, high) = (centre - half, centre + half);
+        let mut pool = MeshBuilder::default();
+        pool.face(
+            low - Vec3::Y,
+            high + Vec3::Y * 0.015,
+            Face::Up,
+            2.5,
+            2.0,
+            |_, _| [1.45, 1.35, 1.2, 0.0],
+        );
+        add(&mut commands, pool.build(), molten.clone(), default());
+        let mut edge = MeshBuilder::default();
+        for (from, to) in [
+            (Vec2::new(low.x, low.z), Vec2::new(high.x, low.z)),
+            (Vec2::new(low.x, high.z), Vec2::new(high.x, high.z)),
+            (Vec2::new(low.x, low.z), Vec2::new(low.x, high.z)),
+            (Vec2::new(high.x, low.z), Vec2::new(high.x, high.z)),
+        ] {
+            edge.cuboid(
+                Vec3::new(from.x - 0.14, 0.0, from.y - 0.14),
+                Vec3::new(to.x + 0.14, 0.07, to.y + 0.14),
+                1.0,
+                2.0,
+                |_, _| [0.7, 0.6, 0.5, 0.0],
+            );
+        }
+        add(&mut commands, edge.build(), rim.clone(), default());
+    }
+
+    let cube = unit_cube();
+    if !arena.rooms.is_empty() {
+        for piece in level::build(&arena, &lights) {
+            let material = surface(piece.texture, true);
+            add(&mut commands, piece.mesh, material, default());
+        }
+        let fittings = (flame.clone(), surface(Tex::Rust, false));
+        for (material, transform) in lamps(&arena.lights, &fittings) {
+            add(&mut commands, cube.clone(), material, transform);
+        }
+        return;
+    }
+
+    let (min, max) = (arena.min, arena.max);
+    let (low, high) = (Vec3::new(min.x, -1.0, min.y), Vec3::new(max.x, 0.0, max.y));
     let mut floor = MeshBuilder::default();
     floor.face(low, high, Face::Up, 1.0, 3.0, lit);
     add(
@@ -232,8 +346,8 @@ fn rebuild(
 
     let mut ceiling = MeshBuilder::default();
     ceiling.face(
-        Vec3::new(-HALF, CEILING, -HALF),
-        Vec3::new(HALF, CEILING + 1.0, HALF),
+        Vec3::new(min.x, CEILING, min.y),
+        Vec3::new(max.x, CEILING + 1.0, max.y),
         Face::Down,
         2.0,
         4.0,
@@ -266,7 +380,7 @@ fn rebuild(
         add(
             &mut commands,
             mesh.build(),
-            surface(texture_of(kind), true),
+            surface(theme::of(arena.name).texture(kind), true),
             default(),
         );
     }
@@ -275,8 +389,8 @@ fn rebuild(
     let mut beams = MeshBuilder::default();
     for x in [-12.0, -4.0, 4.0, 12.0] {
         beams.cuboid(
-            Vec3::new(x - 0.3, CEILING - 0.7, -HALF),
-            Vec3::new(x + 0.3, CEILING, HALF),
+            Vec3::new(x - 0.3, CEILING - 0.7, min.y),
+            Vec3::new(x + 0.3, CEILING, max.y),
             2.0,
             2.0,
             lit,
@@ -288,16 +402,9 @@ fn rebuild(
         surface(Tex::Rust, true),
         default(),
     );
-    let lamp = surface(Tex::Flat, false);
-    let cube = unit_cube();
-    for light in lights.iter().take(6) {
-        add(
-            &mut commands,
-            cube.clone(),
-            lamp.clone(),
-            Transform::from_translation(light.pos + Vec3::Y * 0.5)
-                .with_scale(Vec3::new(1.4, 0.18, 0.5)),
-        );
+    let fittings = (flame.clone(), surface(Tex::Rust, false));
+    for (material, transform) in lamps(&arena.lights, &fittings) {
+        add(&mut commands, cube.clone(), material, transform);
     }
 
     // Vent grates.
@@ -340,62 +447,6 @@ fn rebuild(
         surface(Tex::Rust, true),
         default(),
     );
-
-    // Torch brackets; the flames themselves are particles.
-    let mut brackets = MeshBuilder::default();
-    for &torch in &arena.torches {
-        let inward = if torch.x.abs() > torch.z.abs() {
-            Vec3::X * -torch.x.signum()
-        } else {
-            Vec3::Z * -torch.z.signum()
-        };
-        let wall = torch - inward * 0.22;
-        for (from, to, half) in [
-            (wall - Vec3::Y * 0.35, torch - Vec3::Y * 0.1, 0.05),
-            (torch - Vec3::Y * 0.1, torch + Vec3::Y * 0.06, 0.13),
-        ] {
-            let pad = Vec3::splat(half);
-            brackets.cuboid(from.min(to) - pad, from.max(to) + pad, 0.5, 0.5, lit);
-        }
-    }
-    add(
-        &mut commands,
-        brackets.build(),
-        surface(Tex::Grime, true),
-        default(),
-    );
-
-    // Pools of molten slag inside a low iron rim.
-    for &(centre, half) in &arena.pools {
-        let half = Vec3::new(half.x, 0.0, half.y);
-        let (low, high) = (centre - half, centre + half);
-        let mut pool = MeshBuilder::default();
-        pool.face(
-            low - Vec3::Y,
-            high + Vec3::Y * 0.015,
-            Face::Up,
-            2.5,
-            2.0,
-            |_, _| [1.45, 1.35, 1.2, 0.0],
-        );
-        add(&mut commands, pool.build(), molten.clone(), default());
-        let mut edge = MeshBuilder::default();
-        for (from, to) in [
-            (Vec2::new(low.x, low.z), Vec2::new(high.x, low.z)),
-            (Vec2::new(low.x, high.z), Vec2::new(high.x, high.z)),
-            (Vec2::new(low.x, low.z), Vec2::new(low.x, high.z)),
-            (Vec2::new(high.x, low.z), Vec2::new(high.x, high.z)),
-        ] {
-            edge.cuboid(
-                Vec3::new(from.x - 0.14, 0.0, from.y - 0.14),
-                Vec3::new(to.x + 0.14, 0.07, to.y + 0.14),
-                1.0,
-                2.0,
-                lit,
-            );
-        }
-        add(&mut commands, edge.build(), rim.clone(), default());
-    }
 
     // The Core Relay console against the north wall.
     let relay = arena.terminal;
@@ -526,17 +577,23 @@ fn dust(
     }
 }
 
-/// Keeps the dust moving.
-fn drift(time: Res<Time>, mut dust: Query<(&Dust, &mut Transform)>) {
+/// Keeps the dust moving, carried along with the player.
+fn drift(time: Res<Time>, player: Res<Player>, mut dust: Query<(&Dust, &mut Transform)>) {
     let t = time.elapsed_secs();
     for (mote, mut transform) in &mut dust {
         let phase = mote.0.x * 1.7 + mote.0.z;
-        transform.translation = mote.0
-            + Vec3::new(
-                (t * 0.13 + phase).sin() * 0.8,
-                (t * 0.09 + phase * 2.0).sin() * 0.4,
-                (t * 0.11 + phase).cos() * 0.8,
-            );
+        let sway = Vec3::new(
+            (t * 0.13 + phase).sin() * 0.8,
+            (t * 0.09 + phase * 2.0).sin() * 0.4,
+            (t * 0.11 + phase).cos() * 0.8,
+        );
+        // Each mote wraps round the box of air about the player.
+        let wrap = |home: f32, at: f32| at + (home - at + 12.0).rem_euclid(24.0) - 12.0;
+        transform.translation = Vec3::new(
+            wrap(mote.0.x, player.pos.x),
+            mote.0.y,
+            wrap(mote.0.z, player.pos.z),
+        ) + sway;
     }
 }
 
@@ -555,6 +612,7 @@ fn light_mood(
         Screen::Paused => (if blackout { 0.3 } else { 0.55 }, 0.85),
         Screen::GameOver => (0.6, 1.0),
         Screen::MainMenu => (0.9, 0.0),
+        Screen::Station | Screen::Debrief => (0.7, 0.0),
         // Settings keeps the look of whatever opened it.
         Screen::Settings => (mood.brightness, mood.desaturate),
     };

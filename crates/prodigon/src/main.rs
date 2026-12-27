@@ -1,9 +1,13 @@
 //! Prodigon: a retro first-person combat game.
 
 mod audio;
+mod campaign;
 mod capture;
 mod controls;
+mod drive;
 mod flow;
+#[cfg(target_os = "macos")]
+mod icon;
 mod intro;
 mod palette;
 mod render;
@@ -16,14 +20,14 @@ use bevy::{app::ScheduleRunnerPlugin, prelude::*, window::ExitCondition, winit::
 use bevy_egui::EguiPlugin;
 use prodigon_sim::{SimPlugin, tuning::TICK_HZ};
 
-const USAGE: &str =
-    "usage: prodigon [--reset-save] [--capture <directory>] [--render-audio <directory>]";
+const USAGE: &str = "usage: prodigon [--reset-save] [--capture <directory>] [--render-audio <directory>] [--drive <directory>]";
 
 #[derive(Default)]
 struct Options {
     reset_save: bool,
     capture: Option<PathBuf>,
     render_audio: Option<PathBuf>,
+    drive: Option<PathBuf>,
 }
 
 /// Parses the command line.
@@ -39,6 +43,10 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             "--render-audio" => {
                 let directory = args.next().ok_or("--render-audio needs a directory")?;
                 options.render_audio = Some(directory.into());
+            }
+            "--drive" => {
+                let directory = args.next().ok_or("--drive needs a directory")?;
+                options.drive = Some(directory.into());
             }
             other => return Err(format!("unknown argument {other}")),
         }
@@ -63,7 +71,9 @@ fn main() -> AppExit {
             }
         };
     }
-    let offscreen = options.capture.is_some();
+    // A driven game has no window at all, so it cannot get in anyone's way.
+    let driven = options.drive.is_some();
+    let offscreen = driven || options.capture.is_some();
 
     let window = (!offscreen).then(|| Window {
         title: "PRODIGON".into(),
@@ -97,6 +107,7 @@ fn main() -> AppExit {
                 reset_save: options.reset_save,
             },
             controls::ControlsPlugin,
+            campaign::CampaignPlugin,
             flow::FlowPlugin,
             audio::SoundPlugin {
                 enabled: !offscreen,
@@ -105,12 +116,24 @@ fn main() -> AppExit {
             intro::IntroPlugin,
             ui::UiPlugin,
         ));
+    if let Some(dir) = options.drive {
+        if let Err(error) = std::fs::create_dir_all(&dir) {
+            eprintln!("cannot create {}: {error}", dir.display());
+            return AppExit::error();
+        }
+        app.insert_resource(drive::Driven { dir })
+            .add_plugins(drive::DrivePlugin);
+    }
     if let Some(directory) = options.capture {
         if let Err(error) = std::fs::create_dir_all(&directory) {
             eprintln!("cannot create {}: {error}", directory.display());
             return AppExit::error();
         }
         app.add_plugins(capture::CapturePlugin { directory });
+    }
+    #[cfg(target_os = "macos")]
+    if !offscreen {
+        app.add_plugins(icon::IconPlugin);
     }
     app.run()
 }

@@ -1,11 +1,13 @@
 //! Retro rendering. Reads simulation data and never writes it.
 
 pub mod actors;
+pub mod arms;
 pub mod fx;
 pub mod geometry;
 pub mod guns;
 pub mod model;
 pub mod monsters;
+pub mod props;
 pub mod skins;
 pub mod textures;
 pub mod viewmodel;
@@ -184,6 +186,7 @@ impl Plugin for RenderPlugin {
                 world::WorldPlugin,
                 actors::ActorPlugin,
                 fx::FxPlugin,
+                arms::ArmsPlugin,
                 viewmodel::ViewmodelPlugin,
             ));
     }
@@ -276,7 +279,9 @@ fn resize_scene(
 /// Whether the camera should show the run rather than the menu room.
 pub fn viewing_run(screen: Screen, origin: Screen) -> bool {
     match screen {
-        Screen::InGame | Screen::Paused | Screen::GameOver => true,
+        Screen::InGame | Screen::Paused | Screen::GameOver | Screen::Station | Screen::Debrief => {
+            true
+        }
         Screen::Settings => origin == Screen::Paused,
         Screen::MainMenu | Screen::Intro => false,
     }

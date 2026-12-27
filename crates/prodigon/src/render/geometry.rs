@@ -115,6 +115,10 @@ impl MeshBuilder {
         }
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.indices.is_empty()
+    }
+
     /// Finishes the collected geometry as a mesh.
     pub fn build(self) -> Mesh {
         Mesh::new(

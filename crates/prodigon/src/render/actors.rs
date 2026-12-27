@@ -1,13 +1,15 @@
 //! Monsters and what is left of them, projectiles, barrels and attack warnings.
 
+use std::collections::HashSet;
+
 use bevy::{camera::visibility::NoFrustumCulling, prelude::*};
 use prodigon_sim::{
-    arena::{Arena, HALF},
-    enemy::{AiState, Attack, Body, Enemy},
+    arena::Arena,
+    enemy::{AiState, Attack, Body, Enemy, Species, Trait},
     events::SimEvent,
-    hazards::{Barrel, Bolt, Grenade, Hazard, HazardKind, Wave},
+    hazards::{Bolt, Grenade, Hazard, HazardKind, Wave},
     player::Player,
-    tuning::barrel,
+    props::{Prop, PropKind},
 };
 
 use super::{
@@ -15,8 +17,8 @@ use super::{
     fx::{Decals, Mark, Particles, Ramp, Spray},
     geometry::{band, ring, unit_cube},
     model::{BONES, Bone, Model, Pose},
-    monsters::{Anim, DEATH_FRAMES, Kind, model, pose, tile},
-    skins,
+    monsters::{Anim, DEATH_FRAMES, Kind, body as monster_body, mark, pose, rig, scale, tile},
+    props, skins,
     textures::{Tex, Textures, image},
     world,
 };
@@ -67,17 +69,19 @@ struct Bestiary {
     limbs: Vec<Handle<Mesh>>,
     meat: Vec<Handle<RetroMaterial>>,
     chunks: Vec<Handle<Mesh>>,
+    /// One per elite trait.
+    marks: Vec<Handle<Mesh>>,
 }
 
-type Prop = (Handle<Mesh>, Handle<RetroMaterial>);
+type Shape = (Handle<Mesh>, Handle<RetroMaterial>);
 
 /// The models of things that are not monsters.
 #[derive(Resource)]
-struct Props {
-    bolt: Prop,
-    spit: Prop,
-    grenade: Prop,
-    barrel: Prop,
+struct Shapes {
+    bolt: Shape,
+    spit: Shape,
+    grenade: Shape,
+    standing: Vec<Shape>,
 }
 
 /// An unjointed model.
@@ -149,39 +153,6 @@ fn grenade_model() -> Model {
     model
 }
 
-/// The explosive barrel.
-fn barrel_model() -> Model {
-    let mut model = prop();
-    let drum = |y: f32, r: f32| (Bone::Hips, Vec3::Y * y, Vec2::splat(r));
-    let r = barrel::RADIUS;
-    model.tube(
-        tile::TRIM,
-        8,
-        &[
-            drum(0.0, r * 0.86),
-            drum(0.6, r),
-            drum(barrel::HEIGHT, r * 0.86),
-        ],
-    );
-    for y in [0.1, 0.6, 1.1] {
-        let width = if y == 0.6 { r + 0.04 } else { r };
-        model.tube(
-            tile::PLATE,
-            8,
-            &[drum(y - 0.05, width), drum(y + 0.05, width)],
-        );
-    }
-    model.glow_tube(
-        tile::EMBER,
-        6,
-        &[
-            drum(barrel::HEIGHT - 0.01, 0.16),
-            drum(barrel::HEIGHT + 0.03, 0.13),
-        ],
-    );
-    model
-}
-
 /// Prepares the shared meshes, models and materials.
 fn build(
     mut commands: Commands,
@@ -201,8 +172,8 @@ fn build(
         copper,
     });
 
-    let mut skin = |material: &mut Assets<RetroMaterial>, kind| {
-        let texture = images.add(image(skins::SIZE, skins::SIZE, skins::paint(kind)));
+    let mut skin = |material: &mut Assets<RetroMaterial>, species| {
+        let texture = images.add(image(skins::SIZE, skins::SIZE, skins::paint(species)));
         let handle = material.add(RetroMaterial {
             params: RetroParams::default(),
             texture: texture.clone(),
@@ -215,13 +186,14 @@ fn build(
         heads: Vec::new(),
         limbs: Vec::new(),
         meat: Vec::new(),
+        marks: Vec::new(),
         chunks: (0..3)
             .map(|i| meshes.add(chunk(i).mesh(&rest, Vec3::ONE)))
             .collect(),
     };
-    for kind in Kind::ALL {
-        let body = model(kind);
-        let (texture, material) = skin(&mut materials, kind);
+    for species in Species::ALL {
+        let body = monster_body(species);
+        let (texture, material) = skin(&mut materials, species);
         let head = body
             .severed(&[Bone::Head, Bone::Jaw])
             .centred_on(Bone::Head);
@@ -231,17 +203,24 @@ fn build(
         bestiary.meat.push(material);
         bestiary.bodies.push((body, texture));
     }
-    let mut make = |model: Model, kind: Kind| {
+    bestiary.marks = Trait::ALL
+        .into_iter()
+        .map(|t| meshes.add(mark(t).mesh(&rest, Vec3::ONE)))
+        .collect();
+    let mut make = |model: Model, species: Species| {
         (
             meshes.add(model.mesh(&rest, Vec3::ONE)),
-            bestiary.meat[kind as usize].clone(),
+            bestiary.meat[species as usize].clone(),
         )
     };
-    commands.insert_resource(Props {
-        bolt: make(bolt_model(), Kind::Warden),
-        spit: make(spit_model(), Kind::Retcher),
-        grenade: make(grenade_model(), Kind::Warden),
-        barrel: make(barrel_model(), Kind::Hulk),
+    commands.insert_resource(Shapes {
+        bolt: make(bolt_model(), Species::Warden),
+        spit: make(spit_model(), Species::Retcher),
+        grenade: make(grenade_model(), Species::Warden),
+        standing: props::KINDS
+            .iter()
+            .map(|&kind| make(props::model(kind), Species::Hulk))
+            .collect(),
     });
     commands.insert_resource(bestiary);
 }
@@ -251,6 +230,7 @@ fn build(
 struct Monster {
     /// The enemy being mirrored; none once it is a corpse.
     source: Option<Entity>,
+    species: Species,
     kind: Kind,
     anim: Anim,
     /// Seconds in the current animation.
@@ -278,22 +258,46 @@ fn spawn_monsters(
     mut commands: Commands,
     bestiary: Res<Bestiary>,
     arena: Res<Arena>,
-    added: Query<(Entity, &Enemy, &Body), Added<Enemy>>,
+    enemies: Query<(Entity, &Enemy, &Body)>,
+    dressed: Query<&Monster>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<RetroMaterial>>,
 ) {
-    for (source, enemy, body) in &added {
-        let kind = Kind::of(enemy.role, enemy.ranged);
-        let (model, texture) = &bestiary.bodies[kind as usize];
+    // By what is missing rather than what is new, so that an enemy whose body
+    // was cleared away with the screen gets one again.
+    let dressed: HashSet<Entity> = dressed.iter().filter_map(|m| m.source).collect();
+    for (source, enemy, body) in &enemies {
+        if dressed.contains(&source) {
+            continue;
+        }
+        let species = enemy.species;
+        let kind = rig(species);
+        let (model, texture) = &bestiary.bodies[species as usize];
         let light = world::light_at(&arena, body.pos);
         let mesh = meshes.add(model.mesh(&pose(kind, Anim::Idle, 0), light));
         let material = materials.add(RetroMaterial {
             params: RetroParams::default(),
             texture: texture.clone(),
         });
-        commands.spawn((
+        // Marks ride on the body, stretched to its size.
+        let fit =
+            Vec3::new(body.radius * 2.0, body.height / 2.0, body.radius * 2.0) / scale(species);
+        let marks: Vec<_> = enemy
+            .traits
+            .iter()
+            .map(|t| {
+                (
+                    Mark_(t),
+                    Mesh3d(bestiary.marks[t as usize].clone()),
+                    MeshMaterial3d(bestiary.meat[species as usize].clone()),
+                    Transform::from_scale(fit),
+                )
+            })
+            .collect();
+        let mut spawned = commands.spawn((
             Monster {
                 source: Some(source),
+                species,
                 kind,
                 anim: Anim::Idle,
                 since: 0.0,
@@ -306,20 +310,29 @@ fn spawn_monsters(
             },
             Mesh3d(mesh),
             MeshMaterial3d(material),
-            Transform::from_translation(body.pos).with_rotation(Quat::from_rotation_y(body.yaw)),
+            Transform::from_translation(body.pos)
+                .with_rotation(Quat::from_rotation_y(body.yaw))
+                .with_scale(scale(species)),
             NoFrustumCulling,
+            Visibility::default(),
         ));
+        spawned.with_children(|parent| {
+            for mark in marks {
+                parent.spawn(mark);
+            }
+        });
     }
 }
 
+/// The sign of one elite trait.
+#[derive(Component)]
+struct Mark_(Trait);
+
 /// Tears a monster into its head, limbs and meat.
-fn scatter(commands: &mut Commands, bestiary: &Bestiary, kind: Kind, at: Vec3, dir: Vec3) {
-    let (size, height) = match kind {
-        Kind::Gnasher | Kind::Retcher => (0.9, 0.6),
-        Kind::Warden => (1.2, 1.3),
-        Kind::Hulk => (1.8, 1.6),
-    };
-    let i = kind as usize;
+fn scatter(commands: &mut Commands, bestiary: &Bestiary, species: Species, at: Vec3, dir: Vec3) {
+    let spec = species.spec();
+    let (size, height) = (spec.height * 0.6 + 0.2, spec.height * 0.6);
+    let i = species as usize;
     let meat = &bestiary.meat[i];
     let pieces = std::iter::once(&bestiary.heads[i])
         .chain([&bestiary.limbs[i]; 2])
@@ -360,6 +373,20 @@ fn monster_events(
                     }
                 }
             }
+            SimEvent::CorpseGibbed { pos, species } => {
+                // The body nearest that spot is the one that goes.
+                let body = monsters
+                    .iter()
+                    .filter(|(_, m, _)| m.source.is_none() && m.species == species)
+                    .map(|(e, _, t)| (e, t.translation.distance(pos)))
+                    .min_by(|a, b| a.1.total_cmp(&b.1));
+                if let Some((visual, distance)) = body
+                    && distance < 2.0
+                {
+                    commands.entity(visual).despawn();
+                    scatter(&mut commands, &bestiary, species, pos, Vec3::Y);
+                }
+            }
             SimEvent::EnemyKilled {
                 entity,
                 pos,
@@ -373,7 +400,7 @@ fn monster_events(
                     }
                     if gib {
                         commands.entity(visual).despawn();
-                        scatter(&mut commands, &bestiary, monster.kind, pos, dir);
+                        scatter(&mut commands, &bestiary, monster.species, pos, dir);
                         continue;
                     }
                     let facing = *transform.forward();
@@ -410,7 +437,7 @@ fn monster_events(
                     }
                 }
             }
-            SimEvent::SectorStarted { .. } => {
+            SimEvent::SectorStarted { .. } | SimEvent::Extracted => {
                 for (visual, monster, _) in &monsters {
                     if monster.source.is_none() {
                         commands.entity(visual).try_despawn();
@@ -471,6 +498,11 @@ fn animate_monsters(
                 };
                 transform.translation = body.previous_pos.lerp(body.pos, fixed.overstep_fraction());
                 transform.rotation = Quat::from_rotation_y(body.yaw);
+                if enemy.perched {
+                    // Hanging upside down, feet to the ceiling.
+                    transform.translation.y += body.height;
+                    transform.rotate_local_z(std::f32::consts::PI);
+                }
                 speed = body.velocity.xz().length();
                 anim_of(enemy, speed)
             }
@@ -506,7 +538,7 @@ fn animate_monsters(
             }
             if let Some(mut mesh) = meshes.get_mut(&monster.mesh) {
                 let posed = pose(monster.kind, anim, frame);
-                bestiary.bodies[monster.kind as usize]
+                bestiary.bodies[monster.species as usize]
                     .0
                     .repose(&mut mesh, &posed, light);
             }
@@ -528,11 +560,11 @@ fn animate_monsters(
 
 /// Whether a point is inside something a gib would bounce off.
 fn solid_at(arena: &Arena, at: Vec3) -> bool {
-    at.x.abs() > HALF - 0.1
-        || at.z.abs() > HALF - 0.1
+    let (low, high) = (arena.min + 0.1, arena.max - 0.1);
+    at.xz().cmplt(low).any()
+        || at.xz().cmpgt(high).any()
         || arena
-            .blocks
-            .iter()
+            .solids(at.xz(), at.xz())
             .any(|b| at.cmpge(b.min).all() && at.cmple(b.max).all())
 }
 
@@ -616,7 +648,7 @@ fn telegraphs(
     for (entity, enemy, body, telegraph) in &enemies {
         let winding = enemy.state == AiState::Approach && enemy.windup > 0.0;
         let shape = match enemy.attack {
-            Attack::Shockwave if winding => {
+            Attack::Shockwave | Attack::Slam | Attack::Burst if winding => {
                 let radius = enemy.attack.spec().commit_range + 1.0;
                 Some((
                     kit.ring.clone(),
@@ -632,13 +664,17 @@ fn telegraphs(
                     .with_scale(Vec3::splat(2.0 * (1.6 - enemy.progress() * 0.6))),
             )),
             // A sighting line that thickens until the shot commits.
-            Attack::Bolt if winding => {
+            Attack::Bolt | Attack::Snipe | Attack::Hook | Attack::Charge if winding => {
                 let from = body.center();
                 let delta = player.center() - from;
                 let width = 0.008 + 0.022 * enemy.progress();
                 Some((
                     kit.cube.clone(),
-                    kit.sulfur.clone(),
+                    if enemy.attack == Attack::Hook {
+                        kit.copper.clone()
+                    } else {
+                        kit.sulfur.clone()
+                    },
                     Transform::from_translation(from + delta * 0.5)
                         .looking_to(delta.normalize_or(Vec3::Z), Vec3::Y)
                         .with_scale(Vec3::new(width, width, delta.length() * 0.9)),
@@ -686,10 +722,10 @@ struct AreaMesh;
 fn dress_projectiles(
     mut commands: Commands,
     kit: Res<Kit>,
-    props: Res<Props>,
+    props: Res<Shapes>,
     bolts: Query<(Entity, &Bolt), Added<Bolt>>,
     grenades: Query<(Entity, &Grenade), Added<Grenade>>,
-    barrels: Query<(Entity, &Barrel), Added<Barrel>>,
+    barrels: Query<(Entity, &Prop), Added<Prop>>,
     hazards: Query<(Entity, &Hazard), Added<Hazard>>,
     waves: Query<(Entity, &Wave), Added<Wave>>,
 ) {
@@ -702,7 +738,7 @@ fn dress_projectiles(
         ));
     };
     for (entity, bolt) in &bolts {
-        let (mesh, material) = if bolt.attack == Attack::Spit {
+        let (mesh, material) = if matches!(bolt.attack, Attack::Spit | Attack::Glob) {
             &props.spit
         } else {
             &props.bolt
@@ -724,7 +760,7 @@ fn dress_projectiles(
         );
     }
     for (entity, drum) in &barrels {
-        let (mesh, material) = &props.barrel;
+        let (mesh, material) = &props.standing[drum.kind as usize];
         add(
             entity,
             mesh,
@@ -735,7 +771,7 @@ fn dress_projectiles(
     for (entity, hazard) in &hazards {
         let material = match hazard.kind {
             HazardKind::Sulfur => &kit.sulfur,
-            HazardKind::Vent => &kit.copper,
+            HazardKind::Vent | HazardKind::Steam | HazardKind::Rain => &kit.copper,
         };
         add(
             entity,
@@ -762,17 +798,17 @@ fn move_projectiles(
     mut particles: ResMut<Particles>,
     mut bolts: Query<(&Bolt, &mut Transform), With<AreaMesh>>,
     mut grenades: Query<(&Grenade, &mut Transform), (With<AreaMesh>, Without<Bolt>)>,
-    mut barrels: Query<(&Barrel, &mut Transform), (Without<Bolt>, Without<Grenade>)>,
+    mut barrels: Query<(&Prop, &mut Transform), (Without<Bolt>, Without<Grenade>)>,
     mut hazards: Query<
         (&Hazard, &mut Transform, &mut Mesh3d),
-        (Without<Bolt>, Without<Grenade>, Without<Barrel>),
+        (Without<Bolt>, Without<Grenade>, Without<Prop>),
     >,
     mut waves: Query<
         (&Wave, &mut Transform),
         (
             Without<Bolt>,
             Without<Grenade>,
-            Without<Barrel>,
+            Without<Prop>,
             Without<Hazard>,
         ),
     >,
@@ -811,6 +847,16 @@ fn move_projectiles(
     }
     for (drum, mut transform) in &mut barrels {
         transform.translation = drum.previous_pos.lerp(drum.pos, alpha);
+        match drum.kind {
+            // Rises slowly and comes down all at once.
+            PropKind::Crusher => {
+                let up = (drum.stamp() * 1.6).min(1.0);
+                let fall = ((drum.stamp() - 0.92) / 0.08).max(0.0);
+                transform.translation.y += 3.2 * up * (1.0 - fall);
+            }
+            PropKind::Turret if drum.armed > 0.0 => transform.rotate_y(dt * 4.0),
+            _ => {}
+        }
         if drum.velocity.length_squared() > 1.0 && dt > 0.0 {
             transform.rotate_y(dt * 11.0);
             let spray = trail(Ramp::Spark, 0.035, 0.3, 9.0);
@@ -834,7 +880,7 @@ fn move_projectiles(
             let at = hazard.pos + Vec3::new(angle.cos() * out, 0.1, angle.sin() * out);
             let ramp = match hazard.kind {
                 HazardKind::Sulfur => Ramp::Fire,
-                HazardKind::Vent => Ramp::Dust,
+                HazardKind::Vent | HazardKind::Steam | HazardKind::Rain => Ramp::Dust,
             };
             particles.spray(at, Vec3::Y * 2.0, trail(ramp, 0.1, 0.5, -2.0));
         }
@@ -848,6 +894,31 @@ fn move_projectiles(
                 let spray = trail(Ramp::Dust, 0.09, 0.45, 4.0);
                 particles.spray(wave.center + out * wave.radius, Vec3::Y * 2.0, spray);
             }
+        }
+    }
+}
+
+/// Whether a different level has been loaded since the last check.
+fn new_level(arena: Res<Arena>, mut last: Local<Option<u64>>) -> bool {
+    last.replace(arena.id) != Some(arena.id)
+}
+
+/// Takes the glowing ring off a monster whose ward has been broken.
+fn shed_wards(
+    mut commands: Commands,
+    enemies: Query<&Enemy>,
+    monsters: Query<&Monster>,
+    marks: Query<(Entity, &Mark_, &ChildOf)>,
+) {
+    for (entity, mark, parent) in &marks {
+        let Ok(source) = monsters.get(parent.parent()).map(|m| m.source) else {
+            continue;
+        };
+        let warded = source
+            .and_then(|s| enemies.get(s).ok())
+            .is_some_and(|e| e.traits.has(Trait::Warded));
+        if mark.0 == Trait::Warded && !warded {
+            commands.entity(entity).despawn();
         }
     }
 }
@@ -866,6 +937,7 @@ impl Plugin for ActorPlugin {
                     (
                         spawn_monsters,
                         monster_events,
+                        shed_wards,
                         animate_monsters.run_if(world_moving),
                         animate_gibs.run_if(world_moving),
                     )
@@ -876,12 +948,7 @@ impl Plugin for ActorPlugin {
                 ),
             )
             // A new arena starts clean, whether by restart or by moving on.
-            .add_systems(
-                Update,
-                clear
-                    .run_if(resource_exists_and_changed::<Arena>)
-                    .before(spawn_monsters),
-            )
+            .add_systems(Update, clear.run_if(new_level).before(spawn_monsters))
             .add_systems(OnEnter(Screen::MainMenu), clear)
             .add_systems(OnExit(Screen::GameOver), clear);
     }

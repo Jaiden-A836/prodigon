@@ -1,7 +1,12 @@
-//! The four monsters: their shapes and the poses they move through.
+//! Monster shapes and the poses they move through: four rigs that every
+//! species is built on.
+
+mod species;
 
 use bevy::prelude::*;
-use prodigon_sim::enemy::{Attack, Role};
+use prodigon_sim::enemy::Attack;
+
+pub use species::{body, mark, rig, scale, voice_rate};
 
 use super::model::{BONES, Bone, Model, Pose};
 use Bone::*;
@@ -39,16 +44,6 @@ pub enum Kind {
 
 impl Kind {
     pub const ALL: [Self; 4] = [Self::Gnasher, Self::Retcher, Self::Warden, Self::Hulk];
-
-    /// The body used for an enemy of this role.
-    pub fn of(role: Role, ranged: bool) -> Self {
-        match role {
-            Role::Fodder if ranged => Self::Retcher,
-            Role::Fodder => Self::Gnasher,
-            Role::Duelist => Self::Warden,
-            Role::Anchor => Self::Hulk,
-        }
-    }
 
     /// Height of the hips when standing.
     fn standing(self) -> f32 {
@@ -932,7 +927,11 @@ fn windup(kind: Kind, attack: Attack, progress: f32, frame: u32, p: &mut Pose) {
                 .turn(Jaw, -t, 0.0, 0.0);
             arms(p, -0.4 * t, 0.7 * t, 0.0);
         }
-        (Kind::Warden, Attack::Lunge) => {
+        (Kind::Warden, Attack::Raise) => {
+            arms(p, 2.4 * t, 0.7 * t, 0.3 * t);
+            p.turn(Head, -0.3 * t, 0.0, tremble);
+        }
+        (Kind::Warden, Attack::Lunge | Attack::Hook) => {
             p.offset.y = -0.2 * t;
             p.turn(Chest, -0.3 * t, -0.5 * t, 0.0)
                 .turn(ArmL, 2.5 * t, 0.0, -0.3 * t)
@@ -954,7 +953,14 @@ fn windup(kind: Kind, attack: Attack, progress: f32, frame: u32, p: &mut Pose) {
                 .turn(LegR, -0.3 * raise, 0.0, 0.12 * raise);
             p.offset.y = -0.08 * raise;
         }
-        (Kind::Hulk, Attack::Shockwave) => {
+        (Kind::Hulk, Attack::Charge) => {
+            p.offset.y = -0.3 * t;
+            p.turn(Chest, -0.6 * t, 0.0, tremble)
+                .turn(Head, 0.4 * t, 0.0, 0.0);
+            arms(p, -0.9 * t, 0.3 * t, 0.4 * t);
+            legs(p, 0.6 * t, -0.9 * t);
+        }
+        (Kind::Hulk, Attack::Shockwave | Attack::Slam) => {
             p.offset.y = 0.12 * t;
             p.turn(Chest, 0.45 * t, 0.0, tremble * 0.6)
                 .turn(Head, 0.2 * t, 0.0, 0.0)
@@ -988,7 +994,7 @@ fn strike(kind: Kind, attack: Attack, p: &mut Pose) {
                 .turn(Jaw, -1.2, 0.0, 0.0);
             arms(p, 0.5, 0.4, 0.0);
         }
-        (Kind::Warden, Attack::Lunge) => {
+        (Kind::Warden, Attack::Lunge | Attack::Hook) => {
             p.offset.y = -0.25;
             p.turn(Chest, -0.55, 0.7, 0.0)
                 .turn(ArmL, 0.75, 0.0, 0.55)
@@ -1008,7 +1014,7 @@ fn strike(kind: Kind, attack: Attack, p: &mut Pose) {
                 .turn(LegL, 0.3, 0.0, -0.12)
                 .turn(LegR, -0.3, 0.0, 0.12);
         }
-        (Kind::Hulk, Attack::Shockwave) => {
+        (Kind::Hulk, Attack::Shockwave | Attack::Slam) => {
             p.offset.y = -0.4;
             p.turn(Chest, -0.8, 0.0, 0.0)
                 .turn(Head, 0.5, 0.0, 0.0)
@@ -1100,28 +1106,31 @@ fn death(kind: Kind, variant: u8, frame: u32, p: &mut Pose) {
 
 #[cfg(test)]
 mod tests {
+    use prodigon_sim::enemy::Species;
+
     use super::*;
 
-    /// Every monster stays low polygon and stands about as tall as its hitbox.
+    /// Every species stays low polygon and fills its hitbox.
     #[test]
     fn models_match_their_hitboxes() {
-        for kind in Kind::ALL {
-            let model = model(kind);
-            assert!((200..1200).contains(&model.faces()), "{kind:?}");
+        for species in Species::ALL {
+            let model = body(species);
+            assert!((60..1600).contains(&model.faces()), "{species:?}");
             let mesh = model.mesh(&Pose::default(), Vec3::ONE);
             let positions = mesh
                 .attribute(Mesh::ATTRIBUTE_POSITION)
                 .and_then(|a| a.as_float3())
                 .unwrap_or_default();
-            let top = positions.iter().map(|p| p[1]).fold(0.0, f32::max);
-            let bottom = positions.iter().map(|p| p[1]).fold(9.0, f32::min);
-            let height = match kind {
-                Kind::Gnasher | Kind::Retcher => 1.1,
-                Kind::Warden => 2.1,
-                Kind::Hulk => 2.6,
-            };
-            assert!((top - height).abs() < 0.25, "{kind:?} top {top}");
-            assert!(bottom > -0.08, "{kind:?} bottom {bottom}");
+            let size = scale(species).y;
+            let top = positions.iter().map(|p| p[1]).fold(0.0, f32::max) * size;
+            let bottom = positions.iter().map(|p| p[1]).fold(9.0, f32::min) * size;
+            let height = species.spec().height;
+            // Horns, wings and banners may poke out above.
+            assert!(
+                top > height * 0.8 && top < height * 1.4,
+                "{species:?} top {top}"
+            );
+            assert!(bottom > -0.2, "{species:?} bottom {bottom}");
         }
     }
 }

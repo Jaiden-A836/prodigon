@@ -9,20 +9,28 @@ use bevy::{
 use prodigon_sim::{
     SimRng, SimTick,
     arena::Arena,
+    base::Station,
+    campaign::Profile,
     director::{Director, DirectorSignal, WAVES},
-    enemy::{Body, Enemy, Role},
+    enemy::{Body, Enemy, Species},
     events::SimEvent,
     hazards::Grenade,
     input::PlayerInput,
+    mission::{self, Objective},
     nav::NavField,
     player::Player,
-    weapons::Weapon,
+    props::Prop,
+    region::Region,
+    start_mission,
+    weapons::{Arsenal, Frame, Gun, Quality},
 };
 
 use crate::{
+    campaign::{self, Campaign},
+    controls::Look,
     flow::{Screen, SettingsOrigin, fresh_run},
     intro::IntroClock,
-    render::OffscreenOutput,
+    render::{OffscreenOutput, props},
     ui::settings_panel::{Draft, Tab},
 };
 
@@ -42,10 +50,27 @@ enum Shot {
     Lineup,
     /// A blast among a pack, caught mid flight.
     Carnage,
+    /// One page of the other species.
+    Menagerie(usize),
+    /// A weapon rolled with every part.
+    Rolled(usize),
+    /// A room of a generated level: the seed and the room.
+    Level(u64, usize),
+    /// A room of a region, with its props.
+    Region(Region, u64, usize),
+    /// A row of every prop.
+    Props(usize),
     /// A weapon at rest or at the moment of firing.
-    Arms(Weapon, bool),
+    Arms(Frame, bool),
     Paused,
     GameOver,
+    /// The base as the player arrives, with a stocked armory.
+    Base,
+    /// Stood on one spot of the base, looking a given way.
+    BaseView(Station, f32),
+    /// A station's panel.
+    Panel(Station),
+    Debrief,
 }
 
 const SHOTS: &[(&str, Shot)] = &[
@@ -63,9 +88,78 @@ const SHOTS: &[(&str, Shot)] = &[
     ("12-game-over", Shot::GameOver),
     ("13-lineup", Shot::Lineup),
     ("14-carnage", Shot::Carnage),
-    ("15-riveter-firing", Shot::Arms(Weapon::Riveter, true)),
-    ("16-boiler", Shot::Arms(Weapon::Boiler, false)),
-    ("17-lance", Shot::Arms(Weapon::Lance, false)),
+    ("15-riveter-firing", Shot::Arms(Frame::Riveter, true)),
+    ("16-boiler", Shot::Arms(Frame::Boiler, false)),
+    ("17-lance", Shot::Arms(Frame::Lance, false)),
+    ("18-small-kinds", Shot::Menagerie(0)),
+    ("19-duelist-kinds", Shot::Menagerie(1)),
+    ("20-bosses", Shot::Menagerie(2)),
+    ("21-level-start", Shot::Level(3, 0)),
+    ("22-level-room", Shot::Level(3, 2)),
+    ("23-level-large", Shot::Level(7, 3)),
+    ("24-stub", Shot::Arms(Frame::Stub, false)),
+    ("25-spiker", Shot::Arms(Frame::Spiker, false)),
+    ("26-mortar", Shot::Arms(Frame::Mortar, false)),
+    ("27-ripsaw", Shot::Arms(Frame::Ripsaw, false)),
+    ("28-arccoil", Shot::Arms(Frame::ArcCoil, false)),
+    ("29-harpoon", Shot::Arms(Frame::Harpoon, false)),
+    ("30-ram", Shot::Arms(Frame::Ram, false)),
+    ("31-furnace", Shot::Arms(Frame::Furnace, false)),
+    ("32-lodestone", Shot::Arms(Frame::Lodestone, false)),
+    ("33-limpet", Shot::Arms(Frame::Limpet, false)),
+    ("34-toll", Shot::Arms(Frame::Toll, false)),
+    ("35-choir", Shot::Arms(Frame::Choir, false)),
+    ("36-crucible", Shot::Arms(Frame::Crucible, false)),
+    ("37-rolled", Shot::Rolled(0)),
+    ("38-rolled", Shot::Rolled(1)),
+    ("39-rolled", Shot::Rolled(2)),
+    ("40-rolled", Shot::Rolled(3)),
+    ("41-base", Shot::Base),
+    ("42-base-armory", Shot::BaseView(Station::Armory, 1.57)),
+    ("43-base-bench", Shot::BaseView(Station::Workbench, 1.57)),
+    ("44-base-range", Shot::BaseView(Station::Range, 0.0)),
+    ("45-panel-table", Shot::Panel(Station::Table)),
+    ("46-panel-armory", Shot::Panel(Station::Armory)),
+    ("47-panel-workbench", Shot::Panel(Station::Workbench)),
+    (
+        "48-panel-quartermaster",
+        Shot::Panel(Station::Quartermaster),
+    ),
+    ("49-panel-range", Shot::Panel(Station::Range)),
+    ("50-panel-pit", Shot::Panel(Station::Pit)),
+    ("51-panel-lift", Shot::Panel(Station::Lift)),
+    ("52-panel-trophies", Shot::Panel(Station::Trophies)),
+    ("53-debrief", Shot::Debrief),
+    ("54-pumpworks", Shot::Region(Region::Pumpworks, 4, 2)),
+    ("55-pumpworks-hall", Shot::Region(Region::Pumpworks, 9, 3)),
+    ("56-cold-store", Shot::Region(Region::ColdStore, 4, 2)),
+    ("57-cold-store-hall", Shot::Region(Region::ColdStore, 9, 3)),
+    ("58-undercroft", Shot::Region(Region::Undercroft, 4, 2)),
+    ("59-undercroft-hall", Shot::Region(Region::Undercroft, 9, 3)),
+    ("60-props", Shot::Props(0)),
+    ("61-props", Shot::Props(1)),
+];
+
+const MENAGERIE: [&[(Species, f32, f32)]; 3] = [
+    &[
+        (Species::Skitter, -2.4, -3.0),
+        (Species::Bloater, -1.0, -4.0),
+        (Species::Creeper, 0.3, -3.2),
+        (Species::Shrike, 1.5, -4.0),
+        (Species::Nest, 3.4, -5.0),
+    ],
+    &[
+        (Species::Tether, -2.4, -4.0),
+        (Species::Sightline, -0.7, -4.2),
+        (Species::Stitcher, 0.9, -4.2),
+        (Species::Bulwark, 3.0, -5.0),
+    ],
+    &[
+        (Species::FurnaceTitan, -5.5, -10.0),
+        (Species::DrownedEngine, -1.8, -11.0),
+        (Species::MotherStitch, 2.2, -10.5),
+        (Species::Bellkeeper, 5.8, -10.0),
+    ],
 ];
 
 #[derive(Resource)]
@@ -118,30 +212,64 @@ fn prepare(world: &mut World, shot: Shot) {
             }
         }
         Shot::Roster => roster(world),
-        Shot::Arms(weapon, _) => {
-            stage(world, &[(Role::Fodder, false, 1.6, -7.0)]);
-            world.resource_mut::<Player>().arsenal.weapon = weapon;
+        Shot::Arms(frame, _) => {
+            stage(world, &[(Species::Gnasher, 1.6, -7.0)]);
+            hold(world, Gun::plain(frame));
+        }
+        Shot::Rolled(index) => {
+            stage(world, &[(Species::Gnasher, 1.6, -7.0)]);
+            let frame = Frame::ALL[(index * 3 + 1) % Frame::ALL.len()];
+            let mut rng = fastrand::Rng::with_seed(index as u64 + 4);
+            hold(world, Gun::roll(&mut rng, frame, Quality::Cursed, 3));
         }
         Shot::Lineup => stage(
             world,
             &[
-                (Role::Fodder, false, -2.1, -3.0),
-                (Role::Fodder, true, -0.8, -3.2),
-                (Role::Duelist, false, 0.7, -3.4),
-                (Role::Anchor, false, 2.8, -4.6),
+                (Species::Gnasher, -2.1, -3.0),
+                (Species::Retcher, -0.8, -3.2),
+                (Species::Warden, 0.7, -3.4),
+                (Species::Hulk, 2.8, -4.6),
             ],
         ),
+        Shot::Menagerie(page) => stage(world, MENAGERIE[page]),
         Shot::Carnage => stage(
             world,
             &[
-                (Role::Fodder, false, -1.6, -5.0),
-                (Role::Fodder, false, -0.6, -6.2),
-                (Role::Fodder, true, 0.4, -5.4),
-                (Role::Fodder, false, 1.4, -6.0),
-                (Role::Duelist, false, 2.6, -6.4),
-                (Role::Duelist, false, -2.8, -6.6),
+                (Species::Gnasher, -1.6, -5.0),
+                (Species::Gnasher, -0.6, -6.2),
+                (Species::Retcher, 0.4, -5.4),
+                (Species::Gnasher, 1.4, -6.0),
+                (Species::Warden, 2.6, -6.4),
+                (Species::Warden, -2.8, -6.6),
             ],
         ),
+        Shot::Level(seed, room) => level(world, Region::Foundry, seed, room),
+        Shot::Region(region, seed, room) => level(world, region, seed, room),
+        Shot::Props(page) => {
+            stage(world, &[]);
+            let start = world.resource::<Player>().pos;
+            for (i, &kind) in props::KINDS.iter().skip(page * 7).take(7).enumerate() {
+                let x = (i as f32 - 3.0) * 1.9;
+                let z = -7.0 - (i % 2) as f32 * 2.5;
+                world.spawn(Prop::new(kind, start + Vec3::new(x, 0.0, z)));
+            }
+        }
+        Shot::Base => home(world, None),
+        Shot::BaseView(station, yaw) => home(world, Some((station, yaw))),
+        Shot::Panel(station) => {
+            home(world, None);
+            world.resource_mut::<Campaign>().station = Some(station);
+            set_screen(world, Screen::Station);
+        }
+        Shot::Debrief => {
+            home(world, None);
+            let mut campaign = world.resource_mut::<Campaign>();
+            let offer = campaign.offers[0].clone();
+            let carried = campaign.profile.arsenal().guns;
+            let report = campaign.profile.extracted(&offer, carried);
+            campaign.debrief = Some(report);
+            set_screen(world, Screen::Debrief);
+        }
         Shot::Paused => set_screen(world, Screen::Paused),
         Shot::GameOver => {
             let mut player = world.resource_mut::<Player>();
@@ -150,6 +278,53 @@ fn prepare(world: &mut World, shot: Shot) {
             set_screen(world, Screen::GameOver);
         }
     }
+}
+
+/// A profile some way into the campaign.
+fn veteran(world: &mut World) {
+    let mut rng = fastrand::Rng::with_seed(12);
+    let mut profile = Profile {
+        seed: 5,
+        completed: 7,
+        scrap: 340,
+        kills: 612,
+        deaths: 3,
+        unlocked: Frame::ALL.to_vec(),
+        slain: Species::ALL.to_vec(),
+        ..default()
+    };
+    for i in 0..10 {
+        let quality = [Quality::Worked, Quality::Forged, Quality::Cursed][i % 3];
+        profile
+            .armory
+            .push(Gun::roll(&mut rng, Frame::ALL[i + 1], quality, 2));
+    }
+    for slot in 0..3 {
+        profile.equip(slot, slot);
+    }
+    world.insert_resource(Campaign::new(profile));
+}
+
+/// Stands somewhere in the base.
+fn home(world: &mut World, at: Option<(Station, f32)>) {
+    veteran(world);
+    campaign::go_home(world);
+    if let Some((station, yaw)) = at {
+        let back = Quat::from_rotation_y(yaw) * Vec3::Z * 3.5;
+        let pos = station.pos() + back;
+        let mut player = world.resource_mut::<Player>();
+        player.pos = pos;
+        player.previous_pos = pos;
+        world.resource_mut::<Look>().yaw = yaw;
+        world.resource_mut::<PlayerInput>().yaw = yaw;
+        world.resource_mut::<Player>().yaw = yaw;
+    }
+    set_screen(world, Screen::InGame);
+}
+
+/// Puts one weapon in the player's hands.
+fn hold(world: &mut World, gun: Gun) {
+    world.resource_mut::<Player>().arsenal = Arsenal::new([Some(gun), None, None, None]);
 }
 
 /// Starts a run in an empty module with every wave held back.
@@ -168,28 +343,47 @@ fn hush(world: &mut World, sector: u32) -> Vec3 {
 }
 
 /// Stands enemies in front of the player, facing back.
-fn stage(world: &mut World, cast: &[(Role, bool, f32, f32)]) {
+fn stage(world: &mut World, cast: &[(Species, f32, f32)]) {
     let start = hush(world, 1);
-    for &(role, ranged, x, z) in cast {
+    for &(species, x, z) in cast {
         let pos = start + Vec3::new(x, 0.0, z);
-        let mut body = Body::new(role, pos);
+        let mut body = Body::new(species, pos);
         body.yaw = std::f32::consts::PI;
-        world.spawn((Enemy::new(role, ranged, 1, pos, 99.0), body));
+        let mut enemy = Enemy::new(species, 1, pos, 99.0);
+        enemy.perched = false;
+        world.spawn((enemy, body));
     }
+    set_screen(world, Screen::InGame);
+}
+
+/// Stands in the doorway side of one room of a generated level, looking in.
+fn level(world: &mut World, region: Region, seed: u64, room: usize) {
+    fresh_run(world);
+    let mut config = mission::Config::new(seed, Objective::Relight, 3);
+    config.region = region;
+    start_mission(world, config);
+    let arena = world.resource::<Arena>();
+    let room = &arena.rooms[room % arena.rooms.len()];
+    let centre = room.center();
+    let at = Vec3::new(centre.x, 0.0, room.max.y - 1.2);
+    let at = at.with_y(arena.floor_at(at + Vec3::Y * 4.0));
+    let mut player = world.resource_mut::<Player>();
+    player.pos = at;
+    player.previous_pos = at;
     set_screen(world, Screen::InGame);
 }
 
 /// One of each role winding up in a later module, to check silhouettes.
 fn roster(world: &mut World) {
     let start = hush(world, 3);
-    for (role, ranged, x, z) in [
-        (Role::Fodder, false, -2.2, -4.5),
-        (Role::Fodder, true, -0.9, -5.5),
-        (Role::Duelist, false, 0.9, -6.0),
-        (Role::Anchor, false, 4.0, -8.0),
+    for (species, x, z) in [
+        (Species::Gnasher, -2.2, -4.5),
+        (Species::Retcher, -0.9, -5.5),
+        (Species::Warden, 0.9, -6.0),
+        (Species::Hulk, 4.0, -8.0),
     ] {
         let pos = start + Vec3::new(x, 0.0, z);
-        world.spawn((Enemy::new(role, ranged, 0, pos, 0.0), Body::new(role, pos)));
+        world.spawn((Enemy::new(species, 0, pos, 0.0), Body::new(species, pos)));
     }
     set_screen(world, Screen::InGame);
 }
@@ -225,13 +419,14 @@ fn drive(world: &mut World) {
     if let Shot::Intro(at) = shot {
         world.resource_mut::<IntroClock>().t = at;
     }
-    if let Shot::Arms(weapon, true) = shot
+    if let Shot::Arms(frame, true) = shot
         && step == SETTLE - 2
     {
         let from = world.resource::<Player>().eye();
         let to = from + Vec3::new(0.0, -0.4, -9.0);
+        world.write_message(SimEvent::Fired { frame });
         world.write_message(SimEvent::Shot {
-            weapon,
+            frame,
             from,
             to,
             surface: Some(to),

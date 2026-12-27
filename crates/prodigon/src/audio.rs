@@ -9,16 +9,18 @@ use std::{collections::HashMap, fs, io, path::Path, sync::Arc};
 
 use bevy::{audio::AddAudioSource, prelude::*};
 use prodigon_sim::{
-    director::Director,
-    enemy::{Attack, Body, Enemy, Role},
+    arena::Arena,
+    director::{Director, Mutator},
+    enemy::{Attack, Body, Enemy, Role, Species},
     events::SimEvent,
     player::Player,
-    weapons::Weapon,
+    region::Region,
+    weapons::Frame,
 };
 
 use crate::{
     flow::{Screen, SettingsOrigin},
-    render::monsters::Kind,
+    render::monsters::{Kind, rig, voice_rate},
     settings::Settings,
 };
 use mixer::{Command, Inbox, Mixer, MixerStream};
@@ -60,6 +62,14 @@ impl Cues {
 
     fn at(&mut self, sfx: Sfx, at: Vec3, gain: f32) {
         self.push(sfx, Some(at), gain);
+    }
+
+    /// A monster's cry, pitched to its species.
+    fn voice(&mut self, sfx: Sfx, species: Species, at: Vec3, gain: f32) {
+        self.at(sfx, at, gain);
+        if let Some(cue) = self.0.last_mut() {
+            cue.rate *= voice_rate(species);
+        }
     }
 
     /// Queues a sound with a slightly varied pitch.
@@ -121,80 +131,105 @@ fn from_events(
     mut events: MessageReader<SimEvent>,
     mut cues: ResMut<Cues>,
     enemies: Query<&Enemy>,
-    mut kinds: Local<HashMap<Entity, Kind>>,
+    director: Res<Director>,
+    mut kinds: Local<HashMap<Entity, Species>>,
 ) {
+    // No bells under the silence mutator.
+    let bells = director.mutator != Some(Mutator::Silence);
     for event in events.read() {
         match *event {
+            SimEvent::Fired { frame } => cues.own(Sfx::Gun(frame), 0.85),
             SimEvent::Shot {
-                weapon,
-                to,
-                surface,
-                ..
+                frame, to, surface, ..
             } => {
-                let (sfx, chance) = match weapon {
-                    Weapon::Riveter => (Sfx::Riveter, 0.3),
-                    Weapon::Boiler => (Sfx::Boiler, 0.15),
-                    Weapon::Lance => (Sfx::Lance, 1.0),
+                let chance = match frame {
+                    Frame::Boiler => 0.15,
+                    Frame::Lance => 1.0,
+                    _ => 0.3,
                 };
-                cues.own(sfx, 0.85);
                 if surface.is_some() && fastrand::f32() < chance {
                     cues.at(Sfx::Ricochet, to, 0.7);
                 }
             }
-            SimEvent::EnemySpawned { entity, role, pos } => {
-                let ranged = enemies.get(entity).is_ok_and(|e| e.ranged);
-                let kind = Kind::of(role, ranged);
-                kinds.insert(entity, kind);
+            SimEvent::Arc { to, .. } => {
+                if fastrand::f32() < 0.25 {
+                    cues.at(Sfx::Ricochet, to, 0.5);
+                }
+            }
+            SimEvent::EnemySpawned {
+                entity,
+                species,
+                pos,
+            } => {
+                kinds.insert(entity, species);
                 cues.at(Sfx::Teleport, pos, 0.8);
                 if fastrand::f32() < 0.6 {
-                    cues.at(Sfx::Sight(kind), pos, 0.9);
+                    cues.voice(Sfx::Sight(rig(species)), species, pos, 0.9);
                     if let Some(cue) = cues.0.last_mut() {
                         cue.delay = 0.25 + fastrand::f32() * 0.4;
                     }
                 }
             }
             SimEvent::EnemyHit {
-                entity, role, pos, ..
+                entity,
+                species,
+                pos,
+                ..
             } => {
                 cues.at(Sfx::Hit, pos, 1.0);
                 if enemies.get(entity).is_ok_and(|e| e.flinch > 0.0) {
-                    let kind = kinds.get(&entity).copied();
-                    let kind = kind.unwrap_or_else(|| Kind::of(role, false));
-                    cues.at(Sfx::Pain(kind), pos, 0.8);
+                    cues.voice(Sfx::Pain(rig(species)), species, pos, 0.8);
                 }
             }
             SimEvent::EnemyKilled {
                 entity,
-                role,
+                species,
                 pos,
                 gib,
                 ..
             } => {
-                let kind = kinds
-                    .remove(&entity)
-                    .unwrap_or_else(|| Kind::of(role, false));
-                cues.own(Sfx::Kill, if role == Role::Fodder { 0.55 } else { 0.9 });
+                kinds.remove(&entity);
+                let fodder = species.role() == Role::Fodder;
+                cues.own(Sfx::Kill, if fodder { 0.55 } else { 0.9 });
                 if gib {
                     cues.at(Sfx::Gib, pos, 1.2);
                 }
-                cues.at(Sfx::Die(kind), pos, 1.1);
+                cues.voice(Sfx::Die(rig(species)), species, pos, 1.1);
             }
-            SimEvent::EnemyWindup {
-                role, attack, pos, ..
-            } => {
-                let kind = Kind::of(role, attack == Attack::Spit);
-                cues.at(Sfx::Windup(kind), pos, 1.0);
+            SimEvent::EnemyWindup { species, pos, .. } => {
+                cues.voice(Sfx::Windup(rig(species)), species, pos, 1.0);
             }
             SimEvent::EnemyExecute { attack, pos, .. } => {
                 let sfx = match attack {
                     Attack::Bite => Sfx::Bite,
-                    Attack::Spit => Sfx::Spit,
-                    Attack::Bolt | Attack::Barrage => Sfx::Cannon,
-                    Attack::Lunge => Sfx::Slash,
-                    Attack::Shockwave => Sfx::Slam,
+                    Attack::Spit | Attack::Glob => Sfx::Spit,
+                    Attack::Bolt | Attack::Barrage | Attack::Volley => Sfx::Cannon,
+                    Attack::Snipe => Sfx::Gun(Frame::Lance),
+                    Attack::Lunge | Attack::Hook => Sfx::Slash,
+                    Attack::Shockwave | Attack::Slam | Attack::Charge => Sfx::Slam,
+                    Attack::Burst => Sfx::Explosion,
+                    Attack::Raise => Sfx::Rise,
+                    Attack::Hatch => Sfx::Gib,
                 };
                 cues.at(sfx, pos, 1.1);
             }
+            SimEvent::Hooked { from } => cues.at(Sfx::Shove, from, 1.2),
+            SimEvent::Raised { pos } => cues.at(Sfx::Teleport, pos, 1.0),
+            SimEvent::RoomSealed => {
+                cues.own(Sfx::Gate, 1.0);
+                if bells {
+                    cues.own(Sfx::Alarm, 0.5);
+                }
+            }
+            SimEvent::RoomCleared => cues.own(Sfx::Clunk, 1.0),
+            SimEvent::ObjectiveStep => cues.own(Sfx::Chime, 0.9),
+            SimEvent::ObjectiveComplete => {
+                cues.own(Sfx::Clear, 1.0);
+                if bells {
+                    cues.own(Sfx::Alarm, 0.8);
+                }
+            }
+            SimEvent::Extracted => cues.own(Sfx::Clear, 1.0),
             SimEvent::PlatingHit => cues.own(Sfx::PlatingHit, 0.8),
             SimEvent::HealthHit => cues.own(Sfx::HealthHit, 0.9),
             SimEvent::PlatingRegenStarted => cues.own(Sfx::RegenStart, 0.7),
@@ -224,6 +259,15 @@ fn from_events(
             SimEvent::Slid => cues.own(Sfx::Slide, 0.8),
             SimEvent::WeaponSwitched => cues.own(Sfx::Click, 0.8),
             SimEvent::PlayerDied => cues.own(Sfx::Death, 1.0),
+            SimEvent::PropWorked { pos, .. } => cues.at(Sfx::Clunk, pos, 1.0),
+            SimEvent::CorpseGibbed { pos, .. } => cues.at(Sfx::Gib, pos, 1.0),
+            SimEvent::DoorMoved { pos } => cues.at(Sfx::Door, pos, 1.2),
+            SimEvent::DoorStopped { pos } => cues.at(Sfx::Clunk, pos, 1.1),
+            SimEvent::PickedUp => {
+                cues.own(Sfx::Click, 1.0);
+                cues.own(Sfx::Chime, 0.5);
+            }
+            SimEvent::StationUsed(_) => cues.own(Sfx::Clunk, 0.8),
             SimEvent::Hurt { .. } => {}
         }
     }
@@ -286,8 +330,8 @@ fn surroundings(
             .collect();
         if !near.is_empty() {
             let (enemy, body) = near[fastrand::usize(..near.len())];
-            let kind = Kind::of(enemy.role, enemy.ranged);
-            cues.at(Sfx::Sight(kind), body.center(), 0.45);
+            let species = enemy.species;
+            cues.voice(Sfx::Sight(rig(species)), species, body.center(), 0.45);
         }
     }
 }
@@ -360,7 +404,8 @@ fn theme_for(screen: Screen, origin: Screen, cleared: bool) -> Theme {
         Screen::Intro => Theme::Intro,
         Screen::InGame if cleared => Theme::Cleared,
         Screen::InGame => Theme::Battle,
-        Screen::Paused => Theme::Paused,
+        Screen::Debrief => Theme::Cleared,
+        Screen::Paused | Screen::Station => Theme::Paused,
         Screen::Settings if origin == Screen::MainMenu => Theme::Menu,
         Screen::Settings => Theme::Paused,
         Screen::GameOver => Theme::Death,
@@ -373,6 +418,7 @@ fn direct(
     state: Res<State<Screen>>,
     origin: Res<SettingsOrigin>,
     director: Res<Director>,
+    arena: Res<Arena>,
     player: Res<Player>,
     enemies: Query<(&Enemy, &Body)>,
     link: Res<Link>,
@@ -405,7 +451,14 @@ fn direct(
             Intensity::Alert
         }
     };
-    let key = [0, -2, 3, -4][(director.sector.max(1) as usize - 1) % 4];
+    // Each region has its own key; arena runs change it by sector.
+    let key = match Region::ALL.into_iter().find(|r| r.name() == arena.name) {
+        Some(Region::Foundry) => 0,
+        Some(Region::Pumpworks) => -3,
+        Some(Region::ColdStore) => 5,
+        Some(Region::Undercroft) => -5,
+        None => [0, -2, 3, -4][(director.sector.max(1) as usize - 1) % 4],
+    };
     if (*told != Some((theme, intensity, key)) || *refresh <= 0.0)
         && let Ok(mut inbox) = link.0.lock()
     {
@@ -489,19 +542,19 @@ pub fn preview(dir: &Path) -> io::Result<()> {
         (0.0, Sfx::Alarm),
         (0.8, Sfx::Teleport),
         (1.2, Sfx::Sight(Kind::Gnasher)),
-        (2.4, Sfx::Riveter),
-        (2.52, Sfx::Riveter),
+        (2.4, Sfx::Gun(Frame::Riveter)),
+        (2.52, Sfx::Gun(Frame::Riveter)),
         (2.55, Sfx::Hit),
-        (2.66, Sfx::Riveter),
+        (2.66, Sfx::Gun(Frame::Riveter)),
         (2.7, Sfx::Pain(Kind::Gnasher)),
-        (2.8, Sfx::Riveter),
+        (2.8, Sfx::Gun(Frame::Riveter)),
         (2.85, Sfx::Die(Kind::Gnasher)),
-        (3.6, Sfx::Boiler),
+        (3.6, Sfx::Gun(Frame::Boiler)),
         (3.65, Sfx::Gib),
         (4.8, Sfx::Windup(Kind::Hulk)),
         (6.1, Sfx::Slam),
         (6.3, Sfx::PlatingHit),
-        (7.2, Sfx::Lance),
+        (7.2, Sfx::Gun(Frame::Lance)),
         (8.0, Sfx::Throw),
         (8.9, Sfx::Explosion),
         (9.4, Sfx::Die(Kind::Hulk)),

@@ -2,9 +2,13 @@
 
 use bevy::prelude::*;
 use noise::{Fbm, MultiFractal, NoiseFn, Perlin};
-use prodigon_sim::weapons::Weapon;
+use prodigon_sim::weapons::{Frame, Gun};
 
 use super::model::{BONES, Bone, Model};
+
+mod frames;
+
+pub use frames::{projectile, rod};
 
 /// Side of the atlas in pixels: four by four cells.
 pub const SIZE: u32 = 128;
@@ -25,11 +29,14 @@ mod tile {
     pub const FLASH: u8 = 9;
     pub const GAUGE: u8 = 10;
     pub const WOOD: u8 = 11;
+    pub const BLOOD: u8 = 12;
+    pub const BILE: u8 = 13;
+    pub const VIOLET: u8 = 14;
 }
 
 /// One weapon: what stays put, what recoils and where the barrel ends.
-pub struct Gun {
-    pub weapon: Weapon,
+pub struct Rig {
+    pub frame: Frame,
     pub body: Model,
     pub moving: Model,
     pub muzzle: Vec3,
@@ -155,7 +162,7 @@ fn grip(model: &mut Model) {
 }
 
 /// A pneumatic rivet driver: receiver, air cylinder and a punching barrel.
-fn riveter() -> Gun {
+fn riveter() -> Rig {
     let mut body = blank();
     grip(&mut body);
     right_arm(&mut body);
@@ -224,8 +231,8 @@ fn riveter() -> Gun {
         0.015,
         &[(-0.45, 0.048, 0.048), (-0.52, 0.058, 0.058)],
     );
-    Gun {
-        weapon: Weapon::Riveter,
+    Rig {
+        frame: Frame::Riveter,
         body,
         moving,
         muzzle: Vec3::new(0.0, 0.015, -0.56),
@@ -233,7 +240,7 @@ fn riveter() -> Gun {
 }
 
 /// A twin barrelled pressure cannon fed by a small brass boiler.
-fn boiler() -> Gun {
+fn boiler() -> Rig {
     let mut body = blank();
     grip(&mut body);
     right_arm(&mut body);
@@ -294,8 +301,8 @@ fn boiler() -> Gun {
         );
     }
     left_arm(&mut pump, -0.095, -0.3);
-    Gun {
-        weapon: Weapon::Boiler,
+    Rig {
+        frame: Frame::Boiler,
         body,
         moving: pump,
         muzzle: Vec3::new(0.0, 0.025, -0.58),
@@ -303,7 +310,7 @@ fn boiler() -> Gun {
 }
 
 /// An arc lance: two rails around a charged core ringed with coils.
-fn lance() -> Gun {
+fn lance() -> Rig {
     let mut body = blank();
     grip(&mut body);
     right_arm(&mut body);
@@ -380,17 +387,28 @@ fn lance() -> Gun {
             part(&mut coils, tile::BRASS, [0.0, y, z], [0.14, 0.018, 0.03]);
         }
     }
-    Gun {
-        weapon: Weapon::Lance,
+    Rig {
+        frame: Frame::Lance,
         body,
         moving: coils,
         muzzle: Vec3::new(0.0, 0.01, -0.68),
     }
 }
 
-/// All three weapons.
-pub fn guns() -> [Gun; 3] {
-    [riveter(), boiler(), lance()]
+/// The model of one weapon with its parts fitted.
+pub fn model(gun: Gun) -> Rig {
+    let mut rig = frames::frame(gun.frame);
+    frames::fit(&mut rig, gun);
+    rig
+}
+
+/// The weapon on its own, for the armory wall and the floor.
+pub fn display(gun: Gun) -> Rig {
+    let mut rig = model(gun);
+    let arms = [tile::GLOVE, tile::SLEEVE];
+    rig.body.strip(&arms);
+    rig.moving.strip(&arms);
+    rig
 }
 
 /// The star of fire at a muzzle.
@@ -486,6 +504,9 @@ fn texel(cell: u8, x: u32, y: u32, n: f32, m: f32) -> [u8; 4] {
             let grain = 0.8 + 0.3 * ((x as f32 * 0.8 + m * 7.0).sin().abs());
             shade([104, 66, 36], base * grain * bevel)
         }
+        tile::BLOOD => shade([214, 30, 22], 1.0 + n * 0.6 + speck),
+        tile::BILE => shade([132, 196, 48], 1.0 + n * 0.6 + speck),
+        tile::VIOLET => shade([168, 92, 220], 1.0 + n * 0.6 + speck),
         _ => [255, 0, 255],
     };
     [rgb[0], rgb[1], rgb[2], 255]

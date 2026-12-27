@@ -91,6 +91,22 @@ fn cell(tile: u8) -> Rect {
 }
 
 impl Model {
+    /// Moves every point up.
+    pub fn lift(&mut self, by: f32) {
+        for point in &mut self.points {
+            point.at.y += by;
+        }
+    }
+
+    /// Takes off every face painted from one of these atlas cells.
+    pub fn strip(&mut self, tiles: &[u8]) {
+        self.quads.retain(|quad| {
+            let sum: Vec2 = quad.uv.iter().map(|&uv| Vec2::from(uv)).sum();
+            let at = sum / 4.0 * 4.0;
+            !tiles.contains(&(at.x as u8 + at.y as u8 * 4))
+        });
+    }
+
     /// An empty model on the given joint positions.
     pub fn new(pivots: [Vec3; BONES]) -> Self {
         Self {

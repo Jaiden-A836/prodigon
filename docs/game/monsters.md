@@ -109,6 +109,26 @@ A kill removes the enemy, [heals](combat.md#healing), extends the
 [chain](combat.md#chain-and-overdrive) and adds score. A large enough final blow
 [gibs](combat.md#gibs) the body.
 
+## The wider roster
+
+Every kind is one entry in `enemy/species.rs`.
+
+| Monster | Job |
+| --- | --- |
+| Skitter | Tiny, comes in numbers |
+| Bloater | Walks in and bursts |
+| Creeper | Drops from the ceiling |
+| Shrike | Flies and shoots from above |
+| Tether | Hooks and drags you; bash or break line of sight |
+| Sightline | Sniper with a visible aim line |
+| Bulwark | Front shield; flank it or use blasts |
+| Stitcher | Raises corpses that were not gibbed |
+| Nest | Objective target that hatches skitters |
+
+Bosses, one per region, in three stages: Furnace Titan, Drowned Engine, Mother Stitch, The Bellkeeper.
+
+Elites carry up to two visible traits: Plated, Swift, Volatile, Splitting, Slag-blooded, Warded, Pack Leader, Leech.
+
 ## See also
 
 [Combat](combat.md) · [Weapons](weapons.md) · [Sectors](sectors.md) ·

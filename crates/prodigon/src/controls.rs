@@ -25,6 +25,7 @@ pub enum Action {
     Weapon1,
     Weapon2,
     Weapon3,
+    Weapon4,
 }
 
 /// The key or mouse button assigned to an action.
@@ -75,6 +76,7 @@ impl Default for Bindings {
             (Weapon1, Key(KeyCode::Digit1)),
             (Weapon2, Key(KeyCode::Digit2)),
             (Weapon3, Key(KeyCode::Digit3)),
+            (Weapon4, Key(KeyCode::Digit4)),
         ])
     }
 }
@@ -195,6 +197,7 @@ fn held(actions: &ActionState<Action>) -> Buttons {
             down(Action::Weapon1),
             down(Action::Weapon2),
             down(Action::Weapon3),
+            down(Action::Weapon4),
         ],
     }
 }

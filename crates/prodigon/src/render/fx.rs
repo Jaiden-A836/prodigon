@@ -14,7 +14,7 @@ use prodigon_sim::{
     enemy::{Attack, Role},
     events::SimEvent,
     player::Player,
-    weapons::Weapon,
+    weapons::Frame,
 };
 
 use super::{
@@ -150,7 +150,7 @@ impl Particles {
     }
 
     /// Lays specks along a line, as a tracer or a beam.
-    fn streak(&mut self, from: Vec3, to: Vec3, ramp: Ramp, spacing: f32, size: f32, life: f32) {
+    pub fn streak(&mut self, from: Vec3, to: Vec3, ramp: Ramp, spacing: f32, size: f32, life: f32) {
         let length = from.distance(to);
         let count = (length / spacing) as usize;
         for i in 0..count {
@@ -441,7 +441,7 @@ fn react(
     for event in events.read() {
         match *event {
             SimEvent::Shot {
-                weapon,
+                frame,
                 from,
                 to,
                 surface,
@@ -450,21 +450,20 @@ fn react(
                     continue;
                 };
                 let muzzle = from + *dir * 0.9 + right * 0.2 - Vec3::Y * 0.17;
-                match weapon {
-                    Weapon::Riveter => {
-                        particles.streak(muzzle, to, Ramp::Tracer, 1.6, 0.028, 0.07);
-                    }
-                    Weapon::Lance => {
+                match frame {
+                    Frame::Lance => {
                         particles.streak(muzzle, to, Ramp::Beam, 0.12, 0.05, 0.45);
                     }
-                    Weapon::Boiler => {}
+                    Frame::Boiler => {}
+                    _ => particles.streak(muzzle, to, Ramp::Tracer, 1.6, 0.028, 0.07),
                 }
                 if !fired {
                     fired = true;
-                    let (punch, light) = match weapon {
-                        Weapon::Riveter => (0.02, 6.0),
-                        Weapon::Boiler => (0.07, 9.0),
-                        Weapon::Lance => (0.09, 11.0),
+                    let (punch, light) = match frame {
+                        Frame::Boiler => (0.07, 9.0),
+                        Frame::Lance => (0.09, 11.0),
+                        Frame::Stub => (0.035, 7.0),
+                        _ => (0.02, 6.0),
                     };
                     feel.punch = f32::max(feel.punch, punch);
                     feel.trauma = (feel.trauma + punch * 2.0).min(1.0);
@@ -490,7 +489,7 @@ fn react(
                         normal * 2.5,
                         Spray {
                             ramp: Ramp::Spark,
-                            count: if weapon == Weapon::Boiler { 3 } else { 9 },
+                            count: if frame == Frame::Boiler { 3 } else { 9 },
                             spread: 3.5,
                             size: 0.022,
                             life: 0.28,
@@ -511,7 +510,7 @@ fn react(
                             drag: 3.0,
                         },
                     );
-                    let size = if weapon == Weapon::Lance { 0.45 } else { 0.14 };
+                    let size = if frame == Frame::Lance { 0.45 } else { 0.14 };
                     decals.add(Mark::Hole, to, normal, size, 1.0);
                 }
             }
@@ -541,17 +540,32 @@ fn react(
                     decals.add(Mark::Splat, pos + *ray * distance, normal, size, 0.9);
                 }
             }
+            SimEvent::CorpseGibbed { pos, .. } => {
+                particles.spray(
+                    pos + Vec3::Y * 0.3,
+                    Vec3::Y * 2.5,
+                    Spray {
+                        ramp: Ramp::Blood,
+                        count: 60,
+                        spread: 4.0,
+                        gravity: 14.0,
+                        life: 0.8,
+                        drag: 0.8,
+                        size: 0.09,
+                    },
+                );
+            }
             SimEvent::EnemyKilled {
-                role,
+                species,
                 pos,
                 dir,
                 gib,
                 ..
             } => {
                 feel.kill = 0.3;
-                let (bulk, stop): (f32, f32) = match role {
+                let (bulk, stop): (f32, f32) = match species.role() {
                     Role::Fodder => (1.0, 0.0),
-                    Role::Duelist => (1.8, 0.07),
+                    Role::Duelist | Role::Support => (1.8, 0.07),
                     Role::Anchor => (3.0, 0.14),
                 };
                 feel.hitstop = feel.hitstop.max(if gib { stop + 0.04 } else { stop });
@@ -606,8 +620,12 @@ fn react(
                     decals.add(Mark::Scorch, floor, Vec3::Y, 3.4, 1.0);
                 }
             }
-            SimEvent::EnemySpawned { pos, role, .. } => {
-                let height = if role == Role::Fodder { 0.6 } else { 1.3 };
+            SimEvent::EnemySpawned { pos, species, .. } => {
+                let height = if species.role() == Role::Fodder {
+                    0.6
+                } else {
+                    1.3
+                };
                 flashes.add(pos + Vec3::Y * height, Vec3::new(0.7, 0.8, 1.8), 6.0, 0.4);
                 for i in 0..110 {
                     let angle = i as f32 * 2.399_963;
@@ -709,7 +727,7 @@ fn react(
                 feel.chain_time = 2.5;
             }
             SimEvent::OverdriveStarted => feel.gold = 0.45,
-            SimEvent::SectorStarted { .. } => {
+            SimEvent::SectorStarted { .. } | SimEvent::Extracted => {
                 decals.clear();
                 particles.live.clear();
                 flashes.0.clear();
@@ -723,6 +741,7 @@ fn react(
 fn ambient(
     time: Res<Time>,
     arena: Res<Arena>,
+    player: Res<Player>,
     mut particles: ResMut<Particles>,
     mut flashes: ResMut<Flashes>,
     mut mood: ResMut<Mood>,
@@ -736,9 +755,13 @@ fn ambient(
     budget.0 += time.delta_secs() * 14.0;
     while budget.0 >= 1.0 {
         budget.0 -= 1.0;
-        for &torch in &arena.torches {
+        // Only the torches near enough to matter burn.
+        for torch in &arena.torches {
+            if torch.pos.distance_squared(player.pos) > 30.0 * 30.0 {
+                continue;
+            }
             particles.spray(
-                torch + Vec3::Y * 0.12,
+                torch.pos + Vec3::Y * 0.12,
                 Vec3::Y * 0.7,
                 Spray {
                     ramp: Ramp::Flame,

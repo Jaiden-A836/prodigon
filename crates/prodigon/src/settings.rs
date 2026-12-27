@@ -109,7 +109,7 @@ pub struct Store(Option<PathBuf>);
 
 impl Store {
     /// Reads a saved file, falling back to defaults.
-    fn load<T: DeserializeOwned + Default>(&self, name: &str) -> T {
+    pub fn load<T: DeserializeOwned + Default>(&self, name: &str) -> T {
         let Some(path) = self.0.as_ref().map(|d| d.join(name)) else {
             return T::default();
         };
@@ -119,6 +119,38 @@ impl Store {
                 T::default()
             }),
             Err(_) => T::default(),
+        }
+    }
+
+    /// Reads a file that must not be lost, falling back to the copy kept beside
+    /// it.
+    pub fn load_guarded<T: DeserializeOwned + Default>(&self, name: &str) -> T {
+        let read = |name: &str| -> Option<T> {
+            let path = self.0.as_ref()?.join(name);
+            serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
+        };
+        read(name)
+            .or_else(|| read(&format!("{name}.bak")))
+            .unwrap_or_default()
+    }
+
+    /// Writes a file so that a crash half way leaves the old one whole.
+    pub fn save_guarded<T: Serialize>(&self, name: &str, value: &T) {
+        let Some(dir) = &self.0 else {
+            return;
+        };
+        let (target, fresh) = (dir.join(name), dir.join(format!("{name}.new")));
+        let written = fs::create_dir_all(dir)
+            .and_then(|()| serde_json::to_string_pretty(value).map_err(std::io::Error::from))
+            .and_then(|text| fs::write(&fresh, text))
+            .and_then(|()| {
+                if target.exists() {
+                    fs::copy(&target, dir.join(format!("{name}.bak")))?;
+                }
+                fs::rename(&fresh, &target)
+            });
+        if let Err(error) = written {
+            warn!("could not save {name}: {error}");
         }
     }
 
@@ -156,6 +188,10 @@ impl Plugin for SettingsPlugin {
         );
         if self.reset_save {
             store.save(SAVE_FILE, &SaveData::default());
+            store.save_guarded(
+                crate::campaign::PROFILE_FILE,
+                &prodigon_sim::campaign::Profile::default(),
+            );
         }
         let settings: Settings = store.load(SETTINGS_FILE);
         let save: SaveData = store.load(SAVE_FILE);

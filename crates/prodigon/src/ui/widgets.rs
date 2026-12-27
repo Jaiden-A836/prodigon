@@ -94,33 +94,67 @@ pub fn bevel(painter: &Painter, rect: Rect, light: Color32, dark: Color32, width
 /// Draws one bolt head on a panel.
 fn rivet(painter: &Painter, at: Pos2) {
     let body = Rect::from_center_size(at, Vec2::splat(6.0));
-    painter.rect_filled(body, 0.0, color(palette::SLATE));
+    painter.rect_filled(body, 0.0, color(palette::BRONZE));
     bevel(
         painter,
         body,
-        color(palette::SLATE_LIGHT),
+        color(palette::GOLD),
         color(palette::BLACK),
         1.0,
     );
 }
 
-/// The bolted iron plate every panel is made of.
+/// Pits and flecks that make a flat fill read as cut stone. The same place
+/// always gets the same marks, so that it does not crawl.
+fn grain(painter: &Painter, rect: Rect, alpha: f32) {
+    const CELL: f32 = 8.0;
+    let columns = (rect.width() / CELL) as u32;
+    let rows = (rect.height() / CELL) as u32;
+    for y in 0..rows {
+        for x in 0..columns {
+            let n = (x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663)) % 97;
+            let tone = match n {
+                0..10 => palette::STONE_DARK,
+                10..15 => palette::STONE_LIGHT,
+                _ => continue,
+            };
+            let at = rect.min + Vec2::new(x as f32, y as f32) * CELL;
+            let size = Vec2::new(if n % 2 == 0 { 6.0 } else { 3.0 }, 3.0);
+            painter.rect_filled(
+                Rect::from_min_size(at, size),
+                0.0,
+                faded(tone, alpha * 0.55),
+            );
+        }
+    }
+}
+
+/// The riveted stone slab every panel is cut from.
 pub fn panel(painter: &Painter, rect: Rect, alpha: f32) {
-    painter.rect_filled(rect, 0.0, faded(palette::IRON, alpha));
+    painter.rect_filled(rect, 0.0, faded(palette::STONE, alpha));
+    grain(painter, rect.shrink(6.0), alpha);
     painter.rect_stroke(
         rect,
         0.0,
         Stroke::new(3.0, color(palette::BLACK)),
         StrokeKind::Outside,
     );
+    // A raised rim round a sunken face.
     bevel(
         painter,
-        rect.shrink(1.0),
-        color(palette::SLATE),
-        color(palette::SLATE_DARK),
+        rect.shrink(2.0),
+        color(palette::BRONZE),
+        color(palette::STONE_DARK),
+        3.0,
+    );
+    bevel(
+        painter,
+        rect.shrink(6.0),
+        color(palette::STONE_DARK),
+        color(palette::STONE_LIGHT),
         2.0,
     );
-    let inner = rect.shrink(9.0);
+    let inner = rect.shrink(11.0);
     for corner in [
         inner.left_top(),
         inner.right_top(),
@@ -134,10 +168,10 @@ pub fn panel(painter: &Painter, rect: Rect, alpha: f32) {
 /// Draws a divider line across a panel.
 pub fn rule(painter: &Painter, left: Pos2, width: f32) {
     let right = left + Vec2::new(width, 0.0);
-    painter.line_segment([left, right], Stroke::new(2.0, color(palette::BLACK)));
+    painter.line_segment([left, right], Stroke::new(2.0, color(palette::STONE_DARK)));
     painter.line_segment(
         [left + Vec2::Y * 2.0, right + Vec2::Y * 2.0],
-        Stroke::new(1.0, color(palette::SLATE_DARK)),
+        Stroke::new(1.0, color(palette::BRONZE)),
     );
 }
 
@@ -172,33 +206,33 @@ pub fn button(
     let lit = hovered || selected;
     let painter = ui.painter();
     let fill = if response.is_pointer_button_down_on() {
-        palette::BLACK
+        palette::STONE_DARK
     } else if hovered {
-        palette::SLATE_DARK
+        palette::STONE_LIGHT
     } else {
-        palette::IRON
+        palette::STONE
     };
-    painter.rect_filled(rect, 0.0, faded(fill, 0.92));
-    if lit {
-        let edge = color(if hovered {
-            palette::SULFUR
-        } else {
-            palette::SLATE_LIGHT
-        });
-        painter.rect_stroke(rect, 0.0, Stroke::new(2.0, edge), StrokeKind::Inside);
+    painter.rect_filled(rect, 0.0, faded(fill, 0.95));
+    painter.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(2.0, color(palette::BLACK)),
+        StrokeKind::Outside,
+    );
+    let pressed = response.is_pointer_button_down_on();
+    let (high, low) = if lit {
+        (palette::GOLD, palette::BRONZE)
     } else {
-        bevel(
-            painter,
-            rect,
-            color(palette::SLATE_DARK),
-            color(palette::BLACK),
-            2.0,
-        );
-    }
+        (palette::STONE_LIGHT, palette::STONE_DARK)
+    };
+    let (high, low) = if pressed { (low, high) } else { (high, low) };
+    bevel(painter, rect.shrink(1.0), color(high), color(low), 2.0);
     let ink = color(if hovered {
         palette::BONE
+    } else if lit {
+        palette::GOLD
     } else {
-        palette::SLATE_LIGHT
+        palette::BRONZE
     });
     if lit {
         let shift = if hovered { 16.0 } else { 9.0 };
@@ -243,7 +277,7 @@ pub fn gauge(painter: &Painter, rect: Rect, segments: u32, fill: f32, tint: Colo
     painter.rect_stroke(
         rect,
         0.0,
-        Stroke::new(1.0, color(palette::SLATE_DARK)),
+        Stroke::new(1.0, color(palette::BRONZE)),
         StrokeKind::Outside,
     );
 }
@@ -259,7 +293,7 @@ pub fn slider(ui: &mut Ui, rect: Rect, value: &mut f32, min: f32, max: f32) {
     let fraction = ((*value - min) / (max - min)).clamp(0.0, 1.0);
     let hot = response.hovered() || response.dragged();
     let painter = ui.painter();
-    let tint = color(if hot { palette::SULFUR } else { palette::SLATE });
+    let tint = color(if hot { palette::GOLD } else { palette::BRONZE });
     gauge(painter, rect, 20, fraction, tint);
     let knob = Rect::from_center_size(
         Pos2::new(rect.left() + fraction * rect.width(), rect.center().y),

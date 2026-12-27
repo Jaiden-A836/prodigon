@@ -4,9 +4,10 @@ use bevy::{
     prelude::*,
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
-use prodigon_sim::{player::Player, start_run};
+use prodigon_sim::{events::SimEvent, player::Player, start_run};
 
 use crate::{
+    campaign::{self, Campaign},
     controls::Look,
     settings::{SAVE_FILE, SaveData, Store},
 };
@@ -21,6 +22,10 @@ pub enum Screen {
     Paused,
     Settings,
     GameOver,
+    /// A base station's panel.
+    Station,
+    /// The report after coming back from a mission.
+    Debrief,
 }
 
 /// The screen Settings was opened from, and returns to.
@@ -40,14 +45,23 @@ pub enum Intent {
     MainMenu,
     Quit,
     Died,
+    /// Walk up to a station and use it.
+    UseStation,
+    /// Ride the lift to the chosen mission.
+    Deploy,
+    /// Drop into the pit.
+    Practice,
+    Extracted,
 }
 
 /// The outcome of an accepted request.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Transition {
     To(Screen),
-    /// Enter the screen with a brand new run.
-    FreshRun(Screen),
+    /// Enter the screen back at the base.
+    Home(Screen),
+    Deploy,
+    Practice,
     Quit,
 }
 
@@ -60,20 +74,27 @@ pub fn transition(
 ) -> Option<Transition> {
     use Intent as I;
     use Screen as S;
-    use Transition::{FreshRun, To};
+    use Transition::{Home, To};
 
     Some(match (from, intent) {
-        (S::MainMenu, I::Play) if !intro_seen => FreshRun(S::Intro),
-        (S::MainMenu, I::Play) => FreshRun(S::InGame),
+        (S::MainMenu, I::Play) if !intro_seen => Home(S::Intro),
+        (S::MainMenu, I::Play) => Home(S::InGame),
         (S::MainMenu, I::Quit) => Transition::Quit,
         (S::MainMenu | S::Paused, I::OpenSettings) => To(S::Settings),
         (S::Settings, I::Back) => To(origin),
-        (S::Intro, I::IntroDone) => FreshRun(S::InGame),
+        (S::Intro, I::IntroDone) => Home(S::InGame),
         (S::InGame, I::Pause) => To(S::Paused),
         (S::InGame, I::Died) => To(S::GameOver),
+        (S::InGame, I::UseStation) => To(S::Station),
+        (S::InGame, I::Extracted) => To(S::Debrief),
+        (S::Station, I::Back) => To(S::InGame),
+        (S::Station, I::Deploy) => Transition::Deploy,
+        (S::Station, I::Practice) => Transition::Practice,
         (S::Paused, I::Resume) => To(S::InGame),
-        (S::Paused, I::Restart) | (S::GameOver, I::Restart) => FreshRun(S::InGame),
-        (S::Paused | S::GameOver, I::MainMenu) => FreshRun(S::MainMenu),
+        // Abandoning a mission, or getting up after a death.
+        (S::Paused, I::Restart) | (S::GameOver, I::Restart) => Home(S::InGame),
+        (S::Debrief, I::Back) => Home(S::InGame),
+        (S::Paused | S::GameOver, I::MainMenu) => Home(S::MainMenu),
         _ => return None,
     })
 }
@@ -84,7 +105,7 @@ pub fn world_moving(state: Res<State<Screen>>, origin: Res<SettingsOrigin>) -> b
     match state.get() {
         Screen::InGame | Screen::Intro | Screen::MainMenu => true,
         Screen::Settings => origin.0 == Screen::MainMenu,
-        Screen::Paused | Screen::GameOver => false,
+        Screen::Paused | Screen::GameOver | Screen::Station | Screen::Debrief => false,
     }
 }
 
@@ -112,7 +133,12 @@ impl Plugin for FlowPlugin {
             .init_resource::<Capturing>()
             .add_systems(
                 Update,
-                (tick_screen_time, (accelerators, watch_death), apply_intents).chain(),
+                (
+                    tick_screen_time,
+                    (accelerators, watch_death, watch_world),
+                    apply_intents,
+                )
+                    .chain(),
             )
             .add_systems(Update, cursor)
             .add_systems(StateTransition, reset_screen_time);
@@ -155,6 +181,7 @@ fn accelerators(
         Screen::GameOver if escape => Some(Intent::MainMenu),
         Screen::GameOver => (enter || keys.any_just_pressed([KeyCode::KeyR, KeyCode::Space]))
             .then_some(Intent::Restart),
+        Screen::Station | Screen::Debrief => escape.then_some(Intent::Back),
         Screen::Intro => None,
     };
     if let Some(intent) = intent {
@@ -167,6 +194,26 @@ fn accelerators(
 fn watch_death(state: Res<State<Screen>>, player: Res<Player>, mut intents: MessageWriter<Intent>) {
     if *state.get() == Screen::InGame && !player.alive() {
         intents.write(Intent::Died);
+    }
+}
+
+/// Opens a station's panel when it is used, and the report on extraction.
+fn watch_world(
+    mut events: MessageReader<SimEvent>,
+    mut campaign: ResMut<Campaign>,
+    mut intents: MessageWriter<Intent>,
+) {
+    for event in events.read() {
+        match *event {
+            SimEvent::StationUsed(station) => {
+                campaign.station = Some(station);
+                intents.write(Intent::UseStation);
+            }
+            SimEvent::Extracted => {
+                intents.write(Intent::Extracted);
+            }
+            _ => {}
+        }
     }
 }
 
@@ -189,11 +236,32 @@ fn apply_intents(world: &mut World) {
             return;
         }
         Transition::To(screen) => screen,
-        Transition::FreshRun(screen) => {
-            fresh_run(world);
+        Transition::Home(screen) => {
+            // Walking out of a fight forfeits what was found, not what was
+            // brought.
+            if from == Screen::Debrief {
+                let mut campaign = world.resource_mut::<Campaign>();
+                campaign::claim(&mut campaign, None);
+            }
+            campaign::go_home(world);
             screen
         }
+        Transition::Deploy => {
+            campaign::deploy(world);
+            Screen::InGame
+        }
+        Transition::Practice => {
+            campaign::enter_pit(world);
+            Screen::InGame
+        }
     };
+    match target {
+        Screen::GameOver => campaign::fallen(world),
+        Screen::Debrief => campaign::extracted(world),
+        // Whatever was changed at a station is kept.
+        Screen::InGame if from == Screen::Station => campaign::save(world),
+        _ => {}
+    }
     if target == Screen::Settings {
         world.resource_mut::<SettingsOrigin>().0 = from;
     }
@@ -205,7 +273,7 @@ fn apply_intents(world: &mut World) {
     world.resource_mut::<NextState<Screen>>().set(target);
 }
 
-/// Full health and plating, clear cooldowns, Sector 1.
+/// A bare arena run, for screenshots.
 pub fn fresh_run(world: &mut World) {
     let seed = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -241,14 +309,14 @@ mod tests {
     #[test]
     fn intro_plays_only_on_a_new_game() {
         let first = transition(Screen::MainMenu, Intent::Play, Screen::MainMenu, false);
-        assert_eq!(first, Some(Transition::FreshRun(Screen::Intro)));
+        assert_eq!(first, Some(Transition::Home(Screen::Intro)));
         assert_eq!(
             go(Screen::MainMenu, Intent::Play),
-            Some(Transition::FreshRun(Screen::InGame))
+            Some(Transition::Home(Screen::InGame))
         );
         for from in [Screen::Paused, Screen::GameOver] {
             let retry = transition(from, Intent::Restart, from, false);
-            assert_eq!(retry, Some(Transition::FreshRun(Screen::InGame)));
+            assert_eq!(retry, Some(Transition::Home(Screen::InGame)));
         }
     }
 

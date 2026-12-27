@@ -8,12 +8,14 @@ use bevy_egui::{
 use prodigon_sim::{
     Stats,
     arena::Arena,
+    base::Base,
     director::{Director, terminal_in_reach},
     enemy::{Body, Enemy},
     events::SimEvent,
+    mission::Mission,
     player::Player,
     tuning::{chain, grenade, player as pt},
-    weapons::{Arsenal, Weapon},
+    weapons::{Arsenal, CRUCIBLE_CHARGE, Frame},
 };
 
 use super::{UiSet, face, showing, widgets};
@@ -128,6 +130,8 @@ fn hud(
     feel: Res<Feel>,
     feedback: Res<Feedback>,
     enemies: Query<(&Enemy, &Body)>,
+    base: Option<Res<Base>>,
+    mission: Option<Res<Mission>>,
 ) -> Result {
     let screen = *state.get();
     let visible = [Screen::InGame, Screen::Paused]
@@ -141,7 +145,11 @@ fn hud(
         let painter = ui.painter();
         washes(painter, full, &feel);
         damage_edges(painter, full, &feedback);
-        corners(painter, full, &director, &arena, &stats);
+        // The base and missions have their own headings.
+        let arena_run = base.is_none() && mission.is_none();
+        if base.is_none() {
+            corners(painter, full, &director, &arena, &stats, arena_run);
+        }
         let bar = Rect::from_min_max(Pos2::new(full.left(), full.bottom() - BAR), full.max);
         plate(painter, bar);
         survivability(painter, bar, &player, &feedback);
@@ -158,9 +166,11 @@ fn hud(
         reticle(painter, full.center(), &player.arsenal);
         hit_marks(painter, full.center(), &feel);
         chain_counter(painter, full.center(), &stats, &feel);
-        objective(
-            painter, full, &director, &arena, &player, &settings, &feedback,
-        );
+        if arena_run {
+            objective(
+                painter, full, &director, &arena, &player, &settings, &feedback,
+            );
+        }
         if feedback.telemetry {
             telemetry(painter, full, &director, &player, &stats, &enemies);
         }
@@ -227,26 +237,43 @@ fn damage_edges(painter: &Painter, full: Rect, feedback: &Feedback) {
 }
 
 /// The sector, its mutator and the score.
-fn corners(painter: &Painter, full: Rect, director: &Director, arena: &Arena, stats: &Stats) {
+fn corners(
+    painter: &Painter,
+    full: Rect,
+    director: &Director,
+    arena: &Arena,
+    stats: &Stats,
+    numbered: bool,
+) {
     let chalk = widgets::color(palette::BONE);
-    let left = full.min + Vec2::new(24.0, 20.0);
+    // A stone tag behind each corner's readout.
+    let tag = Vec2::new(212.0, 62.0);
+    let inset = Vec2::new(10.0, 8.0);
+    widgets::panel(painter, Rect::from_min_size(full.min + inset, tag), 0.92);
+    let far = Pos2::new(full.right() - inset.x - tag.x, full.top() + inset.y);
+    widgets::panel(painter, Rect::from_min_size(far, tag), 0.92);
+    let left = full.min + Vec2::new(32.0, 20.0);
     widgets::text(
         painter,
         left,
         Align2::LEFT_TOP,
         20.0,
         chalk,
-        format!("SECTOR {:02}", director.sector),
+        if numbered {
+            format!("SECTOR {:02}", director.sector)
+        } else {
+            "MISSION".to_string()
+        },
     );
     widgets::text(
         painter,
         left + Vec2::new(0.0, 28.0),
         Align2::LEFT_TOP,
         13.0,
-        widgets::color(palette::SLATE_LIGHT),
+        widgets::color(palette::PARCHMENT),
         arena.name,
     );
-    let right = Pos2::new(full.right() - 24.0, full.top() + 20.0);
+    let right = Pos2::new(full.right() - 32.0, full.top() + 18.0);
     widgets::text(
         painter,
         right,
@@ -260,13 +287,13 @@ fn corners(painter: &Painter, full: Rect, director: &Director, arena: &Arena, st
         right + Vec2::new(0.0, 30.0),
         Align2::RIGHT_TOP,
         13.0,
-        widgets::color(palette::SLATE_LIGHT),
+        widgets::color(palette::PARCHMENT),
         format!("KILLS {}", stats.kills),
     );
     if let Some(mutator) = director.mutator {
         widgets::text(
             painter,
-            right + Vec2::new(0.0, 52.0),
+            right + Vec2::new(0.0, 60.0),
             Align2::RIGHT_TOP,
             14.0,
             widgets::color(palette::SULFUR),
@@ -340,10 +367,18 @@ fn block(painter: &Painter, rect: Rect) {
     }
 }
 
-/// The weapons seen side on, muzzle to the right: `#` metal, `+` its trim.
-fn icon(weapon: Weapon) -> [&'static str; 6] {
-    match weapon {
-        Weapon::Riveter => [
+/// A weapon's silhouette; `+` takes the trim colour.
+fn icon(frame: Frame) -> [&'static str; 6] {
+    match frame {
+        Frame::Stub => [
+            "................",
+            "....+...........",
+            "..##########....",
+            ".#########......",
+            ".##+.#..........",
+            "###.............",
+        ],
+        Frame::Riveter => [
             "....++++........",
             "....++++........",
             ".##############.",
@@ -351,7 +386,7 @@ fn icon(weapon: Weapon) -> [&'static str; 6] {
             ".###..##........",
             "###.............",
         ],
-        Weapon::Boiler => [
+        Frame::Boiler => [
             "................",
             "################",
             "############....",
@@ -359,13 +394,109 @@ fn icon(weapon: Weapon) -> [&'static str; 6] {
             "###...++++......",
             "##..............",
         ],
-        Weapon::Lance => [
+        Frame::Lance => [
             "................",
             "...+..+..+..+...",
             "################",
             "##++#++#++#++#..",
             "####..##........",
             "###.............",
+        ],
+        Frame::Spiker => [
+            "................",
+            "..######++++++++",
+            "########........",
+            "..######++++++++",
+            "###.##..........",
+            "##..............",
+        ],
+        Frame::Mortar => [
+            "..........####..",
+            "........######++",
+            "....##########++",
+            "..##########++++",
+            "###...######....",
+            "##..............",
+        ],
+        Frame::Ripsaw => [
+            "..........+..+..",
+            "...........####.",
+            "##########+####+",
+            "############.##.",
+            "###.##.....+..+.",
+            "##..............",
+        ],
+        Frame::ArcCoil => [
+            ".......+.....+..",
+            "...#.#.#.#..+...",
+            "###########+++++",
+            "###########...+.",
+            "###.##.#.#...+..",
+            "##..............",
+        ],
+        Frame::Harpoon => [
+            ".............+..",
+            "#+#+#+#+#+#++++.",
+            "############+++.",
+            "#####........+..",
+            "###+##..........",
+            "##.++...........",
+        ],
+        Frame::Ram => [
+            "...........####.",
+            "..########.####.",
+            "##########+####+",
+            "..########.####.",
+            "###.##.....####.",
+            "##..............",
+        ],
+        Frame::Furnace => [
+            ".............+..",
+            "..............++",
+            "##########++++++",
+            "############..++",
+            "###++++##....+..",
+            "##.++++.........",
+        ],
+        Frame::Lodestone => [
+            "..........++++..",
+            ".......#######..",
+            "########+.......",
+            "########+.......",
+            "###....#######..",
+            "##........++++..",
+        ],
+        Frame::Limpet => [
+            "....++..++......",
+            "....##..##......",
+            "..##########....",
+            "############+...",
+            "###.##..........",
+            "##..............",
+        ],
+        Frame::Toll => [
+            ".............##.",
+            "..........#####.",
+            "######++#######.",
+            "######++#######.",
+            "###.##....#####.",
+            "##...........##.",
+        ],
+        Frame::Choir => [
+            "......#########.",
+            "......#.+..+..#.",
+            "#######.++.++.#.",
+            "#######.......#.",
+            "###.##.#######..",
+            "##..............",
+        ],
+        Frame::Crucible => [
+            "..........####..",
+            "........#+++++#.",
+            "#########+++++++",
+            "#########+++++++",
+            "###.##..#+++++#.",
+            "##........####..",
         ],
     }
 }
@@ -435,7 +566,7 @@ fn survivability(painter: &Painter, bar: Rect, player: &Player, feedback: &Feedb
             Vec2::new(200.0, 11.0),
         ),
         10,
-        vitals.plating / pt::PLATING,
+        vitals.plating / player.vitals.capacity,
         copper,
     );
     widgets::gauge(
@@ -506,12 +637,12 @@ fn portrait(
 
 /// The weapon slots and grenade status.
 fn arsenal(painter: &Painter, bar: Rect, arsenal: &Arsenal) {
-    let start = Pos2::new(bar.center().x + 56.0, bar.top() + 18.0);
-    for (i, weapon) in Weapon::ALL.into_iter().enumerate() {
-        let active = arsenal.weapon == weapon;
+    let start = Pos2::new(bar.center().x + 52.0, bar.top() + 18.0);
+    for (i, gun) in arsenal.guns.iter().enumerate() {
+        let active = arsenal.current == i;
         let slot = Rect::from_min_size(
-            start + Vec2::new(i as f32 * 96.0, 0.0),
-            Vec2::new(90.0, 56.0),
+            start + Vec2::new(i as f32 * 76.0, 0.0),
+            Vec2::new(72.0, 56.0),
         );
         painter.rect_filled(slot, 0.0, widgets::color(palette::BLACK));
         let edge = widgets::color(if active {
@@ -543,32 +674,40 @@ fn arsenal(painter: &Painter, bar: Rect, arsenal: &Arsenal) {
             tint,
             number,
         );
-        for (y, row) in (0u8..).zip(icon(weapon)) {
+        // An empty slot shows only its number.
+        let Some(gun) = gun else { continue };
+        for (y, row) in (0u8..).zip(icon(gun.frame)) {
             for (x, letter) in (0u8..).zip(row.chars()) {
                 if letter == '.' {
                     continue;
                 }
                 let at = slot.left_top()
-                    + Vec2::new(29.0, 8.0)
-                    + Vec2::new(f32::from(x), f32::from(y)) * 3.5;
+                    + Vec2::new(22.0, 10.0)
+                    + Vec2::new(f32::from(x), f32::from(y)) * 3.0;
                 painter.rect_filled(
-                    Rect::from_min_size(at, Vec2::splat(4.0)),
+                    Rect::from_min_size(at, Vec2::splat(3.5)),
                     0.0,
                     if letter == '+' { trim } else { tint },
                 );
             }
         }
+        let charging = gun.frame == Frame::Crucible && arsenal.crucible < CRUCIBLE_CHARGE;
         widgets::text(
             painter,
             slot.center_top() + Vec2::Y * 43.0,
             Align2::CENTER_CENTER,
-            13.0,
+            8.0,
             tint,
-            weapon.spec().name,
+            if charging {
+                format!("{}/{CRUCIBLE_CHARGE} KILLS", arsenal.crucible)
+            } else {
+                gun.frame.spec().name.to_string()
+            },
         );
         // Recovery of the weapon, shown as a shrinking strip.
-        let remaining = (arsenal.cooldowns[i] / weapon.spec().cooldown).clamp(0.0, 1.0);
-        if remaining > 0.0 && weapon.spec().cooldown > 0.4 {
+        let cooldown = gun.cooldown();
+        let remaining = (arsenal.cooldowns[i] / cooldown).clamp(0.0, 1.0);
+        if remaining > 0.0 && cooldown > 0.4 {
             painter.rect_filled(
                 Rect::from_min_size(slot.left_bottom(), Vec2::new(slot.width() * remaining, 3.0)),
                 0.0,
@@ -576,7 +715,7 @@ fn arsenal(painter: &Painter, bar: Rect, arsenal: &Arsenal) {
             );
         }
     }
-    let centre = Pos2::new(start.x + 346.0, bar.center().y + 3.0);
+    let centre = Pos2::new(start.x + 358.0, bar.center().y + 3.0);
     block(
         painter,
         Rect::from_center_size(centre, Vec2::new(96.0, 68.0)),

@@ -18,4 +18,12 @@ pub const SULFUR: Rgb = [196, 180, 74];
 pub const COPPER: Rgb = [86, 160, 140];
 /// Base health damage.
 pub const BLOOD: Rgb = [150, 52, 40];
+/// The browns and brass the interface is made of.
+pub const STONE_DARK: Rgb = [30, 23, 17];
+pub const STONE: Rgb = [56, 43, 31];
+pub const STONE_LIGHT: Rgb = [104, 82, 56];
+/// Readable body text on stone.
+pub const PARCHMENT: Rgb = [198, 170, 128];
+pub const BRONZE: Rgb = [156, 112, 60];
+pub const GOLD: Rgb = [214, 172, 92];
 pub const BONE: Rgb = [208, 204, 190];

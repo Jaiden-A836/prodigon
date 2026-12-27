@@ -189,7 +189,7 @@ fn label(ui: &Ui, at: Pos2, content: &str) {
         at,
         Align2::LEFT_CENTER,
         18.0,
-        widgets::color(palette::SLATE_LIGHT),
+        widgets::color(palette::PARCHMENT),
         content,
     );
 }
@@ -356,7 +356,7 @@ fn controls(ui: &mut Ui, body: Rect, draft: &mut Draft, sounds: &mut Vec<Sfx>) {
         ("GUN-BASH", &[Melee]),
         ("GRENADE", &[Grenade]),
         ("INTERACT", &[Interact]),
-        ("WEAPONS", &[Weapon1, Weapon2, Weapon3]),
+        ("WEAPONS", &[Weapon1, Weapon2, Weapon3, Weapon4]),
     ];
     for (column, rows) in [left, right].into_iter().enumerate() {
         for (i, (name, actions)) in rows.into_iter().enumerate() {
@@ -399,7 +399,7 @@ fn key_button(ui: &mut Ui, rect: Rect, label: &str, waiting: bool, sounds: &mut 
     let edge = if waiting || response.hovered() {
         palette::SULFUR
     } else {
-        palette::SLATE_DARK
+        palette::STONE_DARK
     };
     widgets::bevel(
         painter,
