@@ -145,6 +145,9 @@ fn hud(
     widgets::screen(ctx, "hud", Order::Background, |ui, full| {
         let painter = ui.painter();
         washes(painter, full, &feel);
+        if arena.water_depth(player.eye()) > 0.0 {
+            painter.rect_filled(full, 0.0, widgets::faded([18, 74, 82], 0.55));
+        }
         damage_edges(painter, full, &feedback);
         // The base and missions have their own headings.
         let arena_run = base.is_none() && mission.is_none();

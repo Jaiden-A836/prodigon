@@ -20,6 +20,8 @@ const CHUNK: usize = 10;
 pub struct Piece {
     pub mesh: Mesh,
     pub texture: Tex,
+    /// A see-through, rippling surface.
+    pub water: bool,
 }
 
 /// The tile at a column and row, rock beyond the edge.
@@ -76,6 +78,7 @@ pub fn build(arena: &Arena, lights: &[Light]) -> Vec<Piece> {
         pieces.push(Piece {
             mesh: decks.build(),
             texture: theme::of(arena.name).texture(BlockKind::Deck),
+            water: false,
         });
     }
     pieces
@@ -98,6 +101,7 @@ fn chunk(arena: &Arena, lights: &[Light], left: usize, top: usize, out: &mut Vec
     let mut floor = MeshBuilder::default();
     let mut ceiling = MeshBuilder::default();
     let mut sky = MeshBuilder::default();
+    let mut water = MeshBuilder::default();
     // Every other hall has lost its roof.
     let open_to_sky = |at: Vec3| {
         arena
@@ -150,6 +154,31 @@ fn chunk(arena: &Arena, lights: &[Light], left: usize, top: usize, out: &mut Vec
                         4.0,
                         dim,
                     );
+                }
+            }
+            if let Some(surface) = here.water {
+                water.face(
+                    low + Vec3::Y * (surface - 1.0),
+                    high + Vec3::Y * surface,
+                    Face::Up,
+                    2.0,
+                    4.0,
+                    lit,
+                );
+            }
+            if let Some(up) = here.stair {
+                let (min, max) = tiles::tread(at, up);
+                let top = here.floor + tiles::STEP;
+                let from = Vec3::new(min.x, here.floor, min.y);
+                let to = Vec3::new(max.x, top, max.y);
+                for face in Face::ALL {
+                    walls[slot(BlockKind::Platform)].face(from, to, face, 1.0, 2.0, lit);
+                }
+                let lip = Vec3::new(0.05, 0.0, 0.05);
+                let under = (from - lip).with_y(top - 0.09);
+                let over = (to + lip).with_y(top - 0.005);
+                for face in [Face::East, Face::West, Face::South, Face::North] {
+                    cornice.face(under, over, face, 1.0, 2.0, lit);
                 }
             }
             let sides = [
@@ -223,7 +252,15 @@ fn chunk(arena: &Arena, lights: &[Light], left: usize, top: usize, out: &mut Vec
             out.push(Piece {
                 mesh: builder.build(),
                 texture,
+                water: false,
             });
         }
+    }
+    if !water.is_empty() {
+        out.push(Piece {
+            mesh: water.build(),
+            texture: Tex::Water,
+            water: true,
+        });
     }
 }

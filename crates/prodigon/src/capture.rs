@@ -8,6 +8,7 @@ use bevy::{
 };
 use prodigon_sim::world;
 use prodigon_sim::{
+    arena::tiles::TILE,
     SimRng, SimTick,
     arena::Arena,
     base::Station,
@@ -40,8 +41,19 @@ const WARMUP: u32 = 150;
 /// Frames between setting a screen up and saving it.
 const SETTLE: u32 = 45;
 
+/// What a vista shot looks at.
+#[derive(Clone, Copy)]
+enum Vista {
+    Stairs,
+    Gallery,
+    Pool,
+    Under,
+}
+
 #[derive(Clone, Copy)]
 enum Shot {
+    /// A look at the height or water of a generated level.
+    Vista(Region, u64, Vista),
     Menu,
     Settings(Tab),
     Intro(f32),
@@ -101,6 +113,10 @@ const SHOTS: &[(&str, Shot)] = &[
     ("18-small-kinds", Shot::Menagerie(0)),
     ("19-duelist-kinds", Shot::Menagerie(1)),
     ("20-bosses", Shot::Menagerie(2)),
+    ("76-stairs", Shot::Vista(Region::Foundry, 3, Vista::Stairs)),
+    ("77-gallery", Shot::Vista(Region::Foundry, 3, Vista::Gallery)),
+    ("78-pool", Shot::Vista(Region::Pumpworks, 4, Vista::Pool)),
+    ("79-underwater", Shot::Vista(Region::Pumpworks, 2, Vista::Under)),
     ("21-level-start", Shot::Level(3, 0)),
     ("22-level-room", Shot::Level(3, 2)),
     ("23-level-large", Shot::Level(7, 3)),
@@ -338,6 +354,7 @@ fn prepare(world: &mut World, shot: Shot) {
                 (Species::Warden, -2.8, -6.6),
             ],
         ),
+        Shot::Vista(region, seed, what) => vista(world, region, seed, what),
         Shot::Level(seed, room) => level(world, Region::Foundry, seed, room),
         Shot::Region(region, seed, room) => level(world, region, seed, room),
         Shot::Props(page) => {
@@ -469,11 +486,63 @@ fn level(world: &mut World, region: Region, seed: u64, room: usize) {
     let room = &arena.rooms[room % arena.rooms.len()];
     let centre = room.center();
     let at = Vec3::new(centre.x, 0.0, room.max.y - 1.2);
-    let at = at.with_y(arena.floor_at(at + Vec3::Y * 4.0));
+    let at = at.with_y(arena.floor_at(at.with_y(room.floor + 5.0)));
     let mut player = world.resource_mut::<Player>();
     player.pos = at;
     player.previous_pos = at;
     set_screen(world, Screen::InGame);
+}
+
+/// Stands where a staircase, a gallery or a pool is in plain view.
+fn vista(world: &mut World, region: Region, seed: u64, what: Vista) {
+    level(world, region, seed, 0);
+    let arena = world.resource::<Arena>();
+    let corner = arena.min - Vec2::splat(TILE);
+    let mut tiles = arena.map.iter().enumerate().flat_map(|(y, row)| {
+        row.iter().enumerate().map(move |(x, tile)| {
+            let at = corner + (Vec2::new(x as f32, y as f32) + 0.5) * TILE;
+            (*tile, Vec3::new(at.x, tile.floor, at.y))
+        })
+    });
+    let (at, target) = match what {
+        Vista::Stairs => {
+            let (tile, target) = tiles.find(|(t, _)| t.stair.is_some()).expect("a stair");
+            let (x, z) = tile.stair.unwrap_or_default();
+            let back = target - Vec3::new(f32::from(x), 0.0, f32::from(z)) * 6.0;
+            let floor = arena.floor_at(back.with_y(target.y));
+            (back.with_y(floor), target + Vec3::Y)
+        }
+        Vista::Gallery => {
+            let room = arena
+                .rooms
+                .iter()
+                .find(|r| r.perches.len() > 3)
+                .expect("a gallery");
+            (room.center(), room.perches[0] + Vec3::Y)
+        }
+        Vista::Pool => {
+            let room = arena
+                .rooms
+                .iter()
+                .find(|r| !r.pools.is_empty())
+                .expect("a pool");
+            (room.center(), room.pools[0])
+        }
+        Vista::Under => {
+            let (_, deep) = tiles
+                .filter_map(|(t, at)| Some((t.water? - at.y, at)))
+                .max_by(|a, b| a.0.total_cmp(&b.0))
+                .expect("water");
+            (deep, deep + Vec3::new(6.0, 1.6, 0.0))
+        }
+    };
+    let to = target - (at + Vec3::Y * 1.6);
+    let mut look = world.resource_mut::<Look>();
+    look.yaw = (-to.x).atan2(-to.z).rem_euclid(std::f32::consts::TAU);
+    look.pitch = to.y.atan2(to.xz().length());
+    let mut player = world.resource_mut::<Player>();
+    player.pos = at;
+    player.previous_pos = at;
 }
 
 /// One of each role winding up in a later module, to check silhouettes.

@@ -51,6 +51,7 @@ pub enum Sfx {
     Step,
     Land,
     Slide,
+    Splash,
     Jump,
     Click,
     Hover,
@@ -75,7 +76,7 @@ impl Sfx {
         let mut all = vec![
             Hit, Kill, Gib, Ricochet, PlatingHit, HealthHit, Death, Heartbeat, RegenStart, Chime,
             Heal, Burst, Swing, Bash, Throw, Bounce, Explosion, Shove, Bite, Spit, Cannon, Slash,
-            Slam, Teleport, Step, Land, Slide, Jump, Click, Hover, Impact, Clunk, Alarm, Hiss,
+            Slam, Teleport, Step, Land, Slide, Splash, Jump, Click, Hover, Impact, Clunk, Alarm, Hiss,
             Breath, Groan, Drip, Rise, Clear, Gate, Door,
         ];
         all.extend(Frame::ALL.iter().map(|&frame| Gun(frame)));
@@ -921,6 +922,12 @@ pub fn render(sfx: Sfx, take: u64) -> Vec<f32> {
             let grit = tone(0.65, |t| n.next() * env(t, 0.03, 4.5));
             layer(&mut out, &band(grit, 850.0, 1.1), 0.0, 1.0);
             (0.45, None)
+        }
+        Sfx::Splash => {
+            let spray = tone(0.55, |t| n.next() * env(t, 0.008, 8.0));
+            layer(&mut out, &band(spray, 1400.0 * vary, 0.8), 0.0, 1.0);
+            layer(&mut out, &thump(0.2, 180.0, 60.0, 30.0, 16.0), 0.0, 0.7);
+            (0.5, Some((5.0, 0.35, 0.2)))
         }
         Sfx::Jump => {
             out = grunt(n, 0.13, 130.0, 170.0);

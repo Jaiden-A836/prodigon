@@ -99,6 +99,15 @@ impl Material for RetroMaterial {
         shader()
     }
 
+    /// Only what is made see-through is blended.
+    fn alpha_mode(&self) -> AlphaMode {
+        if self.params.tint.w < 1.0 {
+            AlphaMode::Blend
+        } else {
+            AlphaMode::Opaque
+        }
+    }
+
     fn enable_prepass() -> bool {
         false
     }

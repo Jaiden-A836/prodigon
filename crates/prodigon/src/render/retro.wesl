@@ -79,5 +79,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     color = mix(color, vec3(luma * 0.65), params.desaturate);
     // Compress the tone ramp into a few steps, as a palette would.
     let stepped = floor(sqrt(max(color, vec3(0.0))) * 32.0 + vec3(0.5)) / 32.0;
-    return vec4(stepped * stepped, 1.0);
+    return vec4(stepped * stepped, params.tint.a);
 }

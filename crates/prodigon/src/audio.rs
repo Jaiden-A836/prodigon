@@ -273,6 +273,7 @@ fn from_events(
             SimEvent::Jumped => cues.own(Sfx::Jump, 0.6),
             SimEvent::Landed { speed } => cues.own(Sfx::Land, (speed / 14.0).min(1.0)),
             SimEvent::Slid => cues.own(Sfx::Slide, 0.8),
+            SimEvent::Splash { pos } => cues.at(Sfx::Splash, pos, 1.0),
             SimEvent::WeaponSwitched => cues.own(Sfx::Click, 0.8),
             SimEvent::PlayerDied => cues.own(Sfx::Death, 1.0),
             SimEvent::PropWorked { pos, .. } => cues.at(Sfx::Clunk, pos, 1.0),

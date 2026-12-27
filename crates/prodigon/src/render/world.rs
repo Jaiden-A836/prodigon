@@ -265,6 +265,14 @@ fn rebuild(
         },
         texture: textures.get(theme::of(arena.name).liquid),
     });
+    let watery = materials.add(RetroMaterial {
+        params: RetroParams {
+            tint: Vec4::new(1.0, 1.25, 1.3, 0.62),
+            warp: 1.0,
+            ..default()
+        },
+        texture: textures.get(Tex::Water),
+    });
     let rim = materials.add(RetroMaterial {
         params: RetroParams {
             torch: Vec4::W,
@@ -353,8 +361,8 @@ fn rebuild(
             (Vec2::new(high.x, low.z), Vec2::new(high.x, high.z)),
         ] {
             edge.cuboid(
-                Vec3::new(from.x - 0.14, 0.0, from.y - 0.14),
-                Vec3::new(to.x + 0.14, 0.07, to.y + 0.14),
+                Vec3::new(from.x - 0.14, centre.y, from.y - 0.14),
+                Vec3::new(to.x + 0.14, centre.y + 0.07, to.y + 0.14),
                 1.0,
                 2.0,
                 |_, _| [0.7, 0.6, 0.5, 0.0],
@@ -367,7 +375,11 @@ fn rebuild(
     let cube = unit_cube();
     if !arena.rooms.is_empty() {
         for piece in level::build(&arena, &lights) {
-            let material = surface(piece.texture, true);
+            let material = if piece.water {
+                watery.clone()
+            } else {
+                surface(piece.texture, true)
+            };
             add(&mut commands, piece.mesh, material, default());
         }
         let ceiling = |at| arena.tile(at).ceil;

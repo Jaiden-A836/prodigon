@@ -46,6 +46,7 @@ pub enum Ramp {
     Tracer,
     Beam,
     Slag,
+    Water,
 }
 
 impl Ramp {
@@ -76,6 +77,7 @@ impl Ramp {
             ),
             Self::Smoke => (&[[70, 62, 56], [52, 48, 46], [38, 36, 36]], 1.0),
             Self::Dust => (&[[150, 130, 108], [108, 96, 82], [70, 64, 58]], 1.0),
+            Self::Water => (&[[190, 226, 232], [96, 154, 164], [40, 88, 100]], 1.0),
             Self::Teleport => (&[[255, 255, 255], [180, 200, 255], [110, 100, 200]], 1.5),
             Self::Flame => (&[[255, 236, 160], [255, 160, 40], [180, 60, 12]], 1.6),
             Self::Tracer => (&[[255, 244, 200], [255, 180, 70]], 1.6),
@@ -740,8 +742,8 @@ fn react(
                         },
                     );
                 }
-                if pos.y < 1.5 {
-                    let floor = pos.with_y(arena.floor_at(pos));
+                let floor = pos.with_y(arena.floor_at(pos));
+                if pos.y - floor.y < 1.5 {
                     decals.add(Mark::Scorch, floor, Vec3::Y, 3.4, 1.0);
                 }
             }
@@ -820,6 +822,21 @@ fn react(
                     feel.trauma = (feel.trauma + 0.3).min(1.0);
                     feel.hitstop = feel.hitstop.max(0.05);
                 }
+            }
+            SimEvent::Splash { pos } => {
+                particles.spray(
+                    pos.with_y(pos.y + arena.water_depth(pos)),
+                    Vec3::Y * 2.5,
+                    Spray {
+                        ramp: Ramp::Water,
+                        count: 34,
+                        spread: 2.6,
+                        size: 0.07,
+                        life: 0.6,
+                        gravity: 1.0,
+                        drag: 1.5,
+                    },
+                );
             }
             SimEvent::Landed { speed } => {
                 feel.dip = (speed * 0.012).min(0.18);
