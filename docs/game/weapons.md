@@ -26,6 +26,29 @@ You carry four: the Stub pistol and three chosen at the [armory](missions.md#the
 | Choir | Send helpers | Recall | 14 | 0.9 s | 30 m |
 | Crucible | End the room | None | 40 | 2 s | 60 m |
 
+## Later types
+
+Unlocked three at a time after the first boss. Head hits count double for the
+Lance, Harpoon, Longnail, Arbalest and Split Prism.
+
+| Type | Fire | Alternate |
+|---|---|---|
+| Twinspit | One barrel | The other, held on its own trigger |
+| Flare Pistol | Burning flare that marks | Every mark goes up at once |
+| Coachlock | One vast shot | From the hip, throwing you back |
+| Ticket Punch | Punches a hole | Cashes them in; a full card pays far more |
+| Thresher | Spins up hotter and faster, slows you | Vents the heat as steam |
+| Steam Drill | Bores through shields and plate; boils over | Lunge |
+| Doorknocker | Throws you as well as them | Both barrels |
+| Shrapnel Fan | Flat, wide cut | Full circle |
+| Frost Bellows | Chills, then freezes solid | Shatters the chilled |
+| Gib Hopper | Harder when loaded; kills load it | Spews the lot |
+| Longnail | Hold to drive, release to fire | Sight |
+| Arbalest | Silent: wakes nobody | Pinning bolt |
+| Split Prism | Beam forks onto marked monsters | Marks |
+| Stovepipe | Rocket | Held: steers it |
+| Anvil | Drops a weight on the spot looked at | Three in a row |
+
 ## Parts
 
 A generated weapon has a barrel, an action, a core and sometimes a twist. Parts change behavior and show on the model. The name is built from them.
@@ -98,11 +121,65 @@ A generated weapon has a barrel, an action, a core and sometimes a twist. Parts 
 | Crowdbreaker | Harder the more there are |
 | Long Shot | Harder the further away |
 
-## Quality
+## Melee
 
-Plain, Worked, Forged, Cursed-iron (with a twist) and Named. Quality adds behavior. Mark 1 to 5 adds a little damage each.
+One weapon, taken up at the Quartermaster. Three blows in a row make a combo and
+the third finishes: Fists throw, the Hammer shakes the floor all round, the
+Cleaver cuts three times as deep, the Shock Pike stuns. The Chain Hook drags
+whatever it reaches.
 
-Named weapons: Widow's Tax, The Long Silence, Sunday Roast, Old Reliable, Nail Choir, Big Mother, The Barber, Stormwife, Undertaker, Baptism, Curfew, Last Psalm.
+## Grenades
+
+One kind carried; none until the first area is won. Frag, Slag Pot, Cold Flask,
+Arc Web, Vacuum, Tar Jar, Bell, Madness, Bloodletter, Ward (stops shots), Blink
+(you arrive where it lands) and Jarred Parasite (one monster takes your side).
+Each has its own cooldown of 6 to 20 seconds.
+
+## Sight
+
+| Sight | Effect |
+|---|---|
+| Ring | Tighter shots |
+| Scope | More range and accuracy, slower to bring up |
+| Weak-point lens | Head hits do 35% more |
+| Heat lens | Burning targets take 25% more |
+
+## Stock
+
+| Stock | Effect |
+|---|---|
+| Padded | Far less kick |
+| Braced | Steadier and more accurate, slower to swap |
+| Folding | Swaps fast, kicks more |
+| Light | Faster swap and fire, looser shots |
+
+## Stats
+
+Damage, fire rate, range, accuracy, stability (kick) and handling (swap time).
+Each copy rolls a little either side of its type, and parts move the bars.
+
+## Rarity
+
+| Grade | Parts it can carry | Damage |
+|---|---|---|
+| Trash | 1, and one stat is bad | 90% |
+| Common | 2 | 100% |
+| Uncommon | 3 | 104% |
+| Rare | 4 | 108% |
+| Epic | 5 | 112% |
+| Legendary | 6 (named guns) | 116% |
+| Mythical | 6 | 120% |
+
+Mark 1 to 5 adds a little damage each. Weapons from older saves keep their parts:
+Plain, Worked, Forged, Cursed and Named load as Common to Legendary.
+
+## The bench
+
+Parts are items. An area brings one home, plus one for each optional job, and
+the Quartermaster sells four (six with Fine Tools) that change each trip. At the
+Workbench parts move freely between the shelf and a gun, up to its grade's
+limit; a loose part breaks into a quarter of its price. A weapon can be raised a
+grade at a time up to Epic. Named guns are left as they are.
 
 ## Shared rules
 

@@ -78,9 +78,18 @@ start in the same frame.
 | `DoorMoved`, `DoorStopped` | `pos` | A door starts sliding, or comes to rest |
 | `RoomSealed`, `RoomCleared` | none | A lockdown starts and ends |
 | `ObjectiveStep`, `ObjectiveComplete` | none | The objective moves on |
-| `Extracted` | none | The player leaves by the lift |
+| `Extracted` | none | The player leaves by the exit gate |
+| `GateEntered` | none | The player steps into the open slipgate at home |
+| `Said` | `who`, `line` | Someone at home speaks |
+| `Arrived` | none | The newcomer has held the gate |
 | `KeyTaken` | none | The key to the locked way is picked up | audio, UI |
-| `ScrapFound` | `amount` | A cache or locker is broken open |
+| `IronFound` | `amount` | A cache or locker is broken open |
+| `StageCleared` | | A step of a situation is finished |
+| `Surprised` | `kind` | The area's surprise happens |
+| `PartLost` | `entity`, `species`, `part`, `pos`, `dir` | A part is shot off a monster |
+| `Slammed` | `pos` | A flung monster hits a wall or another |
+| `SideDone` | `kind` | An optional job is finished |
+| `Recalled` | | The suit pulls the player back from death |
 | `PropWorked` | `kind`, `pos` | A prop goes off or is used |
 | `StationUsed` | station | A base station is opened |
 

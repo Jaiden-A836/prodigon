@@ -35,7 +35,7 @@ trigger routinely.
 ## Command line
 
 ```text
-prodigon [--reset-save] [--capture <directory>] [--render-audio <directory>]
+prodigon [--reset-save] [--data <directory>] [--capture <directory>] [--render-audio <directory>]
          [--drive <directory>]
 ```
 
@@ -43,7 +43,8 @@ Pass flags after `--` when going through Cargo.
 
 | Flag | Effect |
 | --- | --- |
-| `--reset-save` | Clears the save, so the intro plays again |
+| `--reset-save` | Starts a new war, leaving every slot as it was |
+| `--data <directory>` | Keeps saves and settings there, for testing |
 | `--capture <dir>` | Renders each screen to PNG files without opening a window, then exits |
 | `--render-audio <dir>` | Writes the sounds and music to WAV files without opening an audio device, then exits |
 | `--drive <dir>` | Runs without a window or sound and takes commands from `<dir>/commands` |
@@ -119,7 +120,8 @@ Both are JSON in the platform's configuration directory, under `prodigon`.
 | File | Holds |
 | --- | --- |
 | `settings.json` | Volumes, mute, display mode, resolution, field of view, V-Sync, vertex jitter, sensitivity, key bindings |
-| `save.json` | `intro_seen` |
+| `save.json` | The slot played last |
+| `saves/*.json` | One file for each saved game, with a `.bak` copy |
 
 Missing fields take their defaults. A file that cannot be parsed is ignored with
 a warning, and defaults are used.
@@ -139,7 +141,7 @@ only.
 
 | Symptom | Check |
 | --- | --- |
-| The intro does not play | It only plays for a new save; run with `--reset-save` |
+| The intro does not play | It only plays for a new save; start a New War |
 | Controls or volumes are wrong | Delete `settings.json` to return to defaults |
 | `--capture` writes nothing | The directory must already exist |
 | The game pauses by itself | It pauses when the window loses focus |

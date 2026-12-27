@@ -12,7 +12,7 @@ flowchart LR
     A[Base] --> B[Choose a mission and weapons]
     B --> C[Fight through the level]
     C --> D[Do the objective]
-    D --> E[Ride the lift out]
+    D --> E[Leave by the slipgate]
     E --> A
     C -->|health reaches 0| F[Carried weapons are lost]
     F --> A
@@ -40,7 +40,7 @@ Inside a fight:
 | Debrief | Rewards after a mission, losses after a death | Continue |
 | Game over | Cause of death and totals | Restart, main menu |
 
-Play leads to the base. Walking to a station opens its panel; the lift starts the
+Play leads to the base. Walking to a station opens its panel; the slipgate starts the
 mission; extraction or death leads to the debrief and back to the base.
 
 

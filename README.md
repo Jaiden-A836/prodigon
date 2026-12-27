@@ -14,7 +14,7 @@ cargo run --release
 
 Flags:
 
-- `--reset-save` clears the save, so the intro plays again.
+- `--reset-save` starts a new war and leaves your saves alone.
 - `--capture <dir>` renders screenshots of each screen without opening a window.
 - `--render-audio <dir>` writes every sound effect, the music and a mixed fight
   to WAV files without opening an audio device.

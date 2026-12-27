@@ -122,6 +122,60 @@ Every kind is one entry in `enemy/species.rs`.
 | Bulwark | Front shield; flank it or use blasts |
 | Stitcher | Raises corpses that were not gibbed |
 | Nest | Objective target that hatches skitters |
+| Ramhound | Charges with its horns |
+| Leechling | Small and quick, in numbers |
+| Carver | Two blades and a long lunge |
+| Kilnback | Lobs fire, slams up close |
+| Smelter | Drops fire where you stood |
+| Drowner | Hooks you in |
+| Frostjaw | Spits from afar, lunges near |
+| Slab | Slow wall of plate that charges |
+| Mimic | Waits until you are close |
+| Wraith | Floats and shoots |
+| Cinderwasp, Gasbag, Hookwing, Vulture Engine | Flyers: swarm, drifting bomb, swooper, bomber |
+
+Those who hang back only strike what comes close, and help the rest:
+
+| Monster | Help |
+| --- | --- |
+| Censer | Fouls the ground it walks |
+| Gravecaller | Raises corpses |
+| Valve Priest | Gives back shot-off limbs |
+| Mender | Heals along a beam that walls break |
+| Shellbearer | Halves what those near take |
+| Drummer | Drives them faster |
+| Lamplighter | Wakes sleepers |
+| Puppeteer | Strings others together; its death staggers them |
+
+Parasites crawl to a host, and can be shot on the way:
+
+| Parasite | The host |
+| --- | --- |
+| Skullcap | Gets up once more; the rider then drops off |
+| Spinegraft | Grows a gun |
+| Swellworm | Grows larger and tougher |
+| Splitlouse | Becomes two |
+
+## Strains
+
+Any kind but a boss or nest may arrive as one, more often with danger. Each
+region has its own.
+
+| Strain | Change | Home |
+| --- | --- | --- |
+| Scorched | Leaves fire | Foundry |
+| Drowned | A shock jumps from it to others | Pumpworks |
+| Rimed | Ice shell; a heavy hit shatters it | Cold Store |
+| Rotten | Leaves gas | Undercroft |
+| Ironclad | Plate to shoot through | anywhere |
+| Frenzied | Wild below half health | anywhere |
+
+## Reactions
+
+- Cold then a heavy hit: shatter.
+- Bile or tar then fire: it burns three times as hard.
+- Shock on the drowned: arcs to those near.
+- A blast on the chilled: throws shards.
 
 Bosses, one per region, in three stages: Furnace Titan, Drowned Engine, Mother Stitch, The Bellkeeper.
 
@@ -132,3 +186,20 @@ Elites carry up to two visible traits: Plated, Swift, Volatile, Splitting, Slag-
 [Combat](combat.md) · [Weapons](weapons.md) · [Sectors](sectors.md) ·
 [Effects](../presentation/effects.md) ·
 [Adding content](../engineering/adding-content.md)
+
+## Rulers
+
+A ruler is assembled when its region is drawn up:
+
+| Part | Choices |
+|---|---|
+| Body (8) | Furnace Titan, Drowned Engine, Mother Stitch, Bellkeeper, Stormkite, Hivemind, Slag Serpent, the Twins |
+| Attacks (4 of 20) | every monster attack, plus spiral, rain, flood, leap, sweep and summon |
+| Trick (8) | hearts, shots struck back, dropped roof, soft back, fires to smother, keepers, charging a wall, timed shield |
+| Ground (8) | slag, rubble, presses, darkness, gas, cold rings, live floor, brood |
+| Turn at half health (8) | splits, flies, sheds plate, wakes the ground, calls help, knits, frenzies, new attacks |
+
+The last four fights are remembered: a new ruler shares at most two of the five
+parts with any of them, and never the trick. A player who kept their distance
+last time meets one with a way to close it. No trick makes a ruler untouchable.
+The war table warns of its trick, ground and turn.

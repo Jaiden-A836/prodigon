@@ -12,8 +12,9 @@ below belong to the fight's piece.
 | Piece | Plays on | Tempo | Character |
 |---|---|---|---|
 | Battle | in game | 112 | follows the danger |
+| Base | the Bastion; enemies never change it | 66 | slow and low |
 | Menu | main menu and its settings | 84 | eight-bar bell tune over a slow march |
-| Intro | opening sequence | 70 | clock ticks and a drum that grows |
+| Intro | opening film, turning to Battle for its fighting shots | 70 | clock ticks and a drum that grows |
 | Paused | pause and its settings | 60 | faint pulse and far bells |
 | Cleared | sector won | 96 | rising figure |
 | Death | game over | 56 | a blow, four falling tolls, then a lone bell |
