@@ -2,11 +2,11 @@
 
 <!-- Rendered from task.json. Change it with `dotfiles ai task`, not by editing this file. -->
 
-Status: active · started 2026-12-26 23:41 · updated 2026-12-26 23:41
+Status: active · started 2026-12-26 23:41 · updated 2026-12-26 23:52
 
 ## Steps
 
-1. [ ] Quick fixes: lamp fixtures, base music, menu trim
+1. [~] Quick fixes: lamp fixtures, base music, menu trim
 2. [ ] Unlimited saves and main menu; old progress becomes the first save
 3. [ ] New Bastion and slipgate travel
 4. [ ] Vanguards, playable intro, story beats table
@@ -33,3 +33,10 @@ Status: active · started 2026-12-26 23:41 · updated 2026-12-26 23:41
 
 - Done: 0 of 18 steps.
 - Next: step 1, Quick fixes: lamp fixtures, base music, menu trim
+
+## Log
+
+- 2026-12-26 23:43 prompt: I've switched, start
+- 2026-12-26 23:47 prompt: by the way, I was talking about these cubes, not the other lamps
+- 2026-12-26 23:48 prompt: ANOTHER NOTE: please complete all tasks 100% and only stop if you have acutal deisng quesitons. otheriwise, oemptle all parts of the plan
+- 2026-12-26 23:52 prompt: <task-notification> <task-id>b4kcs34cs</task-id> <tool-use-id>toolu_01NKjhrsMX6ihUSwSbbiX34w</tool-use-id> <output-file>/private/tmp/claude-
