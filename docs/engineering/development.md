@@ -36,6 +36,7 @@ trigger routinely.
 
 ```text
 prodigon [--reset-save] [--capture <directory>] [--render-audio <directory>]
+         [--drive <directory>]
 ```
 
 Pass flags after `--` when going through Cargo.
@@ -45,8 +46,35 @@ Pass flags after `--` when going through Cargo.
 | `--reset-save` | Clears the save, so the intro plays again |
 | `--capture <dir>` | Renders each screen to PNG files without opening a window, then exits |
 | `--render-audio <dir>` | Writes the sounds and music to WAV files without opening an audio device, then exits |
+| `--drive <dir>` | Runs without a window or sound and takes commands from `<dir>/commands` |
 
 An unknown argument prints the usage line and exits with an error.
+
+## Driving the game
+
+`--drive` plays the game from a text file, for checking it without a window on
+screen. Append one command a line to `<dir>/commands`; screenshots and the game
+state are written to the same directory.
+
+| Command | Effect |
+| --- | --- |
+| `key NAME frames`, `mouse left\|right frames` | Holds a key or button |
+| `look dx dy`, `face X Z`, `aim` | Turns the view; `aim` picks the nearest enemy in sight |
+| `click X Y` | Clicks the interface |
+| `warp X Z`, `near` | Moves the player to a spot, or beside the closest enemy |
+| `wait N` | Lets N frames pass |
+| `shot NAME`, `state` | Writes `NAME.png`, or `state` |
+| `quit` | Ends the run |
+
+## App bundle and icon
+
+```bash
+scripts/bundle-macos.sh
+```
+
+This builds `target/Prodigon.app`. The icon is drawn by `scripts/make-icon.py`
+into `crates/prodigon/assets/icon.png`; a bare `cargo run` also shows it in the
+Dock.
 
 ## Screenshots
 
