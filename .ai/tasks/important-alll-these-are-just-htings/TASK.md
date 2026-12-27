@@ -2,7 +2,7 @@
 
 <!-- Rendered from task.json. Change it with `dotfiles ai task`, not by editing this file. -->
 
-Status: active · started 2026-12-27 13:31 · updated 2026-12-27 14:36
+Status: active · started 2026-12-27 13:31 · updated 2026-12-27 16:55
 
 ## Goal
 
@@ -106,3 +106,9 @@ ALL SYTNAXX IS 100% CONSISTENT AND MAKE SENSE! there isnt a symbol that is used 
 - 2026-12-27 14:26 prompt: <task-notification> <task-id>b8rzav6r3</task-id> <tool-use-id>toolu_01PY8Y1QWVbKR2sWyf8ag97u</tool-use-id> <output-file>/private/tmp/claude-
 - 2026-12-27 14:29 prompt: <task-notification> <task-id>bu4f2yh5y</task-id> <tool-use-id>toolu_01HSG31tomvx5dDocqyg8VpF</tool-use-id> <output-file>/private/tmp/claude-
 - 2026-12-27 14:35 prompt: commit/push
+- 2026-12-27 14:47 prompt: Some thigns I want to tweak/work on next(fully finsih up): I want you to enahnce monster psawning, allow there to be stairs in the game, and
+- 2026-12-27 14:49 prompt: and yes: there should be varying hieights, so it shouldnt just be ground level, you should be able to go up on higher height (kinda like in 
+- 2026-12-27 15:08 prompt: <task-notification> <task-id>byjiswmn7</task-id> <tool-use-id>toolu_01JJnshySWjsaFtcWPBXHD6C</tool-use-id> <output-file>/private/tmp/claude-
+- 2026-12-27 15:45 prompt: <task-notification> <task-id>bczbhudsj</task-id> <tool-use-id>toolu_01A6zWX7xXmV4ofRnmc4ecZX</tool-use-id> <output-file>/private/tmp/claude-
+- 2026-12-27 16:16 prompt: <task-notification> <task-id>bj8rwca4g</task-id> <tool-use-id>toolu_01MHxxYM1iRWYnsSSUxR7FAc</tool-use-id> <output-file>/private/tmp/claude-
+- 2026-12-27 16:55 prompt: Commit the working tree changes with a sensible message.
