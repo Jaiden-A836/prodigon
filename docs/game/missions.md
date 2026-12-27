@@ -138,6 +138,24 @@ Halls may hold a gantry: a walkway overhead with a stair at one end, a lift at
 the other and a jump pad beside it. Monster closets are walled huts whose front
 slides away when you come near. Some halls are open to the sky.
 
+## Height and water
+
+Passages climb in real staircases, two 0.4 m treads to a tile, so neighbouring
+rooms can sit several metres apart. Galleries run along the walls of most
+larger rooms, reached by stairs.
+
+Pumpworks, Cold Store, Undercroft and some halls hold pools and flooded
+channels, up to 2.3 m deep and a step deeper with each ring from the shore.
+Water over the knees slows everyone. Past 1.3 m you swim: hold jump to rise,
+and press it at the surface to kick out.
+
+## Who stands where
+
+Each room buys its monsters from a budget of 3, plus 3 per danger level, plus
+its depth (6 at most); halls get half as much again. A level holds roughly 130
+to 170. Those that shoot take the high ground first and hold it while they can
+see you, heavies take their posts, and some of the small ones wait under water.
+
 ## Situations
 
 An area (other than a ruler's gate) is in one of 12 situations, three per
