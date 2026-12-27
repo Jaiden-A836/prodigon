@@ -1,0 +1,105 @@
+{
+ "slug": "important-alll-these-are-just-htings",
+ "title": "IMPORTANT: alll of these are just htings im saying",
+ "goal": "<pasted_content id=\"6a08\">\n# IMPORTANT: alll of these are just htings im saying what's on my mind, not hard true facts.\n\nis there a way to make syntax, make thigns about stelox even faster and higher level?\n\nBecuase I got some ideas:\nwhat if we make things even shorter? we make the sytnax even easier? make it to where you have to type even less:\n\nisntead of 30 lines of code, shorten to 3 or 7\n\nPYthon is very very quick to write with, but it's slow in genreeal. althoguh I want it to be a high level interface and have simpler syntax, that doesnt mean it should be less poewrufl. since the backend and the undelrying actual raw code is Rust, stelox shoudl and will still be faster than python and as fast as rust luckily\n\n\nso ideas:\nrediesng syntax a bit more so that it's simpler (such as: should I keep C-styled sytnax(from what im thingking, it seems it's best to keep it)? it's not terirble, im just wondering)\nFigure out how to make the IDE do a *shit ton* of autaotmion episcally for syntax such as icnreased code coemtplion\n\nalthough I want sytnax to be simpler: what if we shorten a lot of things? isntead of chaigning 5 differnet methods for a simple array process, we break it down to one method with some parameters or simply just one method. you kinda get it? compact thigns even more.. make it more modern of a langauge, and even better.\n\n\n\n\nSome notes:\nWe might not have to have '=>' for the new symbols you've added (the less symbols the acutally better and less needed to learn)\n\n\n\n\n\njust a side note:\n'::' verus '.' have. diffenret meanings by the way (Should I change the `import thing.thing` to `import thing::thing` since you us `::` to import)\n\n\n\n\n\n\nShould we make it to where you dont have to tstatically type anything?\n\nThis is kidna simlr to python in a way\n\n\nor we can do this:\nstaically typing is mandatory still for eveyrthing, but the cusotm balze IDE bascialyl autoamtes it and writes it for you.\n\n\n\n\nNOTE:\nthis is a custom DSL and cusotm tools, we can invent new syntax, make thigns more modern, etc\n\n\n\n\n\n\n\n\n# Conclusions I know we will *have to do*:\n1. cahnge `import` syntax so it uses `::` instead of `.`. for example: `import thing::thing;` instead of `import thing.thing`\n2. Remove `=>` (im tlaking about your thing you jsut added recetnly(short bodies with =>) because it adds uneeded funcitaliy to a symbol that is already used for other things)\n3. simplify lambda functions more (the syntax)\n4. Make the syntax much much more compact, high level, and simslpitic but still powerful (lesschaing, less lines of code, faster and eaiser to type)\n5. Make all static tying in stelox to be autoamted by teh custom blaze IDE so that stleox still has it's powerful rule but user doesnt have to worry about it.\n6. ensure it's still powerful, optimized, and a great DSL overall (stelox)\n7. Default values: within `thing(val=num)` instead of `thing(val = num)` it's simply jsut easier to read for parameters (thsi is a aramter only rule, kidna simalr to python).. I want you to enforce this rule, by which is main only for keywrod arguemnts/default values in parameters/feilds/etc you get the idae (it also makes it more discint). Assignment: x = 10; (always spaces around =). Keyword args / default values / struct fields: Player(name=\"Alex\", hp=100) (never spaces around =)\n\n\n\n\n# FINAL CHECK:\nALL SYTNAXX IS 100% CONSISTENT AND MAKE SENSE! there isnt a symbol that is used diefetnly across difernt things, there isnt reandomly unique syntax, etc etc. ocnsisntency is key (can look at stleox esign docs to dunerstand what I mean)\n</pasted_content id=\"6a08\">",
+ "status": "active",
+ "created": 1798399866.9971368,
+ "source": "prompt",
+ "next_id": 8,
+ "steps": [
+  {
+   "id": 1,
+   "text": "Cahnge `import` syntax so it uses `::` instead of `.`. for example: `import thing::thing;` instead of `import thing.thing`",
+   "state": "todo",
+   "draft": true,
+   "checks": {},
+   "result": null
+  },
+  {
+   "id": 2,
+   "text": "Remove `=>` (im tlaking about your thing you jsut added recetnly(short bodies with =>) because it adds uneeded funcitaliy to a symbol that is already used for other things)",
+   "state": "todo",
+   "draft": true,
+   "checks": {},
+   "result": null
+  },
+  {
+   "id": 3,
+   "text": "Simplify lambda functions more (the syntax)",
+   "state": "todo",
+   "draft": true,
+   "checks": {},
+   "result": null
+  },
+  {
+   "id": 4,
+   "text": "Make the syntax much much more compact, high level, and simslpitic but still powerful (lesschaing, less lines of code, faster and eaiser to type)",
+   "state": "todo",
+   "draft": true,
+   "checks": {},
+   "result": null
+  },
+  {
+   "id": 5,
+   "text": "Make all static tying in stelox to be autoamted by teh custom blaze IDE so that stleox still has it's powerful rule but user doesnt have to worry about it",
+   "state": "todo",
+   "draft": true,
+   "checks": {},
+   "result": null
+  },
+  {
+   "id": 6,
+   "text": "Ensure it's still powerful, optimized, and a great DSL overall (stelox)",
+   "state": "todo",
+   "draft": true,
+   "checks": {},
+   "result": null
+  },
+  {
+   "id": 7,
+   "text": "Default values: within `thing(val=num)` instead of `thing(val = num)` it's simply jsut easier to read for parameters (thsi is a aramter only rule, kidna simalr to python).. I want you to enforce this",
+   "state": "todo",
+   "draft": true,
+   "checks": {},
+   "result": null
+  }
+ ],
+ "notes": [],
+ "log": [
+  {
+   "at": 1798400110.3404548,
+   "text": "prompt: Do this: test the entire game, optimzied, poslih, please run the game and play it and fix any bugs, take screenshots, etc etc"
+  },
+  {
+   "at": 1798401917.1397738,
+   "text": "prompt: <task-notification> <task-id>b1su1jbru</task-id> <tool-use-id>toolu_01DX5v6RqeAW3DQgBxH13uyB</tool-use-id> <output-file>/private/tmp/claude-"
+  },
+  {
+   "at": 1798402383.215775,
+   "text": "prompt: <task-notification> <task-id>bktfrfqns</task-id> <tool-use-id>toolu_01XBFZvD6KXdZBrsDDWCTFcb</tool-use-id> <output-file>/private/tmp/claude-"
+  },
+  {
+   "at": 1798402679.93936,
+   "text": "prompt: <task-notification> <task-id>bp60q5gav</task-id> <tool-use-id>toolu_01NSazr8YgHTWqvGCLmuP4ro</tool-use-id> <output-file>/private/tmp/claude-"
+  },
+  {
+   "at": 1798403171.723082,
+   "text": "prompt: <task-notification> <task-id>b8b8el6lg</task-id> <tool-use-id>toolu_0176s2eLUQLCQGjAcgjpVXTu</tool-use-id> <output-file>/private/tmp/claude-"
+  },
+  {
+   "at": 1798403172.5405471,
+   "text": "prompt: <task-notification> <task-id>b8rzav6r3</task-id> <tool-use-id>toolu_01PY8Y1QWVbKR2sWyf8ag97u</tool-use-id> <output-file>/private/tmp/claude-"
+  },
+  {
+   "at": 1798403359.077072,
+   "text": "prompt: <task-notification> <task-id>bu4f2yh5y</task-id> <tool-use-id>toolu_01HSG31tomvx5dDocqyg8VpF</tool-use-id> <output-file>/private/tmp/claude-"
+  },
+  {
+   "at": 1798403747.262578,
+   "text": "prompt: commit/push"
+  }
+ ],
+ "touched": [],
+ "start_head": "e0602587532222cd2dc9f492b709b88de608788c",
+ "updated": 1798403747.26261
+}

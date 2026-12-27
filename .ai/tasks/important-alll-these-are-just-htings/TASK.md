@@ -1,0 +1,108 @@
+# IMPORTANT: alll of these are just htings im saying
+
+<!-- Rendered from task.json. Change it with `dotfiles ai task`, not by editing this file. -->
+
+Status: active · started 2026-12-27 13:31 · updated 2026-12-27 14:35
+
+## Goal
+
+<pasted_content id="6a08">
+# IMPORTANT: alll of these are just htings im saying what's on my mind, not hard true facts.
+
+is there a way to make syntax, make thigns about stelox even faster and higher level?
+
+Becuase I got some ideas:
+what if we make things even shorter? we make the sytnax even easier? make it to where you have to type even less:
+
+isntead of 30 lines of code, shorten to 3 or 7
+
+PYthon is very very quick to write with, but it's slow in genreeal. althoguh I want it to be a high level interface and have simpler syntax, that doesnt mean it should be less poewrufl. since the backend and the undelrying actual raw code is Rust, stelox shoudl and will still be faster than python and as fast as rust luckily
+
+
+so ideas:
+rediesng syntax a bit more so that it's simpler (such as: should I keep C-styled sytnax(from what im thingking, it seems it's best to keep it)? it's not terirble, im just wondering)
+Figure out how to make the IDE do a *shit ton* of autaotmion episcally for syntax such as icnreased code coemtplion
+
+although I want sytnax to be simpler: what if we shorten a lot of things? isntead of chaigning 5 differnet methods for a simple array process, we break it down to one method with some parameters or simply just one method. you kinda get it? compact thigns even more.. make it more modern of a langauge, and even better.
+
+
+
+
+Some notes:
+We might not have to have '=>' for the new symbols you've added (the less symbols the acutally better and less needed to learn)
+
+
+
+
+
+just a side note:
+'::' verus '.' have. diffenret meanings by the way (Should I change the `import thing.thing` to `import thing::thing` since you us `::` to import)
+
+
+
+
+
+
+Should we make it to where you dont have to tstatically type anything?
+
+This is kidna simlr to python in a way
+
+
+or we can do this:
+staically typing is mandatory still for eveyrthing, but the cusotm balze IDE bascialyl autoamtes it and writes it for you.
+
+
+
+
+NOTE:
+this is a custom DSL and cusotm tools, we can invent new syntax, make thigns more modern, etc
+
+
+
+
+
+
+
+
+# Conclusions I know we will *have to do*:
+1. cahnge `import` syntax so it uses `::` instead of `.`. for example: `import thing::thing;` instead of `import thing.thing`
+2. Remove `=>` (im tlaking about your thing you jsut added recetnly(short bodies with =>) because it adds uneeded funcitaliy to a symbol that is already used for other things)
+3. simplify lambda functions more (the syntax)
+4. Make the syntax much much more compact, high level, and simslpitic but still powerful (lesschaing, less lines of code, faster and eaiser to type)
+5. Make all static tying in stelox to be autoamted by teh custom blaze IDE so that stleox still has it's powerful rule but user doesnt have to worry about it.
+6. ensure it's still powerful, optimized, and a great DSL overall (stelox)
+7. Default values: within `thing(val=num)` instead of `thing(val = num)` it's simply jsut easier to read for parameters (thsi is a aramter only rule, kidna simalr to python).. I want you to enforce this rule, by which is main only for keywrod arguemnts/default values in parameters/feilds/etc you get the idae (it also makes it more discint). Assignment: x = 10; (always spaces around =). Keyword args / default values / struct fields: Player(name="Alex", hp=100) (never spaces around =)
+
+
+
+
+# FINAL CHECK:
+ALL SYTNAXX IS 100% CONSISTENT AND MAKE SENSE! there isnt a symbol that is used diefetnly across difernt things, there isnt reandomly unique syntax, etc etc. ocnsisntency is key (can look at stleox esign docs to dunerstand what I mean)
+</pasted_content id="6a08">
+
+## Steps
+
+1. [ ] Cahnge `import` syntax so it uses `::` instead of `.`. for example: `import thing::thing;` instead of `import thing.thing` · draft
+2. [ ] Remove `=>` (im tlaking about your thing you jsut added recetnly(short bodies with =>) because it adds uneeded funcitaliy to a symbol that is already used for other things) · draft
+3. [ ] Simplify lambda functions more (the syntax) · draft
+4. [ ] Make the syntax much much more compact, high level, and simslpitic but still powerful (lesschaing, less lines of code, faster and eaiser to type) · draft
+5. [ ] Make all static tying in stelox to be autoamted by teh custom blaze IDE so that stleox still has it's powerful rule but user doesnt have to worry about it · draft
+6. [ ] Ensure it's still powerful, optimized, and a great DSL overall (stelox) · draft
+7. [ ] Default values: within `thing(val=num)` instead of `thing(val = num)` it's simply jsut easier to read for parameters (thsi is a aramter only rule, kidna simalr to python).. I want you to enforce this · draft
+
+## Handoff
+
+- Done: 0 of 7 steps.
+- Next: step 1, Cahnge `import` syntax so it uses `::` instead of `.`. for example: `import thing::thing;` instead of `import thing.thing`
+- Steps marked draft were split from the prompt; replace them with `dotfiles ai task plan ...`.
+
+## Log
+
+- 2026-12-27 13:35 prompt: Do this: test the entire game, optimzied, poslih, please run the game and play it and fix any bugs, take screenshots, etc etc
+- 2026-12-27 14:05 prompt: <task-notification> <task-id>b1su1jbru</task-id> <tool-use-id>toolu_01DX5v6RqeAW3DQgBxH13uyB</tool-use-id> <output-file>/private/tmp/claude-
+- 2026-12-27 14:13 prompt: <task-notification> <task-id>bktfrfqns</task-id> <tool-use-id>toolu_01XBFZvD6KXdZBrsDDWCTFcb</tool-use-id> <output-file>/private/tmp/claude-
+- 2026-12-27 14:17 prompt: <task-notification> <task-id>bp60q5gav</task-id> <tool-use-id>toolu_01NSazr8YgHTWqvGCLmuP4ro</tool-use-id> <output-file>/private/tmp/claude-
+- 2026-12-27 14:26 prompt: <task-notification> <task-id>b8b8el6lg</task-id> <tool-use-id>toolu_0176s2eLUQLCQGjAcgjpVXTu</tool-use-id> <output-file>/private/tmp/claude-
+- 2026-12-27 14:26 prompt: <task-notification> <task-id>b8rzav6r3</task-id> <tool-use-id>toolu_01PY8Y1QWVbKR2sWyf8ag97u</tool-use-id> <output-file>/private/tmp/claude-
+- 2026-12-27 14:29 prompt: <task-notification> <task-id>bu4f2yh5y</task-id> <tool-use-id>toolu_01HSG31tomvx5dDocqyg8VpF</tool-use-id> <output-file>/private/tmp/claude-
+- 2026-12-27 14:35 prompt: commit/push
