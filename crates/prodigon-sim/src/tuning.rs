@@ -7,6 +7,9 @@ pub const DT: f32 = 1.0 / 60.0;
 pub const POLL_EVERY: u64 = 5;
 
 pub mod player {
+    /// Speed and length of a dash.
+    pub const DASH: f32 = 19.0;
+    pub const DASH_TIME: f32 = 0.16;
     pub const HEALTH: f32 = 100.0;
     /// 25% of max health.
     pub const PLATING: f32 = 25.0;
@@ -22,6 +25,9 @@ pub mod player {
 
     pub const WALK: f32 = 7.6;
     pub const SPRINT: f32 = 10.8;
+    /// How long a kill quickens the player, and by how much.
+    pub const RUSH_TIME: f32 = 1.5;
+    pub const RUSH_PACE: f32 = 1.15;
     pub const CROUCH: f32 = 3.2;
     pub const SLIDE: f32 = 14.5;
     pub const SLIDE_TIME: f32 = 0.7;
@@ -29,6 +35,8 @@ pub mod player {
     pub const AIR_ACCEL: f32 = 30.0;
     pub const JUMP_SPEED: f32 = 7.4;
     pub const GRAVITY: f32 = 20.0;
+    /// Upward speed a jump pad gives, enough to clear a walkway.
+    pub const PAD_SPEED: f32 = 13.4;
     pub const STEP_HEIGHT: f32 = 0.45;
     pub const PITCH_LIMIT: f32 = 1.54;
 }

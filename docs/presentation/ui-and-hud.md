@@ -97,9 +97,16 @@ tests.
 | Quality | see [rendering](rendering.md#quality-settings) |
 | Controls | mouse sensitivity 0.1..4.0 (1.25), key bindings, Reset defaults |
 
-Settings are saved to `settings.json` and progress to `save.json` in the
-platform's configuration directory for `prodigon`. `--reset-save` forgets that
-the intro was seen. Offscreen runs keep everything in memory.
+Settings are saved to `settings.json` in the platform's configuration directory
+for `prodigon`, and each game to its own file in `saves/` beside it.
+
+## Saves
+
+The main menu offers Play (the slot played last), Saves, New War, Settings and
+Quit. The Saves screen loads, renames, copies and deletes slots; opened from the
+pause menu in the base it can also write over a slot or into a new one. Deleting
+and overwriting ask to be pressed twice. `--reset-save` starts a new war without
+touching any slot.
 
 ### Default bindings
 
@@ -116,15 +123,21 @@ Binding a key already in use swaps the two actions. Tab and Esc cannot be bound.
 
 ## Intro
 
-Plays before the first run and is remembered as seen. Holding Space, Left Shift or
-the left mouse button for 0.6 s skips it.
+A 90 second film, played before a new war's first steps. Holding Space, Left
+Shift or the left mouse button for 0.6 s skips it. `intro/cinema.rs` stages it
+with the game's own monsters, people and effects on sets built far from the
+playing field; the shots, captions and sound cues are tables there.
 
-| Time (s) | Stage | Shown |
-|---|---|---|
-| 0..6 | Cold boot | fade from black, slow push toward the dead terminal |
-| 6..12 | Reactivation | the terminal powers up and the conduit pulses; alarm |
-| 12..16 | Awakening | first-person view from the floor, eyelids open, the HUD boots |
-| 16..20 | Title | the wordmark slams in, then fades |
+| Time (s) | Shot |
+|---|---|
+| 0..11 | the dig over a glowing crack |
+| 11..23 | the machine turning |
+| 23..35 | the first dead getting up |
+| 35..48 | the horde in the streets, survivors running |
+| 48..61 | the Bastion's barricade holding |
+| 61..72 | the Vanguards' attack |
+| 72..82 | a ruler in its lair |
+| 82..90 | the gate stirring, under the wordmark |
 
 ## Art
 

@@ -2,9 +2,13 @@
 
 mod fixtures;
 mod level;
+mod scenery;
 mod theme;
 
 use bevy::prelude::*;
+use prodigon_sim::boss::Ground;
+use prodigon_sim::mission::Mission;
+use prodigon_sim::world::Condition;
 use prodigon_sim::{
     arena::{Arena, BlockKind},
     director::{Director, Mutator},
@@ -16,9 +20,12 @@ use super::{
     geometry::{Color4, Face, MeshBuilder, ring, unit_cube},
     textures::{Tex, Textures},
 };
-use crate::{flow::Screen, intro::IntroClock, palette};
+use crate::{flow::Screen, palette};
 
 const CEILING: f32 = 7.5;
+/// The size of a dust mote, and how near the eye one may come.
+const MOTE: f32 = 0.012;
+const MOTE_NEAR: f32 = 2.5;
 
 /// Everything built for the current module, replaced as a whole.
 #[derive(Component)]
@@ -44,10 +51,11 @@ impl Plugin for WorldPlugin {
         app.add_systems(Startup, dust).add_systems(
             Update,
             (
-                (rebuild, fixtures::furnish)
+                (rebuild, (fixtures::furnish, scenery::hang))
                     .chain()
                     .run_if(resource_exists_and_changed::<Arena>),
                 fixtures::animate.run_if(resource_exists::<Arena>),
+                scenery::work.run_if(resource_exists::<Arena>),
                 animate_relay,
                 drift,
                 light_mood,
@@ -154,6 +162,7 @@ fn bake(arena: &Arena, lights: &[Light], point: Vec3, normal: Vec3) -> Color4 {
 /// Caged lanterns, each hung from the ceiling by an iron chain.
 fn lamps(
     lights: &[prodigon_sim::arena::Light],
+    ceiling: impl Fn(Vec3) -> f32,
     (pane, iron): &(Handle<RetroMaterial>, Handle<RetroMaterial>),
 ) -> Vec<(Handle<RetroMaterial>, Transform)> {
     let part = |material: &Handle<RetroMaterial>, at: Vec3, size: Vec3| {
@@ -166,24 +175,29 @@ fn lamps(
         .iter()
         .flat_map(|light| {
             let at = light.pos + Vec3::Y * 0.5;
-            let mut pieces = vec![part(pane, at, Vec3::new(0.34, 0.42, 0.34))];
-            for side in [-0.26, 0.26] {
-                pieces.push(part(iron, at + Vec3::Y * side, Vec3::new(0.64, 0.1, 0.64)));
-            }
-            for x in [-0.23, 0.23] {
-                for z in [-0.23, 0.23] {
+            let top = ceiling(light.pos);
+            // A broad iron hood and foot: what tells a lamp from a spark at
+            // the other end of a hall.
+            let mut pieces = vec![
+                part(pane, at, Vec3::new(0.3, 0.36, 0.3)),
+                part(iron, at + Vec3::Y * 0.25, Vec3::new(0.9, 0.14, 0.9)),
+                part(iron, at + Vec3::Y * 0.37, Vec3::new(0.56, 0.12, 0.56)),
+                part(iron, at - Vec3::Y * 0.25, Vec3::new(0.56, 0.14, 0.56)),
+            ];
+            for x in [-0.21, 0.21] {
+                for z in [-0.21, 0.21] {
                     let post = at + Vec3::new(x, 0.0, z);
-                    pieces.push(part(iron, post, Vec3::new(0.08, 0.5, 0.08)));
+                    pieces.push(part(iron, post, Vec3::new(0.1, 0.5, 0.1)));
                 }
             }
             // Links turned a quarter to each other read as a chain.
-            let mut y = at.y + 0.31;
+            let mut y = at.y + 0.43;
             let mut turned = false;
-            while y < CEILING {
+            while y < top {
                 let size = if turned {
-                    Vec3::new(0.08, 0.26, 0.2)
+                    Vec3::new(0.12, 0.26, 0.26)
                 } else {
-                    Vec3::new(0.2, 0.26, 0.08)
+                    Vec3::new(0.26, 0.26, 0.12)
                 };
                 pieces.push(part(iron, Vec3::new(at.x, y + 0.11, at.z), size));
                 turned = !turned;
@@ -203,6 +217,7 @@ fn rebuild(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<RetroMaterial>>,
     mut built: Local<Option<u64>>,
+    mission: Option<Res<Mission>>,
 ) {
     // A restart reinserts the same module; keep its baked mesh.
     if *built == Some(arena.id) && !old.is_empty() {
@@ -216,12 +231,32 @@ fn rebuild(
     // A sulfur flame behind the bars, not a white block.
     let flame = materials.add(RetroMaterial {
         params: RetroParams {
-            tint: Vec4::new(1.0, 0.66, 0.24, 1.0),
+            tint: Vec4::new(0.9, 0.52, 0.16, 1.0),
             ..default()
         },
         texture: textures.get(Tex::Flat),
     });
-    let lights = lights(&arena);
+    let mut lights = lights(&arena);
+    // The state of the region colours every lamp in it.
+    let ruler = mission.as_ref().and_then(|m| m.config.ruler);
+    let condition = mission.map(|m| m.config.condition).unwrap_or_default();
+    let cast = match condition {
+        Condition::Blackout => Vec3::splat(0.4),
+        Condition::Fog => Vec3::splat(0.75),
+        Condition::Ashfall | Condition::Burning => Vec3::new(1.2, 0.8, 0.6),
+        Condition::Frozen => Vec3::new(0.7, 0.95, 1.3),
+        Condition::Flooded => Vec3::new(0.7, 1.05, 1.0),
+        Condition::Gas => Vec3::new(0.8, 1.15, 0.55),
+        Condition::Quiet | Condition::Overrun => Vec3::ONE,
+    };
+    // Some rulers wait with the lamps turned low.
+    let gloom = match ruler {
+        Some(r) if r.ground == Ground::Dark => 0.45,
+        _ => 1.0,
+    };
+    for light in &mut lights {
+        light.color *= cast * gloom;
+    }
     let lit = |p: Vec3, n: Vec3| bake(&arena, &lights, p, n);
     let molten = materials.add(RetroMaterial {
         params: RetroParams {
@@ -236,6 +271,14 @@ fn rebuild(
             ..default()
         },
         texture: textures.get(Tex::Hazard),
+    });
+    // Lamp iron is nearly black, to stand out from rust and stone alike.
+    let iron = materials.add(RetroMaterial {
+        params: RetroParams {
+            tint: Vec4::new(0.35, 0.33, 0.32, 1.0),
+            ..default()
+        },
+        texture: textures.get(Tex::Plate),
     });
     // Level geometry takes the flickering torchlight; props do not.
     let mut surface = |tex: Tex, baked: bool| {
@@ -320,14 +363,15 @@ fn rebuild(
         add(&mut commands, edge.build(), rim.clone(), default());
     }
 
+    let fittings = (flame.clone(), iron);
     let cube = unit_cube();
     if !arena.rooms.is_empty() {
         for piece in level::build(&arena, &lights) {
             let material = surface(piece.texture, true);
             add(&mut commands, piece.mesh, material, default());
         }
-        let fittings = (flame.clone(), surface(Tex::Rust, false));
-        for (material, transform) in lamps(&arena.lights, &fittings) {
+        let ceiling = |at| arena.tile(at).ceil;
+        for (material, transform) in lamps(&arena.lights, ceiling, &fittings) {
             add(&mut commands, cube.clone(), material, transform);
         }
         return;
@@ -402,8 +446,7 @@ fn rebuild(
         surface(Tex::Rust, true),
         default(),
     );
-    let fittings = (flame.clone(), surface(Tex::Rust, false));
-    for (material, transform) in lamps(&arena.lights, &fittings) {
+    for (material, transform) in lamps(&arena.lights, |_| CEILING, &fittings) {
         add(&mut commands, cube.clone(), material, transform);
     }
 
@@ -449,6 +492,10 @@ fn rebuild(
     );
 
     // The Core Relay console against the north wall.
+    // Home has its slipgate where an arena has its relay.
+    if arena.name == prodigon_sim::base::NAME {
+        return;
+    }
     let relay = arena.terminal;
     let mut console = MeshBuilder::default();
     console.cuboid(
@@ -496,19 +543,17 @@ fn glow(color: palette::Rgb, strength: f32) -> Vec4 {
     (linear(color) * strength).extend(0.0)
 }
 
-/// The terminal and conduit light up when the sector is clear, and in the intro.
+/// The terminal and conduit light up when the sector is clear.
 fn animate_relay(
     time: Res<Time>,
     state: Res<State<Screen>>,
     director: Res<Director>,
-    intro: Res<IntroClock>,
     screens: Query<&MeshMaterial3d<RetroMaterial>, With<TerminalScreen>>,
     conduit: Query<(&Conduit, &MeshMaterial3d<RetroMaterial>)>,
     mut materials: ResMut<Assets<RetroMaterial>>,
 ) {
     let t = time.elapsed_secs();
     let (on, pulse_from) = match state.get() {
-        Screen::Intro => (intro.powered(), intro.powered().then(|| intro.t - 6.4)),
         Screen::InGame | Screen::Paused => (director.cleared, director.cleared.then_some(t)),
         _ => (false, None),
     };
@@ -572,7 +617,7 @@ fn dust(
             Dust(home),
             Mesh3d(mesh.clone()),
             MeshMaterial3d(material.clone()),
-            Transform::from_translation(home).with_scale(Vec3::splat(0.014)),
+            Transform::from_translation(home).with_scale(Vec3::splat(MOTE)),
         ));
     }
 }
@@ -594,6 +639,9 @@ fn drift(time: Res<Time>, player: Res<Player>, mut dust: Query<(&Dust, &mut Tran
             mote.0.y,
             wrap(mote.0.z, player.pos.z),
         ) + sway;
+        // Close to the eye a mote is no longer dust but a floating block.
+        let near = transform.translation.distance(player.eye()) < MOTE_NEAR;
+        transform.scale = Vec3::splat(if near { 0.0 } else { MOTE });
     }
 }
 
@@ -602,19 +650,18 @@ fn light_mood(
     time: Res<Time>,
     state: Res<State<Screen>>,
     director: Res<Director>,
-    intro: Res<IntroClock>,
     mut mood: ResMut<Mood>,
 ) {
     let blackout = director.mutator == Some(Mutator::Blackout) && !director.cleared;
     let (brightness, desaturate) = match state.get() {
-        Screen::Intro => (intro.brightness(), 0.0),
+        Screen::Intro => (1.0, 0.0),
         Screen::InGame => (if blackout { 0.45 } else { 1.0 }, 0.0),
         Screen::Paused => (if blackout { 0.3 } else { 0.55 }, 0.85),
         Screen::GameOver => (0.6, 1.0),
         Screen::MainMenu => (0.9, 0.0),
         Screen::Station | Screen::Debrief => (0.7, 0.0),
         // Settings keeps the look of whatever opened it.
-        Screen::Settings => (mood.brightness, mood.desaturate),
+        Screen::Settings | Screen::Saves => (mood.brightness, mood.desaturate),
     };
     let ease = (time.delta_secs() * 10.0).min(1.0);
     let step = |from: f32, to: f32| {

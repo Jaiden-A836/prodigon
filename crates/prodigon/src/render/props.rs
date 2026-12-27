@@ -9,7 +9,7 @@ use crate::render::{
 };
 
 /// Every kind, in the order of the enum.
-pub const KINDS: [PropKind; 14] = [
+pub const KINDS: [PropKind; 15] = [
     PropKind::Barrel,
     PropKind::Crates,
     PropKind::GasBottle,
@@ -24,6 +24,7 @@ pub const KINDS: [PropKind; 14] = [
     PropKind::Locker,
     PropKind::Cache,
     PropKind::Corpses,
+    PropKind::Spikes,
 ];
 
 /// A round stack through `(height, radius)`.
@@ -68,6 +69,16 @@ pub fn model(kind: PropKind) -> Model {
     let mid = [0.0, 0.0];
     match kind {
         PropKind::Barrel => barrel_shape(&mut m),
+        PropKind::Spikes => {
+            block(&mut m, tile::PLATE, [0.0, 0.04, 0.0], [2.1, 0.08, 2.1]);
+            for i in 0..25u8 {
+                let x = f32::from(i % 5) * 0.42 - 0.84;
+                let z = f32::from(i / 5) * 0.42 - 0.84;
+                let foot = Vec3::new(x, 0.06, z);
+                let tip = foot + Vec3::Y * 0.42;
+                m.spike(tile::CLAW, Bone::Hips, foot, tip, 0.08);
+            }
+        }
         PropKind::Crates => {
             block(&mut m, tile::HIDE, [0.0, 0.4, 0.0], [1.1, 0.8, 1.1]);
             block(&mut m, tile::TRIM, [0.1, 1.05, -0.05], [0.7, 0.5, 0.7]);

@@ -5,14 +5,16 @@ use bevy_egui::{
     EguiContexts, EguiPrimaryContextPass,
     egui::{self, Align2, Color32, Pos2, Rect, Ui, Vec2},
 };
+use prodigon_sim::gear::Module;
+use prodigon_sim::turmoil::{Post, TRAINING};
 use prodigon_sim::{
     base::{Dummy, Station},
-    campaign::{CARRIED, Offer, Part, Profile, Upgrade},
+    campaign::{CARRIED, Offer, Profile, Upgrade},
     enemy::{self, Enemy},
-    weapons::{Core, Frame, Gun},
+    weapons::{Core, Frame, Gun, Melee, Nade, Slot},
 };
 
-use self::table::table;
+use self::{bench::workbench, table::table};
 use super::{UiSet, UiSounds, widgets};
 use crate::{
     campaign::{self, Campaign},
@@ -20,6 +22,7 @@ use crate::{
     palette,
 };
 
+mod bench;
 mod table;
 
 /// The mission table wants the whole screen.
@@ -32,9 +35,11 @@ const PAGE: usize = 8;
 #[derive(Default)]
 struct View {
     page: usize,
-    /// The weapon on the bench, and the part choices offered for it.
+    /// The weapon on the bench, and the slot being looked at.
     bench: usize,
-    choices: Vec<Gun>,
+    slot: Slot,
+    /// The open tab at the quartermaster.
+    stock: usize,
 }
 
 fn label(ui: &Ui, at: Pos2, size: f32, tint: palette::Rgb, content: impl ToString) {
@@ -61,6 +66,8 @@ fn parts(gun: &Gun) -> String {
     all.extend(gun.barrel.map(|p| p.name()));
     all.extend(gun.action.map(|p| p.name()));
     all.extend(gun.core.filter(|&c| c != Core::Plain).map(|p| p.name()));
+    all.extend(gun.sight.map(|p| p.name()));
+    all.extend(gun.stock.map(|p| p.name()));
     if all.is_empty() {
         all.push("NO PARTS");
     }
@@ -69,10 +76,10 @@ fn parts(gun: &Gun) -> String {
 
 /// Name, grade and what it does, in three rows.
 fn describe(ui: &Ui, at: Pos2, gun: &Gun) {
-    label(ui, at, 16.0, palette::BONE, gun.name());
+    label(ui, at, 16.0, bench::tint(gun.rarity), gun.name());
     let grade = format!(
         "{} {}  MARK {}  -  {}",
-        gun.quality.name(),
+        gun.rarity.name(),
         gun.frame.spec().name,
         gun.mark,
         parts(gun)
@@ -92,12 +99,12 @@ fn describe(ui: &Ui, at: Pos2, gun: &Gun) {
 /// The title and details shown for one mission on offer.
 fn offer_lines(offer: &Offer) -> (String, String) {
     let config = &offer.config;
-    let title = format!("{} - {}", config.region.name(), config.objective.name());
+    let title = format!("{} - {}", config.region.name(), config.title());
     let mut detail = format!(
-        "{}.  DANGER {}/5.  PAYS {} SCRAP",
+        "{}.  DANGER {}/5.  PAYS {} IRON",
         config.objective.brief(),
         config.danger,
-        offer.scrap
+        offer.iron
     );
     if let Some(mutator) = config.mutator {
         detail.push_str("  -  ");
@@ -107,8 +114,8 @@ fn offer_lines(offer: &Offer) -> (String, String) {
         detail.push_str("  -  REWARD: ");
         detail.push_str(frame.spec().name);
     }
-    if let Some(contract) = config.contract {
-        detail.push_str(&format!("\nBONUS: {}", contract.brief()));
+    for side in &config.sides {
+        detail.push_str(&format!("\nALSO: {}", side.brief()));
     }
     (title, detail)
 }
@@ -124,23 +131,22 @@ fn lift(
     let Some(offer) = campaign.offers.get(campaign.chosen) else {
         return;
     };
-    let (title, detail) = offer_lines(offer);
+    let (title, _) = offer_lines(offer);
     label(ui, at, 22.0, palette::BONE, title);
-    label(ui, at + Vec2::Y * 30.0, 13.0, palette::PARCHMENT, detail);
-    label(ui, at + Vec2::Y * 74.0, 14.0, palette::SULFUR, "YOU CARRY");
     let guns = campaign.profile.arsenal().guns;
     for (i, gun) in guns.iter().flatten().enumerate() {
-        describe(ui, at + Vec2::Y * (104.0 + i as f32 * 58.0), gun);
+        let top = at + Vec2::Y * (60.0 + i as f32 * 30.0);
+        label(ui, top, 18.0, palette::PARCHMENT, gun.name());
     }
     label(
         ui,
         at + Vec2::Y * 352.0,
         12.0,
         palette::COPPER,
-        "DIE DOWN THERE AND EVERYTHING BUT THE PISTOL IS LOST",
+        "DIE AND YOU LOSE WHAT YOU CARRY",
     );
     let size = Vec2::new(260.0, 48.0);
-    if button(ui, at + Vec2::Y * 380.0, size, "DESCEND", true, sounds) {
+    if button(ui, at + Vec2::Y * 380.0, size, "STEP THROUGH", true, sounds) {
         intents.write(Intent::Deploy);
     }
 }
@@ -167,13 +173,7 @@ fn pages(ui: &mut Ui, at: Pos2, count: usize, view: &mut View, sounds: &mut UiSo
 
 /// The armory wall, where the carried weapons are chosen from those stored.
 fn armory(ui: &mut Ui, at: Pos2, profile: &mut Profile, view: &mut View, sounds: &mut UiSounds) {
-    label(
-        ui,
-        at,
-        14.0,
-        palette::SULFUR,
-        "CARRIED (THE PISTOL ALWAYS COMES)",
-    );
+    label(ui, at, 14.0, palette::SULFUR, "CARRIED");
     for slot in 0..CARRIED {
         let top = at + Vec2::Y * (32.0 + slot as f32 * 92.0);
         label(ui, top, 13.0, palette::SLATE, format!("SLOT {}", slot + 2));
@@ -214,7 +214,7 @@ fn armory(ui: &mut Ui, at: Pos2, profile: &mut Profile, view: &mut View, sounds:
             top + Vec2::Y * 22.0,
             12.0,
             palette::PARCHMENT,
-            format!("{} {}", gun.quality.name(), gun.frame.spec().name),
+            format!("{} {}", gun.rarity.name(), gun.frame.spec().name),
         );
         for slot in 0..CARRIED {
             let at = top + Vec2::new(290.0 + slot as f32 * 34.0, 0.0);
@@ -233,81 +233,57 @@ fn armory(ui: &mut Ui, at: Pos2, profile: &mut Profile, view: &mut View, sounds:
         at + Vec2::Y * 430.0,
         13.0,
         palette::SLATE,
-        "2/3/4 CARRY IT.  X BREAKS IT INTO SCRAP.",
+        "2/3/4 CARRY IT.  X BREAKS IT INTO IRON.",
     );
-}
-
-/// The workbench, for replacing a part or breaking a weapon into scrap.
-fn workbench(ui: &mut Ui, at: Pos2, profile: &mut Profile, view: &mut View, sounds: &mut UiSounds) {
-    if profile.armory.is_empty() {
-        label(
-            ui,
-            at,
-            14.0,
-            palette::PARCHMENT,
-            "NOTHING ON THE WALL TO WORK ON",
-        );
-        return;
-    }
-    pages(ui, at, profile.armory.len(), view, sounds);
-    view.bench = view.bench.min(profile.armory.len() - 1);
-    let listed = profile.armory.iter().enumerate().skip(view.page * PAGE);
-    for (row, (rack, gun)) in listed.take(PAGE).enumerate() {
-        let top = at + Vec2::Y * (40.0 + row as f32 * 50.0);
-        let size = Vec2::new(380.0, 40.0);
-        if button(ui, top, size, &gun.name(), view.bench == rack, sounds) {
-            view.bench = rack;
-            view.choices.clear();
-        }
-    }
-    let right = at + Vec2::X * 420.0;
-    let gun = profile.armory[view.bench];
-    describe(ui, right, &gun);
-    if gun.named.is_some() {
-        let at = right + Vec2::Y * 70.0;
-        label(
-            ui,
-            at,
-            13.0,
-            palette::GOLD,
-            "NAMED GUNS ARE LEFT AS THEY ARE",
-        );
-        return;
-    }
-    let price = Profile::reforge_price(&gun);
-    label(
-        ui,
-        right + Vec2::Y * 70.0,
-        13.0,
-        palette::SULFUR,
-        format!("REPLACE A PART FOR {price} SCRAP"),
-    );
-    let kinds = [
-        ("BARREL", Part::Barrel),
-        ("ACTION", Part::Action),
-        ("CORE", Part::Core),
-        ("TWIST", Part::Twist),
-    ];
-    for (i, (name, part)) in kinds.into_iter().enumerate() {
-        let top = right + Vec2::new(i as f32 * 118.0, 90.0);
-        if button(ui, top, Vec2::new(110.0, 34.0), name, false, sounds) && profile.scrap >= price {
-            view.choices = profile.reforge(view.bench, part);
-        }
-    }
-    for (i, choice) in view.choices.clone().iter().enumerate() {
-        let top = right + Vec2::Y * (150.0 + i as f32 * 90.0);
-        describe(ui, top, choice);
-        let under = top + Vec2::Y * 46.0;
-        if button(ui, under, Vec2::new(120.0, 26.0), "FIT IT", false, sounds) {
-            profile.fit(view.bench, *choice);
-            view.choices.clear();
-        }
-    }
 }
 
 /// The quartermaster, who sells plain weapons and permanent upgrades.
-fn quartermaster(ui: &mut Ui, at: Pos2, profile: &mut Profile, sounds: &mut UiSounds) {
-    let title = format!("PLAIN WEAPONS, {} SCRAP", Profile::PRICE);
+fn quartermaster(
+    ui: &mut Ui,
+    at: Pos2,
+    profile: &mut Profile,
+    view: &mut View,
+    sounds: &mut UiSounds,
+) {
+    for (i, name) in ["WEAPONS", "PARTS", "KIT", "SUIT", "PEOPLE"]
+        .into_iter()
+        .enumerate()
+    {
+        let top = at + Vec2::new(i as f32 * 85.0, -10.0);
+        if button(
+            ui,
+            top,
+            Vec2::new(80.0, 26.0),
+            name,
+            view.stock == i,
+            sounds,
+        ) {
+            view.stock = i;
+            view.page = 0;
+        }
+    }
+    let right = at + Vec2::X * 450.0;
+    label(ui, right, 14.0, palette::SULFUR, "IMPROVEMENTS");
+    improvements(ui, at, right, profile, sounds);
+    let at = at + Vec2::Y * 34.0;
+    match view.stock {
+        0 => weapon_stock(ui, at, profile, view, sounds),
+        1 => part_stock(ui, at, profile, sounds),
+        2 => kit_stock(ui, at, profile, sounds),
+        3 => suit_stock(ui, at, profile, view, sounds),
+        _ => people(ui, at, profile, sounds),
+    }
+}
+
+/// Plain weapons of every unlocked type.
+fn weapon_stock(
+    ui: &mut Ui,
+    at: Pos2,
+    profile: &mut Profile,
+    view: &mut View,
+    sounds: &mut UiSounds,
+) {
+    let title = format!("PLAIN WEAPONS, {} IRON", Profile::PRICE);
     label(ui, at, 14.0, palette::SULFUR, title);
     let stock: Vec<Frame> = profile
         .unlocked
@@ -319,7 +295,9 @@ fn quartermaster(ui: &mut Ui, at: Pos2, profile: &mut Profile, sounds: &mut UiSo
         let at = at + Vec2::Y * 30.0;
         label(ui, at, 13.0, palette::PARCHMENT, "NOTHING UNLOCKED YET");
     }
-    for (i, frame) in stock.into_iter().enumerate() {
+    pages(ui, at + Vec2::Y * 240.0, stock.len(), view, sounds);
+    let shown = stock.into_iter().skip(view.page * PAGE).take(PAGE);
+    for (i, frame) in shown.enumerate() {
         let spec = frame.spec();
         let top = at + Vec2::new((i % 2) as f32 * 210.0, 24.0 + (i / 2) as f32 * 50.0);
         if button(ui, top, Vec2::new(200.0, 30.0), spec.name, false, sounds) {
@@ -333,8 +311,139 @@ fn quartermaster(ui: &mut Ui, at: Pos2, profile: &mut Profile, sounds: &mut UiSo
             spec.job,
         );
     }
-    let right = at + Vec2::X * 450.0;
-    label(ui, right, 14.0, palette::SULFUR, "IMPROVEMENTS");
+}
+
+/// Melee weapons and grenades: click to buy, or to take up one already owned.
+fn kit_stock(ui: &mut Ui, at: Pos2, profile: &mut Profile, sounds: &mut UiSounds) {
+    label(ui, at, 14.0, palette::SULFUR, "MELEE");
+    for (i, &blade) in Melee::ALL.iter().enumerate() {
+        let top = at + Vec2::new((i % 3) as f32 * 138.0, 14.0 + (i / 3) as f32 * 34.0);
+        let spec = blade.spec();
+        let text = if profile.owns_blade(blade) {
+            spec.name.to_string()
+        } else {
+            format!("{} {}", spec.name, spec.price)
+        };
+        let size = Vec2::new(132.0, 28.0);
+        if button(ui, top, size, &text, profile.blade == blade, sounds) {
+            profile.take_blade(blade);
+        }
+        if ui.rect_contains_pointer(Rect::from_min_size(top, size)) {
+            label(
+                ui,
+                at + Vec2::Y * 372.0,
+                13.0,
+                palette::PARCHMENT,
+                spec.note,
+            );
+        }
+    }
+    let lower = at + Vec2::Y * 96.0;
+    label(ui, lower, 14.0, palette::SULFUR, "GRENADE");
+    for (i, &nade) in Nade::ALL.iter().enumerate() {
+        let top = lower + Vec2::new((i % 2) as f32 * 208.0, 14.0 + (i / 2) as f32 * 34.0);
+        let text = if profile.nades.contains(&nade) {
+            nade.name().to_string()
+        } else {
+            format!("{} {}", nade.name(), nade.price())
+        };
+        let size = Vec2::new(200.0, 28.0);
+        if button(ui, top, size, &text, profile.nade == Some(nade), sounds) {
+            profile.take_nade(nade);
+        }
+        if ui.rect_contains_pointer(Rect::from_min_size(top, size)) {
+            label(
+                ui,
+                at + Vec2::Y * 372.0,
+                13.0,
+                palette::PARCHMENT,
+                nade.note(),
+            );
+        }
+    }
+}
+
+/// The parts the armorer has this time.
+fn part_stock(ui: &mut Ui, at: Pos2, profile: &mut Profile, sounds: &mut UiSounds) {
+    label(ui, at, 14.0, palette::SULFUR, "PARTS THIS TIME");
+    for (i, piece) in profile.shop().into_iter().enumerate() {
+        let top = at + Vec2::new((i % 2) as f32 * 210.0, 24.0 + (i / 2) as f32 * 58.0);
+        let text = if profile.sold & (1 << i) != 0 {
+            "SOLD".to_string()
+        } else {
+            format!("{} - {}", piece.name(), profile.part_price(piece))
+        };
+        if button(ui, top, Vec2::new(200.0, 30.0), &text, false, sounds) {
+            profile.buy_part(i);
+        }
+        let kind = piece.slot().name();
+        label(ui, top + Vec2::new(4.0, 40.0), 11.0, palette::SLATE, kind);
+        if ui.rect_contains_pointer(Rect::from_min_size(top, Vec2::new(200.0, 30.0))) {
+            let below = at + Vec2::Y * 220.0;
+            label(ui, below, 13.0, palette::PARCHMENT, piece.note());
+        }
+    }
+}
+
+/// Suit modules to buy and wear, two at a time.
+fn suit_stock(
+    ui: &mut Ui,
+    at: Pos2,
+    profile: &mut Profile,
+    view: &mut View,
+    sounds: &mut UiSounds,
+) {
+    label(ui, at, 14.0, palette::SULFUR, "SUIT MODULES, TWO WORN");
+    pages(ui, at + Vec2::Y * 240.0, Module::ALL.len(), view, sounds);
+    let shown = Module::ALL.iter().skip(view.page * PAGE).take(PAGE);
+    for (i, &module) in shown.enumerate() {
+        let top = at + Vec2::new((i % 2) as f32 * 210.0, 14.0 + (i / 2) as f32 * 50.0);
+        let text = if profile.modules.contains(&module) {
+            module.name().to_string()
+        } else {
+            format!("{} {}", module.name(), module.price())
+        };
+        let size = Vec2::new(202.0, 32.0);
+        let worn = profile.worn.contains(&Some(module));
+        if button(ui, top, size, &text, worn, sounds) {
+            profile.wear(module);
+        }
+        if ui.rect_contains_pointer(Rect::from_min_size(top, size)) {
+            let below = at + Vec2::Y * 290.0;
+            label(ui, below, 13.0, palette::PARCHMENT, module.note());
+        }
+    }
+}
+
+/// Survivors to train, and where those trained are posted.
+fn people(ui: &mut Ui, at: Pos2, profile: &mut Profile, sounds: &mut UiSounds) {
+    let title = format!("{} WAITING, {TRAINING} IRON TO TRAIN", profile.idle());
+    label(ui, at, 14.0, palette::SULFUR, title);
+    let regions = profile.regions();
+    let mut posts: Vec<(String, Post)> = (0u8..)
+        .zip(&regions)
+        .map(|(i, plan)| (format!("GUARD {}", plan.name), Post::Guard(i)))
+        .collect();
+    posts.push(("SCOUT AHEAD".into(), Post::Scout));
+    posts.push(("WORK THE FORGE".into(), Post::Forge));
+    for (i, (name, post)) in posts.into_iter().enumerate() {
+        let top = at + Vec2::Y * (24.0 + i as f32 * 36.0);
+        if button(ui, top, Vec2::new(300.0, 30.0), &name, false, sounds) {
+            profile.recruit(post);
+        }
+        let there = profile.recruits.iter().filter(|&&p| p == post).count();
+        if there > 0 {
+            let beside = top + Vec2::new(312.0, 15.0);
+            label(ui, beside, 14.0, palette::GOLD, format!("x{there}"));
+        }
+    }
+    let below = at + Vec2::Y * 214.0;
+    let note = "GUARDS HOLD OFF SCARS AND FIGHT IN A SIEGE.";
+    label(ui, below, 13.0, palette::PARCHMENT, note);
+}
+
+/// Permanent upgrades to the Bastion.
+fn improvements(ui: &mut Ui, at: Pos2, right: Pos2, profile: &mut Profile, sounds: &mut UiSounds) {
     for (i, upgrade) in Upgrade::ALL.into_iter().enumerate() {
         let top = right + Vec2::Y * (20.0 + i as f32 * 52.0);
         let owned = profile.owned(upgrade);
@@ -346,13 +455,16 @@ fn quartermaster(ui: &mut Ui, at: Pos2, profile: &mut Profile, sounds: &mut UiSo
         if button(ui, top, Vec2::new(440.0, 28.0), &text, false, sounds) {
             profile.upgrade(upgrade);
         }
-        label(
-            ui,
-            top + Vec2::new(4.0, 39.0),
-            12.0,
-            palette::SLATE,
-            upgrade.note(),
-        );
+        // Only the one under the pointer explains itself.
+        if ui.rect_contains_pointer(Rect::from_min_size(top, Vec2::new(440.0, 28.0))) {
+            label(
+                ui,
+                at + Vec2::new(400.0, 450.0),
+                13.0,
+                palette::PARCHMENT,
+                upgrade.note(),
+            );
+        }
     }
 }
 
@@ -404,7 +516,7 @@ fn range(ui: &mut Ui, at: Pos2, profile: &Profile, commands: &mut Commands, soun
 fn trophies(ui: &Ui, at: Pos2, profile: &Profile) {
     let lines = [
         format!("MISSIONS COMPLETED: {}", profile.completed),
-        format!("BOSSES BROKEN: {}", profile.bosses),
+        format!("RULERS BROKEN: {}", profile.bosses),
         format!("DEATHS: {}", profile.deaths),
         format!("KILLS: {}", profile.kills),
         format!(
@@ -436,7 +548,7 @@ fn trophies(ui: &Ui, at: Pos2, profile: &Profile) {
 }
 
 /// Draws the iron plate and its heading, and says where the contents start.
-fn plate(ui: &mut Ui, full: Rect, size: Vec2, title: &str, scrap: u32) -> Pos2 {
+fn plate(ui: &mut Ui, full: Rect, size: Vec2, title: &str, iron: u32) -> Pos2 {
     ui.painter()
         .rect_filled(full, 0.0, Color32::from_black_alpha(150));
     let panel = Rect::from_center_size(full.center(), size);
@@ -454,7 +566,7 @@ fn plate(ui: &mut Ui, full: Rect, size: Vec2, title: &str, scrap: u32) -> Pos2 {
         panel.right_top() + Vec2::new(-190.0, 34.0),
         16.0,
         palette::SULFUR,
-        format!("SCRAP {scrap}"),
+        format!("IRON {iron}"),
     );
     widgets::rule(
         ui.painter(),
@@ -475,7 +587,6 @@ fn station(
     mut intents: MessageWriter<Intent>,
 ) -> Result {
     if *state.get() != Screen::Station {
-        view.choices.clear();
         return Ok(());
     }
     let Some(station) = campaign.station else {
@@ -489,15 +600,17 @@ fn station(
         } else {
             PANEL
         };
-        let at = plate(ui, full, plate_size, station.name(), campaign.profile.scrap);
+        let at = plate(ui, full, plate_size, station.name(), campaign.profile.iron);
         match station {
             Station::Table => table(ui, at, &mut campaign, &mut sounds),
-            Station::Lift => lift(ui, at, &campaign, &mut sounds, &mut intents),
+            Station::Gate => lift(ui, at, &campaign, &mut sounds, &mut intents),
             Station::Armory => armory(ui, at, &mut campaign.profile, &mut view, &mut sounds),
             Station::Workbench => {
                 workbench(ui, at, &mut campaign.profile, &mut view, &mut sounds);
             }
-            Station::Quartermaster => quartermaster(ui, at, &mut campaign.profile, &mut sounds),
+            Station::Quartermaster => {
+                quartermaster(ui, at, &mut campaign.profile, &mut view, &mut sounds);
+            }
             Station::Range => range(ui, at, &campaign.profile, &mut commands, &mut sounds),
             Station::Pit => {
                 let note = "ENDLESS WAVES. NOTHING IS WON OR LOST.";
@@ -540,8 +653,8 @@ fn debrief(
     };
     let ctx = contexts.ctx_mut()?;
     widgets::screen(ctx, "debrief", egui::Order::Middle, |ui, full| {
-        let at = plate(ui, full, PANEL, "BACK ALIVE", campaign.profile.scrap);
-        let mut line = format!("+{} SCRAP", report.scrap);
+        let at = plate(ui, full, PANEL, "BACK ALIVE", campaign.profile.iron);
+        let mut line = format!("+{} IRON", report.iron);
         if !report.unlocked.is_empty() {
             line.push_str("   NOW AVAILABLE:");
             for frame in &report.unlocked {
@@ -550,6 +663,22 @@ fn debrief(
             }
         }
         label(ui, at, 16.0, palette::SULFUR, line);
+        let found: Vec<&str> = report.parts.iter().map(|p| p.name()).collect();
+        let found = format!("PARTS: {}", found.join(", "));
+        label(ui, at + Vec2::Y * 17.0, 13.0, palette::PARCHMENT, found);
+        if let Some(gun) = report.regained {
+            let back = format!("TAKEN BACK: {}", gun.frame.spec().name);
+            label(ui, at + Vec2::new(420.0, 34.0), 14.0, palette::GOLD, back);
+        }
+        if report.choices.is_empty() {
+            let top = at + Vec2::Y * 80.0;
+            let size = Vec2::new(200.0, 40.0);
+            if button(ui, top, size, "CONTINUE", true, &mut sounds) {
+                campaign::claim(&mut campaign, None);
+                intents.write(Intent::Back);
+            }
+            return;
+        }
         let prompt = "TAKE ONE FOR THE WALL";
         label(ui, at + Vec2::Y * 34.0, 14.0, palette::PARCHMENT, prompt);
         for (i, gun) in report.choices.iter().enumerate() {

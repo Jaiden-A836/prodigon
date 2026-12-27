@@ -8,7 +8,7 @@ use fundsp::prelude32::{
 
 use prodigon_sim::weapons::Frame;
 
-use crate::render::monsters::Kind;
+use crate::{heft::Heft, render::monsters::Kind};
 
 /// Samples per second of every sound.
 pub const RATE: u32 = 32_000;
@@ -374,6 +374,39 @@ fn grunt(noise: &mut Noise, seconds: f32, from: f32, to: f32) -> Vec<f32> {
 }
 
 /// Builds one take of one effect.
+/// A shot built from a crack, a falling thump and a ring of iron.
+#[allow(clippy::too_many_arguments)]
+fn report(
+    out: &mut Vec<f32>,
+    noise: &mut Noise,
+    vary: f32,
+    crack: f32,
+    pitch: f32,
+    weight: f32,
+    ring: f32,
+    tail: f32,
+    grit: f32,
+    level: f32,
+) -> (f32, Option<(f32, f32, f32)>) {
+    let burst = burst(
+        noise,
+        0.04 + weight * 0.3,
+        40.0 / (0.4 + weight),
+        crack * vary,
+    );
+    layer(out, &burst, 0.0, 0.9);
+    let boom = thump(weight + 0.04, pitch * vary, pitch * 0.3, 30.0, 4.0 / weight);
+    layer(out, &boom, 0.0, 1.1);
+    layer(
+        out,
+        &clang(noise, tail + 0.05, ring * vary, 6.0 / tail),
+        0.005,
+        0.4,
+    );
+    *out = drive(std::mem::take(out), grit);
+    (level, Some((6.0 + weight * 12.0, 0.3 + weight, 0.22)))
+}
+
 pub fn render(sfx: Sfx, take: u64) -> Vec<f32> {
     let mut noise = Noise::new(take * 977 + 13);
     let n = &mut noise;
@@ -443,6 +476,51 @@ pub fn render(sfx: Sfx, take: u64) -> Vec<f32> {
             layer(&mut out, &clang(n, 0.2, 700.0 * vary, 30.0), 0.02, 0.25);
             out = drive(out, 2.0);
             (0.75, Some((8.0, 0.6, 0.25)))
+        }
+        Sfx::Gun(Frame::Twinspit) => report(
+            &mut out, n, vary, 8000.0, 270.0, 0.12, 1500.0, 0.08, 1.7, 0.58,
+        ),
+        Sfx::Gun(Frame::Flare) => {
+            report(&mut out, n, vary, 2600.0, 190.0, 0.2, 700.0, 0.3, 1.3, 0.6)
+        }
+        Sfx::Gun(Frame::Coachlock) => {
+            report(&mut out, n, vary, 4200.0, 110.0, 0.6, 240.0, 0.5, 2.4, 0.95)
+        }
+        Sfx::Gun(Frame::Punch) => report(
+            &mut out, n, vary, 6000.0, 340.0, 0.1, 1900.0, 0.18, 1.4, 0.55,
+        ),
+        Sfx::Gun(Frame::Thresher) => report(
+            &mut out, n, vary, 5200.0, 200.0, 0.09, 620.0, 0.06, 2.0, 0.55,
+        ),
+        Sfx::Gun(Frame::Drill) => report(
+            &mut out, n, vary, 3400.0, 150.0, 0.12, 2400.0, 0.1, 2.2, 0.5,
+        ),
+        Sfx::Gun(Frame::Doorknocker) => report(
+            &mut out, n, vary, 4800.0, 95.0, 0.55, 170.0, 0.35, 2.5, 0.95,
+        ),
+        Sfx::Gun(Frame::Fan) => report(
+            &mut out, n, vary, 7000.0, 140.0, 0.35, 1100.0, 0.3, 2.0, 0.85,
+        ),
+        Sfx::Gun(Frame::Bellows) => report(
+            &mut out, n, vary, 1200.0, 90.0, 0.16, 3200.0, 0.12, 1.1, 0.4,
+        ),
+        Sfx::Gun(Frame::Hopper) => report(
+            &mut out, n, vary, 1800.0, 130.0, 0.25, 420.0, 0.12, 1.8, 0.7,
+        ),
+        Sfx::Gun(Frame::Longnail) => report(
+            &mut out, n, vary, 9000.0, 160.0, 0.4, 1250.0, 0.7, 1.9, 0.85,
+        ),
+        Sfx::Gun(Frame::Arbalest) => report(
+            &mut out, n, vary, 900.0, 210.0, 0.12, 330.0, 0.25, 1.0, 0.35,
+        ),
+        Sfx::Gun(Frame::Prism) => report(
+            &mut out, n, vary, 9500.0, 520.0, 0.08, 2800.0, 0.2, 1.1, 0.45,
+        ),
+        Sfx::Gun(Frame::Stovepipe) => {
+            report(&mut out, n, vary, 1500.0, 80.0, 0.6, 200.0, 0.25, 1.9, 0.85)
+        }
+        Sfx::Gun(Frame::Anvil) => {
+            report(&mut out, n, vary, 2000.0, 70.0, 0.5, 130.0, 0.9, 1.8, 0.9)
         }
         Sfx::Gun(Frame::Spiker) => {
             layer(
@@ -948,6 +1026,13 @@ pub fn render(sfx: Sfx, take: u64) -> Vec<f32> {
             (0.65, Some((18.0, 1.8, 0.4)))
         }
     };
+    // Every report sits on a low thump as heavy as the weapon.
+    if let Sfx::Gun(frame) = sfx {
+        let (gain, length) = Heft::of(frame).thump();
+        let boom = thump(length, 130.0 * vary, 36.0, 22.0, 1.6 / length);
+        layer(&mut out, &boom, 0.0, gain);
+        out = drive(out, 1.25);
+    }
     let dry = finish(out, 1.0);
     match room {
         Some((size, time, wet)) => finish(hall(&dry, size, time, wet), peak),

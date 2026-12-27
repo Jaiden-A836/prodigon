@@ -75,7 +75,7 @@ Each has four cries: Sight, Windup, Pain and Die.
 | Hover | menu hover |
 | Death | player died |
 | Impact | game over screen |
-| Groan, Clunk, Rise, Alarm, Hiss, Chime, Breath, Slam | [intro](ui-and-hud.md#intro) cues |
+| Drip, Clunk, Gate, Hiss, Rise, Alarm, Groan, Slam, Breath | [intro](ui-and-hud.md#intro) cues |
 
 ## World sounds
 

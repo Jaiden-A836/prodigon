@@ -51,16 +51,19 @@ pub enum Theme {
     /// The sector is won and the terminal is waiting.
     Cleared,
     Death,
+    /// The Bastion, whatever is standing about in it.
+    Base,
 }
 
 impl Theme {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Battle,
         Self::Menu,
         Self::Intro,
         Self::Paused,
         Self::Cleared,
         Self::Death,
+        Self::Base,
     ];
 
     fn bpm(self) -> f32 {
@@ -71,6 +74,7 @@ impl Theme {
             Self::Paused => 60.0,
             Self::Cleared => 96.0,
             Self::Death => 56.0,
+            Self::Base => 66.0,
         }
     }
 }
@@ -84,6 +88,18 @@ const MENU_TUNE: [&[(u32, i32)]; 8] = [
     &[(0, 9), (4, 8), (8, 7)],
     &[(0, 5), (8, 4)],
     &[(0, 3), (6, 4), (12, 1)],
+    &[(0, 0)],
+];
+
+/// The Bastion's tune, in the same form as the menu's.
+const BASE_TUNE: [&[(u32, i32)]; 8] = [
+    &[(4, 4), (8, 7)],
+    &[(0, 5), (12, 3)],
+    &[(4, 7), (8, 9)],
+    &[(0, 8), (8, 7)],
+    &[],
+    &[(4, 5), (10, 4)],
+    &[(0, 3), (6, 4), (12, 5)],
     &[(0, 0)],
 ];
 
@@ -373,6 +389,7 @@ impl Music {
             Theme::Paused => self.paused(step),
             Theme::Cleared => self.cleared(step),
             Theme::Death => self.death(step),
+            Theme::Base => self.base(step),
         }
     }
 
@@ -509,6 +526,35 @@ impl Music {
             }
             bar if bar.is_multiple_of(4) => self.play(&bell, self.pitch(4, -1), 0.09, 0.2),
             _ => {}
+        }
+    }
+
+    /// The Bastion: a low hearth drone, a slow tune that answers itself and a
+    /// smith somewhere at work.
+    fn base(&mut self, step: u32) {
+        let phrase = (self.bar % 8) as usize;
+        let root = [0, 3, 5, 0, 2, 5, 4, 0][phrase];
+        if step == 0 {
+            let pad = self.kit.pad.clone();
+            self.play(&pad, self.pitch(root, 0), 0.11, -0.35);
+            self.play(&pad, self.pitch(root + 4, 0), 0.07, 0.35);
+            let bass = self.kit.bass.clone();
+            self.play(&bass, self.pitch(root, 0), 0.17, 0.0);
+        }
+        for &(at, degree) in BASE_TUNE[phrase] {
+            if at == step {
+                let bell = self.kit.bell.clone();
+                self.play(&bell, self.pitch(degree, 0), 0.13, 0.2);
+            }
+        }
+        if (step == 6 || step == 9) && phrase % 2 == 1 {
+            let anvil = self.kit.anvil.clone();
+            let gain = if step == 6 { 0.07 } else { 0.045 };
+            self.play(&anvil, self.pitch(0, 0), gain, -0.6);
+        }
+        if step == 0 && phrase.is_multiple_of(4) {
+            let tom = self.kit.tom.clone();
+            self.play(&tom, self.pitch(0, -1), 0.16, 0.0);
         }
     }
 

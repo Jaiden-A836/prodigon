@@ -1,4 +1,4 @@
-//! The four places a mission can be set.
+//! The places a mission can be set.
 
 use serde::{Deserialize, Serialize};
 
@@ -9,14 +9,20 @@ pub enum Region {
     Pumpworks,
     ColdStore,
     Undercroft,
+    Cathedral,
+    AshFields,
+    Hospital,
 }
 
 impl Region {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 7] = [
         Self::Foundry,
         Self::Pumpworks,
         Self::ColdStore,
         Self::Undercroft,
+        Self::Cathedral,
+        Self::AshFields,
+        Self::Hospital,
     ];
 
     pub fn name(self) -> &'static str {
@@ -25,6 +31,9 @@ impl Region {
             Self::Pumpworks => "PUMPWORKS",
             Self::ColdStore => "COLD STORE",
             Self::Undercroft => "UNDERCROFT",
+            Self::Cathedral => "CATHEDRAL",
+            Self::AshFields => "ASH FIELDS",
+            Self::Hospital => "WARD HOUSE",
         }
     }
 }

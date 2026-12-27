@@ -2,6 +2,7 @@
 
 use bevy::{ecs::system::SystemParam, prelude::*, shape::RayCast3d};
 
+use super::kit::{COMBO_TIME, Melee};
 use super::{
     Arsenal, SLOTS,
     gun::{Action, Barrel as Muzzle, CRUCIBLE_CHARGE, Delivery, Frame, Gun, Twist},
@@ -9,6 +10,7 @@ use super::{
     shots::{self, Shot, ShotKind, explode},
 };
 use crate::props::Prop;
+use crate::world::Rules;
 use crate::{
     SimRng,
     arena::Arena,
@@ -76,6 +78,9 @@ pub fn arsenal(
             && arsenal.guns[slot].is_some()
         {
             arsenal.current = slot;
+            // A clumsy weapon takes longer to bring up.
+            let swap = arsenal.gun().swap_time();
+            arsenal.cooldowns[slot] = arsenal.cooldowns[slot].max(swap);
             arsenal.queued = 0;
             arsenal.wind = 0.0;
             arsenal.pressure = 0.0;
@@ -88,7 +93,13 @@ pub fn arsenal(
     let slot = player.arsenal.current;
     let gun = player.arsenal.gun();
     let spec = gun.frame.spec();
-    player.arsenal.zoomed = gun.frame == Frame::Lance && input.held.secondary;
+    player.arsenal.zoomed =
+        matches!(gun.frame, Frame::Lance | Frame::Longnail) && input.held.secondary;
+    player.arsenal.guiding = gun.frame == Frame::Stovepipe && input.held.secondary;
+    // Rotary guns cool once left alone.
+    if !input.held.fire {
+        player.arsenal.heat = (player.arsenal.heat - DT * 0.6).max(0.0);
+    }
     let aim = Aim {
         eye: player.eye(),
         look: player.look(),
@@ -102,7 +113,8 @@ pub fn arsenal(
         haste *= 0.6;
     }
     // The bash is a commitment: no firing during the first part of its cooldown.
-    let free = !player.arsenal.holstered && player.arsenal.melee < melee::COOLDOWN * 0.4;
+    let free = !player.arsenal.holstered
+        && player.arsenal.melee < player.arsenal.blade.spec().cooldown * 0.6;
 
     if player.arsenal.queued > 0 {
         player.arsenal.queue_timer -= DT;
@@ -125,7 +137,17 @@ pub fn arsenal(
     let ready = player.arsenal.cooldowns[slot] <= 0.0;
     let charged = gun.frame != Frame::Crucible || player.arsenal.crucible >= CRUCIBLE_CHARGE;
     let mut fired = None;
-    if gun.action == Some(Action::Pressure) {
+    if gun.frame.charges() {
+        // Held to drive it, and let go to fire.
+        if held && ready {
+            player.arsenal.pressure = (player.arsenal.pressure + DT).min(1.2);
+        }
+        let pressure = player.arsenal.pressure;
+        if ready && pressure > 0.0 && !input.held.fire {
+            fired = Some(1.0 + 1.5 * pressure / 1.2);
+            player.arsenal.pressure = 0.0;
+        }
+    } else if gun.action == Some(Action::Pressure) {
         // Builds while held and lets go when released or full.
         if held && ready {
             player.arsenal.pressure += DT;
@@ -139,6 +161,10 @@ pub fn arsenal(
     } else if held && ready && charged {
         fired = Some(1.0);
     }
+    // A boiling drill has to cool before it bites again.
+    if gun.frame == Frame::Drill && player.arsenal.heat >= 1.0 {
+        fired = None;
+    }
 
     if let Some(mut power) = fired
         && charged
@@ -146,6 +172,22 @@ pub fn arsenal(
         let mut cooldown = gun.cooldown() * haste;
         if wound {
             cooldown *= 1.4 - 0.6 * player.arsenal.wind;
+        }
+        if matches!(gun.frame, Frame::Thresher | Frame::Drill) {
+            // The hotter the rotor, the faster it turns.
+            if gun.frame == Frame::Thresher {
+                cooldown *= 1.6 - player.arsenal.heat;
+                player.velocity.x *= 0.93;
+                player.velocity.z *= 0.93;
+            }
+            player.arsenal.heat = (player.arsenal.heat + gun.cooldown() * 0.35).min(1.0);
+        }
+        if gun.frame == Frame::Hopper {
+            // Loaded with the fallen it hits half again as hard.
+            if player.arsenal.chunks > 0 {
+                player.arsenal.chunks -= 1;
+                power *= 1.5;
+            }
         }
         player.arsenal.cooldowns[slot] = cooldown;
         player.arsenal.shots += 1;
@@ -193,7 +235,7 @@ pub fn arsenal(
     if gun.frame == Frame::Lodestone {
         catch(&mut rack, player, gun, aim, input.held.secondary && free);
     } else if secondary_ready
-        && input.pressed(|b| b.secondary)
+        && (input.pressed(|b| b.secondary) || gun.frame == Frame::Twinspit && input.held.secondary)
         && secondary(&mut rack, &arena, player, gun, aim)
     {
         player.arsenal.secondary[slot] = again;
@@ -206,8 +248,14 @@ pub fn arsenal(
         .iter()
         .any(|(_, e, body)| e.role != Role::Fodder && reaches(&arena, player, aim, body));
 
-    if free && input.pressed(|b| b.grenade) && player.arsenal.grenade <= 0.0 {
-        player.arsenal.grenade = player.arsenal.grenade_wait;
+    if free
+        && input.pressed(|b| b.grenade)
+        && player.arsenal.grenade <= 0.0
+        && let Some(kind) = player.arsenal.nade
+    {
+        // Upgrades shorten the wait by a fixed amount for every kind.
+        let quick = grenade::COOLDOWN - player.arsenal.grenade_wait;
+        player.arsenal.grenade = (kind.cooldown() - quick) * Rules::factor(player.rules.nade);
         // Never spawn beyond a wall the thrower is pressed against.
         let ahead = arena
             .raycast(aim.eye, aim.look, 0.65)
@@ -216,12 +264,14 @@ pub fn arsenal(
             pos: aim.eye + *aim.look * ahead,
             velocity: *aim.look * grenade::SPEED + Vec3::Y * grenade::LIFT,
             fuse: grenade::FUSE,
+            kind,
         });
         rack.events.write(SimEvent::GrenadeThrown);
     }
 }
 
 fn tick(arsenal: &mut Arsenal) {
+    arsenal.combo_left = (arsenal.combo_left - DT).max(0.0);
     for timer in arsenal
         .cooldowns
         .iter_mut()
@@ -246,12 +296,21 @@ fn round(
     let spread = gun.spread() + spread;
     match gun.frame.spec().delivery {
         Delivery::Ray => {
+            // These two throw the shooter as well as what is shot.
+            if gun.frame == Frame::Doorknocker {
+                player.velocity -= *aim.look * 9.0;
+            }
             // Firing the Boiler in the air throws the shooter backwards.
             if gun.frame == Frame::Boiler && !player.grounded {
                 player.velocity -= *aim.look * 4.5;
             }
             for _ in 0..gun.pellets() {
                 let mut dir = scatter(aim.look, spread, &mut rack.rng);
+                // The fan is flat: wide across, thin up and down.
+                if gun.frame == Frame::Fan {
+                    let flat = Vec3::new(dir.x, dir.y * 0.2 + aim.look.y * 0.8, dir.z);
+                    dir = Dir3::new(flat).unwrap_or(dir);
+                }
                 if gun.barrel == Some(Muzzle::Crooked) {
                     dir = bent(rack, arena, aim.eye, dir, gun.range());
                 }
@@ -282,6 +341,10 @@ fn launch(rack: &mut Rack, arena: &Arena, gun: Gun, eye: Vec3, dir: Dir3, damage
         Frame::Limpet => ShotKind::Limpet,
         Frame::Choir => ShotKind::Skull,
         Frame::Crucible => ShotKind::Orb,
+        Frame::Flare => ShotKind::Flare,
+        Frame::Arbalest => ShotKind::Dart,
+        Frame::Stovepipe => ShotKind::Rocket,
+        Frame::Anvil => ShotKind::Weight,
         _ => ShotKind::Scrap,
     };
     let lift = match kind {
@@ -294,15 +357,28 @@ fn launch(rack: &mut Rack, arena: &Arena, gun: Gun, eye: Vec3, dir: Dir3, damage
     let ahead = arena
         .raycast(eye, dir, 0.8)
         .map_or(0.6, |hit| (hit - 0.2).max(0.0));
-    let velocity = *dir * shots::speed(gun.frame) + Vec3::Y * lift;
-    let mut shot = Shot::new(
-        kind,
-        gun,
-        eye + *dir * ahead - Vec3::Y * 0.15,
-        velocity,
-        damage,
-    );
-    if kind == ShotKind::Slag {
+    let mut velocity = *dir * shots::speed(gun.frame) + Vec3::Y * lift;
+    let mut from = eye + *dir * ahead - Vec3::Y * 0.15;
+    if kind == ShotKind::Weight {
+        // It appears above the spot looked at and drops straight down.
+        let spot = aimed(
+            rack,
+            arena,
+            Aim {
+                eye,
+                look: dir,
+                forward: *dir,
+            },
+            gun.range(),
+        );
+        let room = arena
+            .raycast(spot + Vec3::Y * 0.3, Dir3::Y, 9.0)
+            .unwrap_or(9.0);
+        from = spot + Vec3::Y * (room - 0.2).max(0.3);
+        velocity = Vec3::Y * -shots::speed(gun.frame);
+    }
+    let mut shot = Shot::new(kind, gun, from, velocity, damage);
+    if matches!(kind, ShotKind::Slag | ShotKind::Rocket) {
         shot.life = 3.0;
     }
     rack.commands.spawn(shot);
@@ -449,6 +525,7 @@ fn sweep(rack: &mut Rack, arena: &Arena, player: &mut Player, gun: Gun, aim: Aim
     let (cone, stun) = match gun.frame {
         Frame::Toll => (0.6, 0.6),
         Frame::Ram => (0.6, 0.3),
+        Frame::Drill => (0.9, 0.0),
         _ => (0.86, 0.0),
     };
     let inside = |at: Vec3, radius: f32| {
@@ -471,7 +548,8 @@ fn sweep(rack: &mut Rack, arena: &Arena, player: &mut Player, gun: Gun, aim: Aim
             at: body.center(),
             dir: *aim.look,
             force: gun.frame.spec().force,
-            explosive: false,
+            // A drill goes through shields and plate.
+            explosive: gun.frame == Frame::Drill,
         };
         rack.blows.add(entity, hit, gun);
         if stun > 0.0
@@ -663,7 +741,169 @@ fn secondary(rack: &mut Rack, arena: &Arena, player: &mut Player, gun: Gun, aim:
                 pos: player.center(),
             });
         }
-        Frame::Lance | Frame::Lodestone | Frame::Crucible => return false,
+        Frame::Twinspit => round(rack, arena, player, gun, aim, 1.0, 0.01),
+        Frame::Flare => {
+            // Everything marked goes up at once.
+            let mut any = false;
+            for (entity, mut foe, body) in &mut rack.enemies {
+                if foe.dead || foe.marked <= 0.0 {
+                    continue;
+                }
+                any = true;
+                foe.marked = 0.0;
+                foe.burn = 3.0;
+                foe.burn_damage = 6.0;
+                let hit = Hit {
+                    amount: 45.0 * gun.damage_scale(),
+                    at: body.center(),
+                    dir: Vec3::Y,
+                    force: 4.0,
+                    explosive: true,
+                };
+                rack.blows.spill(entity, hit, gun);
+                rack.events
+                    .write(SimEvent::Explosion { pos: body.center() });
+            }
+            return any;
+        }
+        Frame::Coachlock => {
+            player.arsenal.cooldowns[player.arsenal.current] = gun.cooldown();
+            round(rack, arena, player, gun, aim, 1.3, 0.05);
+            player.velocity -= *aim.look * 14.0;
+        }
+        Frame::Punch => {
+            let mut any = false;
+            for (entity, mut foe, body) in &mut rack.enemies {
+                if foe.holes == 0 || foe.dead {
+                    continue;
+                }
+                any = true;
+                // Worth far more for a full card than for a few.
+                let holes = foe.holes.min(10) as f32;
+                foe.holes = 0;
+                let hit = Hit {
+                    amount: 4.0 * holes * holes * gun.damage_scale(),
+                    at: body.center(),
+                    dir: (body.center() - aim.eye).normalize_or_zero(),
+                    force: holes,
+                    explosive: true,
+                };
+                rack.blows.spill(entity, hit, gun);
+            }
+            return any;
+        }
+        Frame::Thresher => {
+            let heat = player.arsenal.heat;
+            if heat < 0.2 {
+                return false;
+            }
+            player.arsenal.heat = 0.0;
+            for (entity, foe, body) in &rack.enemies {
+                let away = body.center() - aim.eye;
+                if foe.dead || away.length() > 6.0 || away.normalize_or_zero().dot(*aim.look) < 0.6
+                {
+                    continue;
+                }
+                let hit = Hit {
+                    amount: 90.0 * heat * gun.damage_scale(),
+                    at: body.center(),
+                    dir: away.normalize_or_zero(),
+                    force: 14.0 * heat,
+                    explosive: false,
+                };
+                rack.blows.spill(entity, hit, gun);
+            }
+            rack.events.write(SimEvent::Melee { hit: false });
+        }
+        Frame::Drill => player.velocity += aim.forward * 18.0,
+        Frame::Doorknocker => {
+            player.arsenal.cooldowns[player.arsenal.current] = gun.cooldown() * 1.5;
+            round(rack, arena, player, gun, aim, 1.0, 0.0);
+            round(rack, arena, player, gun, aim, 1.0, 0.06);
+        }
+        Frame::Fan => {
+            for (entity, foe, body) in &rack.enemies {
+                let away = body.center() - player.center();
+                if foe.dead || away.length() > 8.0 || !arena.line_of_sight(aim.eye, body.center()) {
+                    continue;
+                }
+                let hit = Hit {
+                    amount: 40.0 * gun.damage_scale(),
+                    at: body.center(),
+                    dir: away.normalize_or_zero(),
+                    force: 8.0,
+                    explosive: false,
+                };
+                rack.blows.spill(entity, hit, gun);
+            }
+            rack.events.write(SimEvent::Explosion {
+                pos: player.center(),
+            });
+        }
+        Frame::Bellows => {
+            let mut any = false;
+            for (entity, mut foe, body) in &mut rack.enemies {
+                let to = body.center() - aim.eye;
+                if foe.dead || foe.slow <= 0.0 || to.length() > 10.0 {
+                    continue;
+                }
+                any = true;
+                foe.slow = 0.0;
+                let hit = Hit {
+                    amount: 75.0 * gun.damage_scale(),
+                    at: body.center(),
+                    dir: to.normalize_or_zero(),
+                    force: 10.0,
+                    explosive: true,
+                };
+                rack.blows.spill(entity, hit, gun);
+            }
+            return any;
+        }
+        Frame::Hopper => {
+            let count = std::mem::take(&mut player.arsenal.chunks);
+            for _ in 0..count {
+                let dir = scatter(aim.look, 0.12, &mut rack.rng);
+                launch(rack, arena, gun, aim.eye, dir, gun.damage());
+            }
+            return count > 0;
+        }
+        Frame::Arbalest => {
+            let dir = scatter(aim.look, 0.0, &mut rack.rng);
+            let velocity = *dir * shots::speed(gun.frame);
+            let mut shot = Shot::new(ShotKind::Dart, gun, aim.eye + *dir * 0.6, velocity, 20.0);
+            shot.stun = 2.5;
+            rack.commands.spawn(shot);
+        }
+        Frame::Prism => {
+            // Marks whatever is nearest the aim for the beam to fork onto.
+            let found = rack
+                .enemies
+                .iter()
+                .filter(|(_, e, b)| {
+                    !e.dead
+                        && e.marked <= 0.0
+                        && (b.center() - aim.eye).normalize_or_zero().dot(*aim.look) > 0.95
+                        && arena.line_of_sight(aim.eye, b.center())
+                })
+                .map(|(e, _, _)| e)
+                .next();
+            let Some(Ok((_, mut foe, _))) = found.map(|e| rack.enemies.get_mut(e)) else {
+                return false;
+            };
+            foe.marked = 6.0;
+        }
+        Frame::Anvil => {
+            let flat = Vec3::new(aim.look.x, 0.0, aim.look.z).normalize_or_zero();
+            for i in 0..3 {
+                let along = *aim.look + flat * 0.25 * i as f32;
+                let dir = Dir3::new(along).unwrap_or(aim.look);
+                launch(rack, arena, gun, aim.eye, dir, gun.damage());
+            }
+        }
+        Frame::Lance | Frame::Lodestone | Frame::Crucible | Frame::Longnail | Frame::Stovepipe => {
+            return false;
+        }
     }
     true
 }
@@ -697,7 +937,7 @@ fn catch(rack: &mut Rack, player: &mut Player, gun: Gun, aim: Aim, holding: bool
 /// Where a gun-bash or a dash would land.
 fn reaches(arena: &Arena, player: &Player, aim: Aim, body: &Body) -> bool {
     let to = (body.pos - player.pos) * Vec3::new(1.0, 0.0, 1.0);
-    to.length() - body.radius < melee::RANGE
+    to.length() - body.radius < player.arsenal.blade.spec().range
         && to.normalize_or_zero().dot(aim.forward) > melee::CONE_COS
         && (body.pos.y - player.pos.y).abs() < 2.0
         && arena.line_of_sight(aim.eye, body.center())
@@ -714,10 +954,23 @@ fn bash(
     if !input.pressed(|b| b.melee) || player.arsenal.melee > 0.0 {
         return;
     }
-    player.arsenal.melee = melee::COOLDOWN;
+    let blade = player.arsenal.blade;
+    let spec = blade.spec();
+    player.arsenal.melee = spec.cooldown;
+    let count = if player.arsenal.combo_left > 0.0 {
+        player.arsenal.combo + 1
+    } else {
+        1
+    };
+    let finisher = count >= 3;
+    player.arsenal.combo = if finisher { 0 } else { count };
+    player.arsenal.combo_left = spec.cooldown + COMBO_TIME;
+    // The hammer's last blow lands all round.
+    let quake = finisher && blade == Melee::Hammer;
     let mut hit = false;
     for (entity, mut foe, body) in &mut rack.enemies {
-        if foe.dead || !reaches(arena, player, aim, body) {
+        let near = quake && body.pos.distance(player.pos) < 4.0;
+        if foe.dead || !(near || reaches(arena, player, aim, body)) {
             continue;
         }
         hit = true;
@@ -726,18 +979,47 @@ fn bash(
         } else {
             1.0
         };
-        // The bash is its own blow: no part or twist of the gun rides on it.
+        let deep = match blade {
+            Melee::Cleaver if finisher => 3.0,
+            _ if finisher => 1.5,
+            _ => 1.0,
+        };
+        let throw = if finisher && blade == Melee::Fists {
+            2.0
+        } else {
+            1.0
+        };
+        let away = if quake {
+            (body.pos - player.pos).normalize_or_zero()
+        } else {
+            aim.forward
+        };
+        // A hook drags, but never past the one holding it.
+        let pull = (body.pos.distance(player.pos) * 4.0).min(spec.force.abs());
+        let (dir, force) = if spec.force < 0.0 {
+            (-away, pull)
+        } else {
+            (away, spec.force * throw)
+        };
+        // The blow is its own: no part or twist of the gun rides on it.
         rack.blows.spill(
             entity,
             Hit {
-                amount: melee::DAMAGE * punish,
+                amount: spec.damage * punish * deep * Rules::factor(player.rules.brawn),
                 at: body.center(),
-                dir: aim.forward,
-                force: 14.0,
+                dir,
+                force,
                 explosive: false,
             },
             Gun::default(),
         );
+        if finisher
+            && blade == Melee::Pike
+            && !foe.species.is_boss()
+            && let Some(blow) = rack.blows.0.last_mut()
+        {
+            blow.stun = 1.8;
+        }
         foe.stagger();
     }
     if hit && gun.twist == Some(Twist::BashReload) {

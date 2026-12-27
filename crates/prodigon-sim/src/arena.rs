@@ -21,6 +21,9 @@ use self::tiles::Tile;
 const WALL_HEIGHT: f32 = 7.0;
 /// How close the player comes before an unlocked door opens.
 const DOOR_REACH: f32 = 3.0;
+const CLOSET_REACH: f32 = 7.0;
+/// Metres a second a lift travels.
+const LIFT_SPEED: f32 = 2.5;
 
 /// What a solid block is, which decides how it looks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +32,10 @@ pub enum BlockKind {
     Pillar,
     Crate,
     Platform,
+    /// A walkway with open air beneath it.
+    Deck,
+    /// Solid, but drawn by whatever stands there.
+    Unseen,
 }
 
 /// One solid box of level geometry.
@@ -72,6 +79,22 @@ pub struct Door {
     pub keyed: bool,
     /// The room it closes off.
     pub room: usize,
+    /// A panel hiding monsters, which slides away when the player comes this
+    /// close to the spot it guards.
+    pub closet: Option<Vec3>,
+}
+
+/// A platform that carries the player between two heights.
+#[derive(Clone, Copy, Debug)]
+pub struct Lift {
+    /// Where it is now; its top is what is stood on.
+    pub block: Block,
+    pub bottom: f32,
+    pub top: f32,
+    /// The height it is making for.
+    pub goal: f32,
+    /// Whether the player was on it last tick.
+    pub ridden: bool,
 }
 
 /// A lamp baked into the level.
@@ -120,6 +143,9 @@ pub struct Arena {
     pub rooms: Vec<Placed>,
     /// The room a key lies in, when a way on is locked.
     pub key_room: Option<usize>,
+    pub lifts: Vec<Lift>,
+    /// Plates that throw whoever steps on them into the air.
+    pub pads: Vec<Vec3>,
 }
 
 /// Seconds a door takes to open or close.
@@ -185,13 +211,17 @@ pub fn open_doors(
     mut events: MessageWriter<SimEvent>,
 ) {
     let near = |door: &Door| {
-        let centre = ((door.block.min + door.block.max) / 2.0).xz();
+        // Measured to the nearest part of the doorway, however wide it is.
+        let reached = |at: Vec3| {
+            let closest = at.xz().clamp(door.block.min.xz(), door.block.max.xz());
+            closest.distance(at.xz()) < DOOR_REACH - 1.0
+        };
+        if let Some(spot) = door.closet {
+            return !door.open && spot.distance(player.pos) < CLOSET_REACH;
+        }
         !door.open
             && !door.locked
-            && (centre.distance(player.pos.xz()) < DOOR_REACH
-                || enemies
-                    .iter()
-                    .any(|b| centre.distance(b.pos.xz()) < DOOR_REACH))
+            && (reached(player.pos) || enemies.iter().any(|b| reached(b.pos)))
     };
     // Read first, so that the level is only marked changed when a door moves.
     let moving = |d: &Door| d.lift != f32::from(u8::from(d.open));
@@ -205,6 +235,59 @@ pub fn open_doors(
     }
     if slide_doors(&player, &enemies, &mut arena.doors, &mut events) {
         nav.refresh(&arena);
+    }
+}
+
+/// Runs the lifts: one sets off when stepped on, and comes to meet a player
+/// waiting at its other end.
+pub fn work_lifts(
+    mut player: ResMut<Player>,
+    mut arena: ResMut<Arena>,
+    mut events: MessageWriter<SimEvent>,
+) {
+    if arena.lifts.is_empty() {
+        return;
+    }
+    let step = LIFT_SPEED * crate::tuning::DT;
+    for i in 0..arena.lifts.len() {
+        let mut lift = arena.lifts[i];
+        let (min, max) = (lift.block.min.xz(), lift.block.max.xz());
+        let at = player.pos.xz();
+        let on = at.cmpge(min).all()
+            && at.cmple(max).all()
+            && (player.pos.y - lift.block.max.y).abs() < 0.3;
+        let resting = lift.block.max.y == lift.goal;
+        if on && !lift.ridden && resting {
+            lift.goal = if lift.goal == lift.top {
+                lift.bottom
+            } else {
+                lift.top
+            };
+        } else if !on && resting && at.distance((min + max) / 2.0) < 4.0 {
+            // Called to whichever end the player stands at.
+            for end in [lift.bottom, lift.top] {
+                if (player.pos.y - end).abs() < 0.3 {
+                    lift.goal = end;
+                }
+            }
+        }
+        lift.ridden = on;
+        let height = lift.block.max.y;
+        if height != lift.goal {
+            let centre = (lift.block.min + lift.block.max) / 2.0;
+            if resting || height == lift.bottom || height == lift.top {
+                events.write(SimEvent::DoorMoved { pos: centre });
+            }
+            let next = height + (lift.goal - height).clamp(-step, step);
+            lift.block.max.y = next;
+            if on {
+                player.pos.y = next;
+            }
+            if next == lift.goal {
+                events.write(SimEvent::DoorStopped { pos: centre });
+            }
+        }
+        arena.lifts[i] = lift;
     }
 }
 
@@ -242,6 +325,8 @@ impl Arena {
             map,
             rooms: Vec::new(),
             key_room: None,
+            lifts: Vec::new(),
+            pads: Vec::new(),
         }
     }
 
@@ -344,11 +429,18 @@ impl Arena {
         arena
     }
 
+    /// Adds fixed blocks that the tile map cannot describe.
+    pub fn add_blocks(&mut self, blocks: impl IntoIterator<Item = Block>) {
+        self.blocks.extend(blocks);
+        self.grid = Grid::new(&self.blocks);
+    }
+
     /// Everything solid that may touch a rectangle of ground: fixed blocks and
     /// shut doors. A block can be returned more than once.
     pub fn solids(&self, min: Vec2, max: Vec2) -> impl Iterator<Item = &Block> {
         self.fixed(min, max)
             .chain(self.doors.iter().filter(|d| d.solid()).map(|d| &d.block))
+            .chain(self.lifts.iter().map(|l| &l.block))
     }
 
     /// The fixed blocks that may touch a rectangle of ground.
@@ -361,6 +453,7 @@ impl Arena {
         self.grid
             .near(at, at)
             .map(|index| &self.blocks[index])
+            .filter(|b| b.kind != BlockKind::Deck)
             .filter(|b| at.cmpge(b.min.xz()).all() && at.cmple(b.max.xz()).all())
             .fold(0.0, |top, b| top.max(b.max.y))
     }
@@ -480,6 +573,7 @@ mod tests {
     fn a_shut_door_blocks_sight() {
         let mut arena = Arena::new("TEST", 0, &["#####", "#...#", "#####"]);
         arena.doors.push(Door {
+            closet: None,
             block: Block::new(BlockKind::Wall, 0.0, 0.0, 2.0, WALL_HEIGHT, 2.0),
             open: false,
             lift: 0.0,

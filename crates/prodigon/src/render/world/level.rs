@@ -3,7 +3,7 @@
 
 use bevy::prelude::*;
 use prodigon_sim::arena::{
-    Arena, BlockKind,
+    Arena, BlockKind, RoomKind,
     tiles::{self, Tile},
 };
 
@@ -56,6 +56,28 @@ pub fn build(arena: &Arena, lights: &[Light]) -> Vec<Piece> {
             chunk(arena, lights, left, top, &mut pieces);
         }
     }
+    // Walkways are not in the tiles.
+    let mut decks = MeshBuilder::default();
+    for block in arena.blocks.iter().filter(|b| b.kind == BlockKind::Deck) {
+        let middle = (block.min + block.max) / 2.0;
+        let span = (block.max - block.min).max_element();
+        let near: Vec<Light> = lights
+            .iter()
+            .filter(|l| l.pos.distance(middle) < l.range + span)
+            .copied()
+            .collect();
+        for face in Face::ALL {
+            decks.face(block.min, block.max, face, 1.0, 2.0, |p, n| {
+                bake(arena, &near, p, n)
+            });
+        }
+    }
+    if !decks.is_empty() {
+        pieces.push(Piece {
+            mesh: decks.build(),
+            texture: theme::of(arena.name).texture(BlockKind::Deck),
+        });
+    }
     pieces
 }
 
@@ -75,6 +97,14 @@ fn chunk(arena: &Arena, lights: &[Light], left: usize, top: usize, out: &mut Vec
 
     let mut floor = MeshBuilder::default();
     let mut ceiling = MeshBuilder::default();
+    let mut sky = MeshBuilder::default();
+    // Every other hall has lost its roof.
+    let open_to_sky = |at: Vec3| {
+        arena
+            .rooms
+            .iter()
+            .any(|r| r.kind == RoomKind::Large && r.depth.is_multiple_of(2) && r.contains(at, 0.0))
+    };
     let mut walls: [MeshBuilder; 4] = Default::default();
     let mut skirting = MeshBuilder::default();
     let mut cornice = MeshBuilder::default();
@@ -102,14 +132,25 @@ fn chunk(arena: &Arena, lights: &[Light], left: usize, top: usize, out: &mut Vec
                     }
                     Some(kind) => walls[slot(kind)].face(from, to, Face::Up, 1.0, 2.0, lit),
                 }
-                ceiling.face(
-                    low + Vec3::Y * here.ceil,
-                    high + Vec3::Y * (here.ceil + 1.0),
-                    Face::Down,
-                    2.0,
-                    4.0,
-                    dim,
-                );
+                if open_to_sky(low + Vec3::new(1.0, 0.0, 1.0)) {
+                    sky.face(
+                        low + Vec3::Y * here.ceil,
+                        high + Vec3::Y * (here.ceil + 1.0),
+                        Face::Down,
+                        2.0,
+                        4.0,
+                        |_, _| [1.0, 1.0, 1.0, 0.0],
+                    );
+                } else {
+                    ceiling.face(
+                        low + Vec3::Y * here.ceil,
+                        high + Vec3::Y * (here.ceil + 1.0),
+                        Face::Down,
+                        2.0,
+                        4.0,
+                        dim,
+                    );
+                }
             }
             let sides = [
                 (Face::East, x + 1, y),
@@ -170,6 +211,7 @@ fn chunk(arena: &Arena, lights: &[Light], left: usize, top: usize, out: &mut Vec
     for (builder, texture) in [
         (floor, theme.floor),
         (ceiling, Tex::Plate),
+        (sky, Tex::Sky),
         (wall, theme.texture(BlockKind::Wall)),
         (pillar, theme.texture(BlockKind::Pillar)),
         (crates, theme.texture(BlockKind::Crate)),

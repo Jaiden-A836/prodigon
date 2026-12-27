@@ -45,10 +45,16 @@ pub enum Tex {
     Water,
     /// Something thick and unwholesome.
     Murk,
+    /// Drifts of cinder over burnt ground.
+    Ash,
+    /// Square glazed tiles, cracked and stained.
+    Tile,
+    /// Heavy cloud lit from below by the works, seen where a roof is gone.
+    Sky,
 }
 
 impl Tex {
-    const ALL: [Self; 16] = [
+    const ALL: [Self; 19] = [
         Self::Flat,
         Self::Concrete,
         Self::Plate,
@@ -65,6 +71,9 @@ impl Tex {
         Self::Ashlar,
         Self::Water,
         Self::Murk,
+        Self::Sky,
+        Self::Ash,
+        Self::Tile,
     ];
 }
 
@@ -326,6 +335,26 @@ fn texel(tex: Tex, x: u32, y: u32, n: f32, m: f32) -> Rgb {
                 shade([22, 56, 66], base)
             }
         }
+        Tex::Ash => {
+            let tone = 58.0 + n * 34.0 + m * 26.0;
+            let ember = if m > 0.42 && n > 0.3 { 90.0 } else { 0.0 };
+            [
+                (tone + ember) as u8,
+                (tone * 0.92 + ember * 0.35) as u8,
+                (tone * 0.86) as u8,
+            ]
+        }
+        Tex::Tile => {
+            let grout = x.is_multiple_of(16) || y.is_multiple_of(16);
+            let stain = (m * 90.0).max(0.0);
+            let tone = if grout { 74.0 } else { 150.0 + n * 24.0 } - stain;
+            let blood = if m > 0.45 { 46.0 } else { 0.0 };
+            [
+                (tone + blood) as u8,
+                (tone * 0.98 - blood * 0.5) as u8,
+                (tone * 0.9 - blood * 0.5) as u8,
+            ]
+        }
         Tex::Murk => {
             let swirl = (n * 6.0 - m * 10.0).sin().abs();
             if swirl < 0.12 {
@@ -335,6 +364,10 @@ fn texel(tex: Tex, x: u32, y: u32, n: f32, m: f32) -> Rgb {
             } else {
                 shade([28, 26, 30], base)
             }
+        }
+        Tex::Sky => {
+            let cloud = (n * 3.0 + m * 4.0).sin() * 0.5 + 0.5;
+            mix([46, 24, 30], [150, 74, 40], cloud * cloud + speck * 0.2)
         }
         Tex::Slag => {
             // Dark crust floating on bright cracks.

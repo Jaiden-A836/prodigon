@@ -21,6 +21,8 @@ pub enum Action {
     Secondary,
     Melee,
     Grenade,
+    Dash,
+    Hook,
     Interact,
     Weapon1,
     Weapon2,
@@ -72,6 +74,8 @@ impl Default for Bindings {
             (Secondary, Mouse(MouseButton::Right)),
             (Melee, Key(KeyCode::KeyF)),
             (Grenade, Key(KeyCode::KeyQ)),
+            (Dash, Key(KeyCode::KeyV)),
+            (Hook, Key(KeyCode::KeyG)),
             (Interact, Key(KeyCode::KeyE)),
             (Weapon1, Key(KeyCode::Digit1)),
             (Weapon2, Key(KeyCode::Digit2)),
@@ -84,7 +88,13 @@ impl Default for Bindings {
 impl Bindings {
     /// The input currently bound to an action.
     pub fn get(&self, action: Action) -> Option<Binding> {
-        self.0.iter().find(|(a, _)| *a == action).map(|(_, b)| *b)
+        let own = self.0.iter().find(|(a, _)| *a == action).map(|(_, b)| *b);
+        // Layouts saved before a move existed still get its key.
+        own.or(match action {
+            Action::Dash => Some(Binding::Key(KeyCode::KeyV)),
+            Action::Hook => Some(Binding::Key(KeyCode::KeyG)),
+            _ => None,
+        })
     }
 
     /// The bound key's name for an action, or dashes when unbound.
@@ -189,6 +199,8 @@ fn held(actions: &ActionState<Action>) -> Buttons {
         secondary: down(Action::Secondary),
         melee: down(Action::Melee),
         grenade: down(Action::Grenade),
+        dash: down(Action::Dash),
+        hook: down(Action::Hook),
         jump: down(Action::Jump),
         sprint: down(Action::Sprint),
         crouch: down(Action::Crouch),

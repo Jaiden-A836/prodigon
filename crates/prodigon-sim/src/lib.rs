@@ -6,11 +6,15 @@
 
 pub mod arena;
 pub mod base;
+pub mod boss;
+pub mod burst;
 pub mod campaign;
-pub mod contract;
+pub mod checkpoint;
 pub mod director;
 pub mod enemy;
 pub mod events;
+pub mod garrison;
+pub mod gear;
 pub mod hazards;
 pub mod input;
 pub mod mission;
@@ -22,9 +26,16 @@ mod playtest;
 pub mod props;
 pub mod region;
 pub mod seed;
+pub mod shove;
+pub mod side;
+pub mod situation;
+pub mod story;
+pub mod surprise;
 pub mod tuning;
+pub mod turmoil;
 pub mod vitals;
 pub mod weapons;
+pub mod world;
 
 use bevy::{ecs::schedule::ScheduleLabel, prelude::*};
 
@@ -69,8 +80,8 @@ impl SimTime {
 #[derive(Resource, Clone, Copy, Debug, Default)]
 pub struct Stats {
     pub kills: u32,
-    /// Scrap turned up in the level, paid out only on getting back.
-    pub scrap: u32,
+    /// Black Iron gathered in the level, safe once banked.
+    pub iron: u32,
 }
 
 /// Adds the headless game simulation to an app.
@@ -79,7 +90,9 @@ pub struct SimPlugin;
 impl Plugin for SimPlugin {
     /// Registers the simulation's messages, state and systems.
     fn build(&self, app: &mut App) {
+        app.init_resource::<boss::Distance>();
         app.add_message::<SimEvent>()
+            .add_message::<burst::Burst>()
             .add_message::<DirectorSignal>()
             .init_schedule(SimTick)
             .add_systems(
@@ -87,9 +100,16 @@ impl Plugin for SimPlugin {
                 (
                     advance_time,
                     director::signals,
-                    (mission::run, base::run, contract::run).chain(),
+                    (
+                        mission::run,
+                        base::run,
+                        garrison::run,
+                        side::run,
+                        surprise::run,
+                    )
+                        .chain(),
                     director::run,
-                    arena::open_doors,
+                    (arena::open_doors, arena::work_lifts).chain(),
                     player::movement,
                     (
                         weapons::arsenal,
@@ -99,12 +119,24 @@ impl Plugin for SimPlugin {
                     )
                         .chain(),
                     hazards::shove,
-                    hazards::grenades,
+                    (hazards::grenades, burst::burst).chain(),
                     props::run,
                     hazards::blasts,
-                    enemy::think,
+                    enemy::stir,
+                    (
+                        (
+                            enemy::support::parasites,
+                            enemy::support::auras,
+                            enemy::support::trails,
+                            (boss::rulers, turmoil::watch, turmoil::siege, gear::relics).chain(),
+                            enemy::think,
+                        )
+                            .chain(),
+                        shove::run,
+                    )
+                        .chain(),
                     enemy::separate,
-                    hazards::bolts,
+                    (burst::wards, hazards::bolts).chain(),
                     hazards::areas,
                     enemy::gib_corpses,
                     director::interact,
@@ -137,6 +169,7 @@ pub fn start_run(world: &mut World, seed: u64) {
     let arena = Arena::for_sector(1);
     let director = Director::new(1, &mut rng);
     world.remove_resource::<Mission>();
+    world.remove_resource::<turmoil::Siege>();
     begin(world, arena, director, rng);
 }
 
@@ -146,8 +179,46 @@ pub fn start_mission(world: &mut World, config: mission::Config) {
     let (mission, arena) = Mission::new(config);
     let director = Director::mission(mission.config.mutator, mission.encounters.len() + 1);
     let props = mission.props.clone();
+    let mut mission = mission;
+    let residents = mission.residents(&arena);
+    let start = arena.player_start;
+    let rules = mission.config.rules;
+    let modules = mission.config.modules;
+    let seed = mission.config.seed;
+    world.remove_resource::<turmoil::Siege>();
+    world.insert_resource(boss::Distance::default());
     world.insert_resource(mission);
     begin(world, arena, director, rng);
+    world.resource_mut::<Player>().rules = rules;
+    world.resource_mut::<Player>().modules = modules;
+    // Relics lie in the hidden rooms, or failing those far from the way in.
+    let arena = world.resource::<Arena>();
+    let mut hidden: Vec<Vec3> = arena
+        .rooms
+        .iter()
+        .skip(1)
+        .filter(|r| r.kind == arena::RoomKind::Treasure || !r.main)
+        .map(|r| r.objective)
+        .collect();
+    let mut rng = seed::stream(seed, "relics");
+    rng.shuffle(&mut hidden);
+    for pos in hidden.into_iter().take(2) {
+        let relic = gear::Relic::ALL[rng.usize(..gear::Relic::ALL.len())];
+        world.spawn(gear::Shrine { relic, pos });
+    }
+    world.resource_mut::<Player>().recall = (!rules.doomed).then_some(start);
+    let mutator = world.resource::<Director>().mutator;
+    for mut resident in residents {
+        director::prepare(&mut resident.0, mutator);
+        world.spawn(resident);
+    }
+    // Whoever is waiting out there stands where they were found.
+    let surprise = world.resource::<mission::Mission>().surprise;
+    if let Some(found) = surprise
+        && let Some(person) = garrison::stranger(found.kind, found.spot)
+    {
+        world.spawn(person);
+    }
     match world.resource::<Director>().mutator {
         Some(Mutator::LowGravity) => world.resource_mut::<Player>().gravity = 0.45,
         Some(Mutator::Brittle) => world.resource_mut::<Player>().threat = 1.5,
@@ -156,6 +227,22 @@ pub fn start_mission(world: &mut World, config: mission::Config) {
     for (pos, kind) in props {
         world.spawn(Prop::new(kind, pos));
     }
+}
+
+/// The Bastion under attack: its gate spills monsters into the great hall, and
+/// those posted as guards fight back.
+pub fn start_siege(world: &mut World, config: &mission::Config, guards: u32) {
+    start_base(world, config.danger, Base::default());
+    world.remove_resource::<Base>();
+    let dummies: Vec<Entity> = world
+        .query_filtered::<Entity, With<Dummy>>()
+        .iter(world)
+        .collect();
+    for dummy in dummies {
+        world.despawn(dummy);
+    }
+    world.resource_mut::<Player>().rules = config.rules;
+    world.insert_resource(turmoil::Siege::new(config, guards));
 }
 
 /// Walks the player into the base, with dummies waiting on the range.
@@ -168,7 +255,21 @@ pub fn start_base(world: &mut World, completed: u32, base: Base) {
     director.release(1, []);
     world.remove_resource::<Mission>();
     begin(world, arena, director, rng);
+    let arrival = base.arrival;
+    let survivors = base.war.survivors;
     world.insert_resource(base);
+    for vanguard in garrison::roll_call()
+        .into_iter()
+        .chain(garrison::quarter(survivors))
+    {
+        world.spawn(vanguard);
+    }
+    // A newcomer wakes in the vault instead.
+    if arrival.is_some() {
+        world.resource_mut::<Player>().pos = garrison::VAULT;
+    }
+    // Backs to the gate, whatever else the hall holds.
+    world.resource_mut::<Player>().yaw = std::f32::consts::PI;
     for (spot, species) in base::dummy_spots().into_iter().zip([
         enemy::Species::Gnasher,
         enemy::Species::Warden,
@@ -189,6 +290,7 @@ fn begin(world: &mut World, mut arena: Arena, director: Director, rng: SimRng) {
     arena.id = world.get_resource::<Arena>().map_or(0, |a| a.id + 1);
     let stale: Vec<Entity> = world
         .query_filtered::<Entity, Or<(
+            With<garrison::Vanguard>,
             With<Enemy>,
             With<Bolt>,
             With<Grenade>,
@@ -197,6 +299,7 @@ fn begin(world: &mut World, mut arena: Arena, director: Director, rng: SimRng) {
             With<Prop>,
             With<Shot>,
             With<Patch>,
+            With<gear::Shrine>,
         )>>()
         .iter(world)
         .collect();

@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 
+use crate::heft::Heft;
 use bevy::{
     asset::RenderAssetUsages,
     camera::visibility::NoFrustumCulling,
@@ -9,6 +10,7 @@ use bevy::{
     prelude::*,
     time::{Real, Virtual},
 };
+use prodigon_sim::weapons::Nade;
 use prodigon_sim::{
     arena::Arena,
     enemy::{Attack, Role},
@@ -250,6 +252,62 @@ impl Flashes {
     }
 }
 
+impl Particles {
+    /// A staged gunshot: a tracer, a lit muzzle and sparks where it lands.
+    pub fn gunshot(&mut self, flashes: &mut Flashes, from: Vec3, to: Vec3) {
+        self.streak(from, to, Ramp::Tracer, 1.4, 0.035, 0.08);
+        flashes.add(from, Vec3::new(1.6, 1.0, 0.45), 7.0, 0.07);
+        self.gout(to, Vec3::ZERO, Ramp::Spark, 5, 3.0, 0.05);
+    }
+
+    /// A staged wound.
+    pub fn wound(&mut self, at: Vec3, drift: Vec3) {
+        self.gout(at, drift, Ramp::Blood, 30, 2.6, 0.11);
+    }
+
+    /// A staged explosion.
+    pub fn blast(&mut self, flashes: &mut Flashes, at: Vec3) {
+        flashes.add(at, Vec3::new(2.2, 1.2, 0.4), 14.0, 0.35);
+        self.gout(at, Vec3::Y, Ramp::Fire, 90, 7.0, 0.22);
+        self.gout(at, Vec3::Y * 2.0, Ramp::Smoke, 18, 2.0, 0.22);
+    }
+
+    /// Embers drifting up.
+    pub fn embers(&mut self, at: Vec3, spread: f32) {
+        let off = self.unit() * spread;
+        self.gout(
+            at + off.with_y(0.0),
+            Vec3::Y * 1.6,
+            Ramp::Flame,
+            1,
+            0.3,
+            0.06,
+        );
+    }
+
+    fn gout(&mut self, at: Vec3, drift: Vec3, ramp: Ramp, count: usize, spread: f32, size: f32) {
+        let (life, gravity) = match ramp {
+            Ramp::Blood => (0.7, 11.0),
+            Ramp::Smoke => (1.6, -0.6),
+            Ramp::Flame => (2.4, -0.2),
+            _ => (0.5, 4.0),
+        };
+        self.spray(
+            at,
+            drift,
+            Spray {
+                ramp,
+                count,
+                spread,
+                size,
+                life,
+                gravity,
+                drag: 1.2,
+            },
+        );
+    }
+}
+
 /// Camera and screen reactions to what just happened.
 #[derive(Resource, Default)]
 pub struct Feel {
@@ -455,12 +513,8 @@ fn react(
                 }
                 if !fired {
                     fired = true;
-                    let (punch, light) = match frame {
-                        Frame::Boiler => (0.07, 9.0),
-                        Frame::Lance => (0.09, 11.0),
-                        Frame::Stub => (0.035, 7.0),
-                        _ => (0.02, 6.0),
-                    };
+                    let heft = Heft::of(frame);
+                    let (punch, light) = (heft.punch(), heft.light());
                     feel.punch = f32::max(feel.punch, punch);
                     feel.trauma = (feel.trauma + punch * 2.0).min(1.0);
                     flashes.add(muzzle, warm, light, 0.09);
@@ -536,6 +590,43 @@ fn react(
                     decals.add(Mark::Splat, pos + *ray * distance, normal, size, 0.9);
                 }
             }
+            SimEvent::PartLost { pos, dir, .. } => {
+                particles.spray(
+                    pos,
+                    dir * 2.0 + Vec3::Y * 3.0,
+                    Spray {
+                        ramp: Ramp::Blood,
+                        count: 70,
+                        spread: 2.4,
+                        gravity: 14.0,
+                        life: 0.9,
+                        drag: 0.8,
+                        size: 0.075,
+                    },
+                );
+            }
+            SimEvent::Slammed { pos } => {
+                particles.spray(
+                    pos,
+                    Vec3::Y * 1.5,
+                    Spray {
+                        ramp: Ramp::Blood,
+                        count: 30,
+                        spread: 3.0,
+                        gravity: 13.0,
+                        life: 0.6,
+                        drag: 1.0,
+                        size: 0.07,
+                    },
+                );
+                decals.add(
+                    Mark::Splat,
+                    pos.with_y(arena.floor_at(pos)),
+                    Vec3::Y,
+                    0.8,
+                    0.9,
+                );
+            }
             SimEvent::CorpseGibbed { pos, .. } => {
                 particles.spray(
                     pos + Vec3::Y * 0.3,
@@ -588,6 +679,44 @@ fn react(
                         decals.add(Mark::Splat, at, Vec3::Y, 0.5, 0.85);
                     }
                 }
+            }
+            SimEvent::Burst { kind, pos } => {
+                // Each kind has its own colour; the loud ones shake too.
+                let (ramp, count, spread) = match kind {
+                    Nade::Cold | Nade::Ward | Nade::Blink => (Ramp::Beam, 160, 7.0),
+                    Nade::Web => (Ramp::Spark, 180, 10.0),
+                    Nade::Tar | Nade::Vacuum => (Ramp::Smoke, 120, 5.0),
+                    Nade::Slag => (Ramp::Fire, 180, 8.0),
+                    Nade::Leech | Nade::Madness | Nade::Parasite => (Ramp::Bile, 150, 7.0),
+                    Nade::Bell | Nade::Frag => (Ramp::Spark, 120, 12.0),
+                };
+                flashes.add(pos + Vec3::Y * 0.4, Vec3::new(1.2, 1.2, 1.2), 10.0, 0.3);
+                feel.trauma = (feel.trauma + near(pos, 14.0) * 0.3).min(1.0);
+                particles.spray(
+                    pos + Vec3::Y * 0.3,
+                    Vec3::Y,
+                    Spray {
+                        ramp,
+                        count,
+                        spread,
+                        size: 0.08,
+                        life: 0.8,
+                        gravity: 3.0,
+                        drag: 3.0,
+                    },
+                );
+            }
+            SimEvent::Ridden { pos, .. } => {
+                particles.spray(pos, Vec3::Y, fine(Ramp::Bile, 60, 4.0));
+            }
+            SimEvent::Reaction { pos, name } => {
+                let ramp = if name == "SHATTER" {
+                    Ramp::Beam
+                } else {
+                    Ramp::Spark
+                };
+                flashes.add(pos, Vec3::new(0.6, 0.9, 1.4), 7.0, 0.2);
+                particles.spray(pos, Vec3::Y, fine(ramp, 90, 9.0));
             }
             SimEvent::Explosion { pos } => {
                 flashes.add(pos + Vec3::Y * 0.4, Vec3::new(2.6, 1.4, 0.5), 15.0, 0.55);
@@ -965,5 +1094,18 @@ impl Plugin for FxPlugin {
             )
             .add_systems(OnEnter(Screen::MainMenu), clear)
             .add_systems(OnExit(Screen::GameOver), clear);
+    }
+}
+
+/// A short burst of small pieces.
+fn fine(ramp: Ramp, count: u32, spread: f32) -> Spray {
+    Spray {
+        ramp,
+        count: count as _,
+        spread,
+        size: 0.06,
+        life: 0.6,
+        gravity: 8.0,
+        drag: 2.0,
     }
 }

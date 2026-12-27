@@ -28,6 +28,10 @@ pub enum ShotKind {
     Limpet,
     Skull,
     Orb,
+    Flare,
+    Dart,
+    Rocket,
+    Weight,
 }
 
 /// One projectile of the player's.
@@ -47,6 +51,8 @@ pub struct Shot {
     /// Where a charge has stuck, and to whom.
     pub stuck: Option<Option<Entity>>,
     pub returning: bool,
+    /// Seconds what it hits is held still.
+    pub stun: f32,
 }
 
 impl Shot {
@@ -72,6 +78,7 @@ impl Shot {
             struck: Vec::new(),
             stuck: None,
             returning: false,
+            stun: 0.0,
         }
     }
 
@@ -285,6 +292,17 @@ pub fn fly(
                     blows.add(foe, hit, shot.gun);
                     spent = true;
                 }
+                ShotKind::Flare | ShotKind::Dart => {
+                    blows.add(foe, hit, shot.gun);
+                    if let Some(blow) = blows.0.last_mut() {
+                        blow.stun = shot.stun;
+                    }
+                    spent = true;
+                }
+                ShotKind::Rocket | ShotKind::Weight => {
+                    shot.pos = at;
+                    spent = true;
+                }
             }
         }
 
@@ -345,6 +363,20 @@ pub fn fly(
         }
         if spent {
             commands.entity(entity).despawn();
+            if matches!(shot.kind, ShotKind::Rocket | ShotKind::Weight) {
+                explode(
+                    shot.pos,
+                    3.2,
+                    shot.damage,
+                    shot.gun,
+                    &arena,
+                    &enemies,
+                    &mut drums,
+                    player,
+                    &mut blows,
+                    &mut events,
+                );
+            }
             if shot.kind == ShotKind::Slag {
                 let (pos, damage, gun) = (shot.pos, shot.damage, shot.gun);
                 explode(
@@ -376,6 +408,11 @@ pub fn fly(
 /// Homing, returning and the skulls' hunting.
 fn steer(shot: &mut Shot, enemies: &Foes, player: &Player, arena: &Arena) {
     let speed = shot.velocity.length();
+    if shot.kind == ShotKind::Rocket && player.arsenal.guiding {
+        let want = *player.look() * speed;
+        shot.velocity = shot.velocity.lerp(want, (DT * 5.0).min(1.0));
+        return;
+    }
     if shot.kind == ShotKind::Saw && (shot.returning || shot.age > 0.7) {
         if !shot.returning {
             shot.returning = true;
@@ -431,6 +468,10 @@ pub fn speed(frame: Frame) -> f32 {
         Frame::Limpet => 24.0,
         Frame::Choir => 12.0,
         Frame::Crucible => 9.0,
+        Frame::Flare => 26.0,
+        Frame::Arbalest => 48.0,
+        Frame::Stovepipe => 20.0,
+        Frame::Anvil => 22.0,
         _ => 30.0,
     }
 }

@@ -91,8 +91,11 @@ impl NavField {
             let (low, high) = (at - CLEARANCE, at + CLEARANCE);
             let ceiling = self.height[cell] + STEP_HEIGHT;
             let doors = arena.doors.iter().filter(|d| shut(d)).map(|d| &d.block);
+            // What hangs clear overhead is walked under.
+            let head = self.height[cell] + 2.0;
             self.open[cell] = !arena.fixed(low, high).chain(doors).any(|b| {
                 b.max.y > ceiling
+                    && b.min.y < head
                     && at.x > b.min.x - CLEARANCE
                     && at.x < b.max.x + CLEARANCE
                     && at.y > b.min.z - CLEARANCE

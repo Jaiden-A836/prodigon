@@ -1,13 +1,20 @@
 //! Every blow the player's weapons land goes through here, where cores and
 //! twists change what it does.
 
+use crate::{
+    enemy::Role,
+    gear::{Curse, Power, Relic, Strike},
+};
 use bevy::prelude::*;
 
 use super::gun::{Core, Gun, Twist};
+use super::items::Sight;
+use crate::world::Rules;
 use crate::{
     SimRng, Stats,
     arena::Arena,
-    enemy::{self, AiState, Body, Enemy, Hit, Spoils, Trait},
+    enemy::limbs,
+    enemy::{self, AiState, Body, Enemy, Hit, Spoils, Strain, Trait},
     events::SimEvent,
     player::Player,
     tuning::DT,
@@ -82,6 +89,8 @@ pub enum PatchKind {
     /// Waiting for a flame.
     Fuel,
     Rod,
+    /// Stops enemy shots.
+    Ward,
 }
 
 type Foes<'w, 's> = Query<'w, 's, (Entity, &'static mut Enemy, &'static Body)>;
@@ -97,6 +106,7 @@ pub fn linger(
 ) {
     for (entity, mut enemy, body) in &mut enemies {
         enemy.slow = (enemy.slow - DT).max(0.0);
+        enemy.marked = (enemy.marked - DT).max(0.0);
         enemy.weak = (enemy.weak - DT).max(0.0);
         if enemy.burn <= 0.0 {
             continue;
@@ -126,7 +136,7 @@ pub fn linger(
             continue;
         }
         match patch.kind {
-            PatchKind::Fuel => {}
+            PatchKind::Fuel | PatchKind::Ward => {}
             PatchKind::Slag => {
                 patch.tick = 0.25;
                 for (foe, _, body) in &enemies {
@@ -203,8 +213,76 @@ pub fn resolve(
         let gun = blow.gun;
         if blow.direct {
             blow.hit.amount *= boost(&gun, enemy, center, player, &enemies);
+            blow.hit.amount *= sighted(&gun, enemy, body, blow.hit.at);
+            blow.hit.amount *= Rules::factor(player.rules.might);
+            let strike = Strike {
+                target: enemy.health / enemy.max_health,
+                big: enemy.species.is_boss() || enemy.role == Role::Anchor,
+                own: player.vitals.health / 100.0,
+                airborne: !player.grounded,
+                speed: player.velocity.xz().length(),
+                range: player.pos.distance(at),
+                hits: player.arsenal.hits,
+            };
+            for power in gun.powers() {
+                blow.hit.amount *= power.edge(strike);
+            }
+            blow.hit.amount *= gun.curse.map_or(1.0, Curse::might);
+            if player.holds(Relic::Wrath) {
+                blow.hit.amount *= 3.0;
+            }
+            // Something frozen breaks under a heavy blow.
+            if enemy.slow > 0.0 && blow.hit.amount >= 50.0 {
+                blow.hit.amount *= 1.75;
+                events.write(SimEvent::Reaction {
+                    pos: blow.hit.at,
+                    name: "SHATTER",
+                });
+            }
             if gun.twist == Some(Twist::Patience) {
                 player.arsenal.patience = 0;
+            }
+        }
+        // A shock jumps through the wet, and a blast throws ice about.
+        let wet =
+            blow.direct && gun.core == Some(Core::Shock) && enemy.strain == Some(Strain::Drowned);
+        let icy = blow.hit.explosive && enemy.slow > 0.0;
+        if wet || icy {
+            let (reach, amount) = if wet {
+                (6.0, blow.hit.amount * 0.5)
+            } else {
+                (3.5, 25.0)
+            };
+            let near: Vec<(Entity, Vec3)> = enemies
+                .iter()
+                .filter(|(e, foe, b)| {
+                    *e != blow.entity && !foe.dead && b.center().distance(center) < reach
+                })
+                .map(|(e, _, b)| (e, b.center()))
+                .take(3)
+                .collect();
+            for (other, point) in near {
+                if wet {
+                    events.write(SimEvent::Arc {
+                        from: center,
+                        to: point,
+                    });
+                }
+                let hit = Hit {
+                    amount,
+                    at: point,
+                    dir: (point - center).normalize_or_zero(),
+                    explosive: false,
+                    ..blow.hit
+                };
+                // Plain and indirect, so that it goes no further.
+                blows.spill(other, hit, Gun::default());
+                if let Some(last) = blows.0.last_mut() {
+                    last.direct = false;
+                }
+            }
+            if icy && let Ok((_, mut enemy, _)) = enemies.get_mut(blow.entity) {
+                enemy.slow = 0.0;
             }
         }
         let gravedigger = gun.twist == Some(Twist::Gravedigger);
@@ -239,6 +317,20 @@ pub fn resolve(
         }
         if blow.direct {
             enemy.spikes += u32::from(gun.frame == super::gun::Frame::Spiker);
+            match gun.frame {
+                super::gun::Frame::Punch => enemy.holes += 1,
+                super::gun::Frame::Flare => enemy.marked = 6.0,
+                super::gun::Frame::Bellows => {
+                    enemy.slow = 2.5;
+                    // Frozen solid once it has breathed enough cold.
+                    enemy.holes += 1;
+                    if enemy.holes >= 12 && !enemy.species.is_boss() {
+                        enemy.holes = 0;
+                        enemy.flinch = enemy.flinch.max(2.0);
+                    }
+                }
+                _ => {}
+            }
             afflict(&gun, &mut enemy, blow.hit.amount, &mut rng);
         }
         if blow.stun > 0.0 && !enemy.species.is_boss() {
@@ -259,6 +351,84 @@ pub fn resolve(
         let killed = enemy.dead;
         let overkill = -enemy.health;
         if blow.direct {
+            let mut near = None;
+            for power in gun.powers() {
+                match power {
+                    Power::Leeching => {
+                        player.vitals.heal(1.5);
+                    }
+                    Power::Kindling => {
+                        enemy.burn = 2.5;
+                        enemy.burn_damage = enemy.burn_damage.max(4.0);
+                    }
+                    Power::Frostbite => enemy.slow = enemy.slow.max(2.0),
+                    Power::Concussive if !enemy.species.is_boss() => {
+                        enemy.flinch = enemy.flinch.max(0.35);
+                    }
+                    Power::Shoving => {
+                        let mass = enemy.species.spec().mass;
+                        enemy.knock += blow.hit.dir.with_y(0.0) * 9.0 / mass;
+                    }
+                    Power::Branding => enemy.weak = enemy.weak.max(3.0),
+                    Power::Arcing => near = Some((6.0, blow.hit.amount * 0.4, 1)),
+                    Power::Bursting if killed => near = Some((3.5, 35.0, 6)),
+                    Power::Plating if killed => {
+                        let most = player.vitals.capacity;
+                        player.vitals.plating = (player.vitals.plating + 8.0).min(most);
+                    }
+                    Power::Quickening if killed => player.arsenal.haste = 3.0,
+                    Power::Thrifty if killed => player.arsenal.grenade = 0.0,
+                    Power::Bounty if killed => stats.iron += 2,
+                    Power::Echoing => player.arsenal.hits += 1,
+                    _ => {}
+                }
+            }
+            if gun.curse == Some(Curse::Thirsty) {
+                player.vitals.plating = (player.vitals.plating - 1.0).max(0.0);
+            }
+            if player.holds(Relic::Vigor) {
+                player.vitals.heal(2.0);
+            }
+            if player.holds(Relic::Twin) {
+                blows.spill(entity, blow.hit, Gun::default());
+                if let Some(last) = blows.0.last_mut() {
+                    last.direct = false;
+                }
+            }
+            if let Some((reach, amount, most)) = near {
+                let others: Vec<(Entity, Vec3)> = enemies
+                    .iter()
+                    .filter(|(e, foe, b)| {
+                        *e != entity && !foe.dead && b.center().distance(center) < reach
+                    })
+                    .map(|(e, _, b)| (e, b.center()))
+                    .take(most)
+                    .collect();
+                for (other, point) in others {
+                    events.write(SimEvent::Arc {
+                        from: center,
+                        to: point,
+                    });
+                    let hit = Hit {
+                        amount,
+                        at: point,
+                        dir: (point - center).normalize_or_zero(),
+                        explosive: false,
+                        ..blow.hit
+                    };
+                    blows.spill(other, hit, Gun::default());
+                    if let Some(last) = blows.0.last_mut() {
+                        last.direct = false;
+                    }
+                }
+            }
+        }
+        if killed && blow.direct && gun.frame == super::gun::Frame::Hopper {
+            player.arsenal.chunks = (player.arsenal.chunks + 3).min(12);
+        }
+        let fork = blow.direct && gun.frame == super::gun::Frame::Prism;
+        let (struck_at, struck_hit) = (entity, blow.hit);
+        if blow.direct {
             player.arsenal.marked = Some(entity);
             splash(&gun, blow, entity, center, &enemies, &mut blows);
             if gun.twist == Some(Twist::Echo) {
@@ -266,6 +436,25 @@ pub fn resolve(
                 if player.arsenal.hits.is_multiple_of(4) {
                     blows.spill(entity, blow.hit, gun);
                 }
+            }
+        }
+        if fork {
+            let marked: Vec<(Entity, Vec3)> = enemies
+                .iter()
+                .filter(|(e, foe, _)| *e != struck_at && foe.marked > 0.0 && !foe.dead)
+                .map(|(e, _, b)| (e, b.center()))
+                .take(3)
+                .collect();
+            for (other, point) in marked {
+                events.write(SimEvent::Arc {
+                    from: center,
+                    to: point,
+                });
+                let hit = Hit {
+                    at: point,
+                    ..struck_hit
+                };
+                blows.spill(other, hit, gun);
             }
         }
         if killed {
@@ -282,6 +471,22 @@ pub fn resolve(
         }
     }
     blows.0.clear();
+}
+
+/// The damage multiplier a lens gives this blow.
+fn sighted(gun: &Gun, enemy: &Enemy, body: &Body, at: Vec3) -> f32 {
+    let head = limbs::struck(enemy.species, body, at) == Some(limbs::Part::Head);
+    let precise = if head && gun.frame.is_precise() {
+        2.0
+    } else {
+        1.0
+    };
+    precise
+        * match gun.sight {
+            Some(Sight::Lens) if head => 1.35,
+            Some(Sight::Heat) if enemy.burn > 0.0 => 1.25,
+            _ => 1.0,
+        }
 }
 
 /// The damage multiplier a twist gives this blow.
@@ -320,6 +525,11 @@ fn afflict(gun: &Gun, enemy: &mut Enemy, amount: f32, rng: &mut SimRng) {
     if flame || gun.core == Some(Core::Burning) {
         enemy.burn = 3.0;
         enemy.burn_damage = if flame { 6.0 } else { amount * 0.12 + 2.0 };
+    }
+    // Bile and tar go up when fire reaches them.
+    if enemy.burn > 0.0 && enemy.weak > 0.0 {
+        enemy.burn_damage *= 3.0;
+        enemy.weak = 0.0;
     }
     match gun.core {
         Some(Core::Shock) if !enemy.species.is_boss() && rng.0.f32() < 0.2 => {

@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{campaign::Campaign, flow::world_moving};
 
-const KINDS: [ShotKind; 8] = [
+const KINDS: [ShotKind; 12] = [
     ShotKind::Spike,
     ShotKind::Slag,
     ShotKind::Saw,
@@ -26,6 +26,10 @@ const KINDS: [ShotKind; 8] = [
     ShotKind::Limpet,
     ShotKind::Skull,
     ShotKind::Orb,
+    ShotKind::Flare,
+    ShotKind::Dart,
+    ShotKind::Rocket,
+    ShotKind::Weight,
 ];
 
 #[derive(Resource)]
@@ -118,6 +122,8 @@ fn animate(
                 transform.rotate_y(dt * 3.0);
             }
             ShotKind::Limpet => {}
+            // Pointed straight down, which leaves no up to look by.
+            ShotKind::Weight => {}
             _ => {
                 if let Ok(dir) = Dir3::new(shot.velocity) {
                     transform.look_to(dir, Vec3::Y);
@@ -126,6 +132,8 @@ fn animate(
         }
         let trail = match shot.kind {
             ShotKind::Orb => Some(speck(Ramp::Flame, 0.3, 0.45, -1.0, 2.4)),
+            ShotKind::Flare => Some(speck(Ramp::Flame, 0.14, 0.5, -1.0, 0.6)),
+            ShotKind::Rocket => Some(speck(Ramp::Flame, 0.16, 0.3, -1.0, 0.8)),
             ShotKind::Slag => Some(speck(Ramp::Slag, 0.08, 0.35, 6.0, 0.6)),
             ShotKind::Skull => Some(speck(Ramp::Teleport, 0.05, 0.3, -1.0, 0.4)),
             ShotKind::Spike | ShotKind::Harpoon => Some(speck(Ramp::Spark, 0.03, 0.15, 0.0, 0.2)),
@@ -147,6 +155,12 @@ fn animate(
                 PatchKind::Slag => {
                     particles.spray(at, Vec3::Y * 0.9, speck(Ramp::Flame, 0.09, 0.4, -2.0, 0.3));
                     particles.spray(at, Vec3::ZERO, speck(Ramp::Slag, 0.14, 0.3, 0.0, 0.05));
+                }
+                PatchKind::Ward => {
+                    let rim = patch.pos
+                        + Vec3::new(angle.cos(), 0.0, angle.sin()) * patch.radius
+                        + Vec3::Y * fastrand::f32() * 2.4;
+                    particles.spray(rim, Vec3::Y * 0.3, speck(Ramp::Beam, 0.06, 0.4, 0.0, 0.1));
                 }
                 PatchKind::Fuel => {
                     particles.spray(at, Vec3::ZERO, speck(Ramp::Bile, 0.1, 0.5, 0.0, 0.05));

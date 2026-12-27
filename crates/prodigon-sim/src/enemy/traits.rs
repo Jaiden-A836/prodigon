@@ -3,7 +3,7 @@
 use fastrand::Rng;
 
 /// One elite trait, held as a bit so that enemies stay plain data.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Trait {
     /// Takes less from anything but blasts.
     Plated,

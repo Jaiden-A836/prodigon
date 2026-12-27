@@ -4,7 +4,15 @@
 use bevy_egui::egui::{
     Align2, Color32, CursorIcon, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
 };
-use prodigon_sim::{campaign::Offer, mission::Objective, region::Region};
+use prodigon_sim::situation::SITUATIONS;
+use prodigon_sim::story::{self, Ending};
+use prodigon_sim::turmoil::Wager;
+use prodigon_sim::{
+    campaign::Offer,
+    mission::Objective,
+    region::Region,
+    world::{self, Area, Condition, Global, REGIONS, TO_ADVANCE},
+};
 
 use crate::{
     audio::synth::Sfx,
@@ -20,37 +28,16 @@ const SHEET: Vec2 = Vec2::new(410.0, 530.0);
 const HIDE: Rgb = [92, 70, 48];
 const INK: Rgb = [40, 28, 20];
 
-/// Where each region lies on the board, from its top left corner.
-fn ground(region: Region) -> Vec2 {
-    match region {
-        Region::Foundry => Vec2::new(170.0, 135.0),
-        Region::Pumpworks => Vec2::new(550.0, 130.0),
-        Region::ColdStore => Vec2::new(165.0, 385.0),
-        Region::Undercroft => Vec2::new(555.0, 390.0),
-    }
-}
-
 fn tint(region: Region) -> Rgb {
     match region {
         Region::Foundry => [150, 82, 40],
         Region::Pumpworks => [86, 104, 62],
         Region::ColdStore => [92, 112, 132],
         Region::Undercroft => [108, 62, 66],
+        Region::Cathedral => [140, 112, 54],
+        Region::AshFields => [104, 96, 90],
+        Region::Hospital => [110, 134, 122],
     }
-}
-
-/// Where every offer is pinned. A second mission in a region sits to one side.
-fn pins(offers: &[Offer]) -> Vec<Vec2> {
-    let mut at = Vec::with_capacity(offers.len());
-    let mut seen: Vec<Region> = Vec::new();
-    for offer in offers {
-        let region = offer.config.region;
-        let nth = seen.iter().filter(|&&r| r == region).count();
-        seen.push(region);
-        let aside = [Vec2::ZERO, Vec2::new(94.0, 34.0), Vec2::new(-94.0, 34.0)];
-        at.push(ground(region) + aside[nth.min(2)]);
-    }
-    at
 }
 
 fn line(painter: &Painter, from: Pos2, to: Pos2, width: f32, colour: Rgb) {
@@ -137,6 +124,79 @@ fn landmark(painter: &Painter, region: Region, at: Pos2) {
                     painter,
                     top + Vec2::new(-4.0, 20.0),
                     Vec2::new(11.0, 18.0),
+                    ink,
+                );
+            }
+        }
+        // Two spires and a round window.
+        Region::Cathedral => {
+            for x in [-56.0, 42.0] {
+                block(
+                    painter,
+                    at + Vec2::new(x, -52.0),
+                    Vec2::new(16.0, 44.0),
+                    ink,
+                );
+                block(
+                    painter,
+                    at + Vec2::new(x + 4.0, -70.0),
+                    Vec2::new(8.0, 18.0),
+                    ink,
+                );
+                block(
+                    painter,
+                    at + Vec2::new(x + 6.0, -82.0),
+                    Vec2::new(4.0, 12.0),
+                    ink,
+                );
+            }
+            diamond(painter, at + Vec2::new(0.0, -34.0), 16.0, HIDE, ink, 4.0);
+        }
+        // Dead trees on rolling mounds.
+        Region::AshFields => {
+            for x in [-60.0, -6.0, 48.0] {
+                block(painter, at + Vec2::new(x, -48.0), Vec2::new(5.0, 40.0), ink);
+                block(
+                    painter,
+                    at + Vec2::new(x - 10.0, -40.0),
+                    Vec2::new(12.0, 4.0),
+                    ink,
+                );
+                block(
+                    painter,
+                    at + Vec2::new(x + 4.0, -52.0),
+                    Vec2::new(12.0, 4.0),
+                    ink,
+                );
+                block(
+                    painter,
+                    at + Vec2::new(x - 14.0, -8.0),
+                    Vec2::new(32.0, 6.0),
+                    ink,
+                );
+            }
+        }
+        // A cross over a row of cots.
+        Region::Hospital => {
+            block(
+                painter,
+                at + Vec2::new(-6.0, -62.0),
+                Vec2::new(12.0, 36.0),
+                ink,
+            );
+            block(
+                painter,
+                at + Vec2::new(-18.0, -50.0),
+                Vec2::new(36.0, 12.0),
+                ink,
+            );
+            for x in [-70.0, -24.0, 24.0] {
+                block(painter, at + Vec2::new(x, -14.0), Vec2::new(36.0, 6.0), ink);
+                block(painter, at + Vec2::new(x, -8.0), Vec2::new(4.0, 8.0), ink);
+                block(
+                    painter,
+                    at + Vec2::new(x + 32.0, -8.0),
+                    Vec2::new(4.0, 8.0),
                     ink,
                 );
             }
@@ -235,7 +295,20 @@ fn diamond(painter: &Painter, at: Pos2, size: f32, fill: Rgb, edge: Rgb, width: 
     ));
 }
 
-/// The board, its roads and its pins. Returns the pin clicked.
+/// The width of one region's strip of the board.
+const STRIP: f32 = BOARD.x / REGIONS as f32;
+
+/// Where an area is pinned, from the board's top left corner. The way in is at
+/// the bottom and the ruler at the top.
+fn site(region: usize, area: &Area) -> Vec2 {
+    let aside = (f32::from(area.column) - f32::from(area.width - 1) / 2.0) * 104.0;
+    Vec2::new(
+        STRIP * (region as f32 + 0.5) + aside,
+        BOARD.y - 82.0 - f32::from(area.layer) * 98.0,
+    )
+}
+
+/// The painted board and its three trees. Returns the offer clicked.
 fn board(ui: &mut Ui, at: Pos2, campaign: &Campaign) -> Option<usize> {
     let painter = ui.painter().clone();
     let face = Rect::from_min_size(at, BOARD);
@@ -264,125 +337,246 @@ fn board(ui: &mut Ui, at: Pos2, campaign: &Campaign) -> Option<usize> {
         };
         painter.rect_filled(Rect::from_min_size(spot, size), 0.0, shade);
     }
-    let home = face.center();
-    for region in Region::ALL {
-        let site = at + ground(region);
-        painter.rect_filled(
-            Rect::from_center_size(site, Vec2::new(250.0, 190.0)),
-            0.0,
-            widgets::faded(tint(region), 0.28),
-        );
-        // A road of dashes from the Bastion.
-        let way = site - home;
-        let steps = (way.length() / 18.0) as usize;
-        for i in 2..steps {
-            let t = i as f32 / steps as f32;
-            line(
-                &painter,
-                home + way * t,
-                home + way * (t + 0.5 / steps as f32),
-                4.0,
-                INK,
-            );
-        }
-        landmark(&painter, region, site);
+
+    let profile = &campaign.profile;
+    let write = |spot: Pos2, size: f32, colour: Rgb, words: String| {
         widgets::text(
             &painter,
-            site + Vec2::new(0.0, -96.0),
+            spot,
             Align2::CENTER_CENTER,
-            17.0,
-            widgets::color(palette::PARCHMENT),
-            region.name(),
+            size,
+            widgets::color(colour),
+            words,
         );
-    }
-    diamond(&painter, home, 34.0, palette::STONE, palette::BRONZE, 4.0);
-    diamond(
-        &painter,
-        home,
-        16.0,
-        palette::STONE_DARK,
-        palette::GOLD,
-        2.0,
-    );
-    widgets::text(
-        &painter,
-        home + Vec2::new(0.0, 46.0),
-        Align2::CENTER_CENTER,
-        14.0,
-        widgets::color(palette::BONE),
-        "THE BASTION",
-    );
-
+    };
     let pulse = ((ui.input(|i| i.time) * 4.0).sin() * 0.5 + 0.5) as f32;
     let mut picked = None;
-    for (i, (offer, spot)) in campaign
-        .offers
-        .iter()
-        .zip(pins(&campaign.offers))
-        .enumerate()
-    {
-        let pin = at + spot + Vec2::new(0.0, 14.0);
-        let boss = offer.config.objective == Objective::Boss;
-        // A boss stands below its region so that both can be picked.
-        let pin = if boss {
-            pin + Vec2::new(0.0, 56.0)
-        } else {
-            pin
-        };
-        let hit = Rect::from_center_size(pin + Vec2::Y * 12.0, Vec2::new(90.0, 66.0));
-        let id = ui.id().with(("pin", i));
-        let response = ui.interact(hit, id, Sense::click());
-        let hovered = response.hovered();
-        if hovered {
-            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-        }
-        if response.clicked() {
-            picked = Some(i);
-        }
-        let chosen = campaign.chosen == i;
-        let size = if boss { 24.0 } else { 17.0 };
-        if chosen {
-            let ring = size + 8.0 + pulse * 5.0;
-            diamond(&painter, pin, ring, HIDE, palette::SULFUR, 2.0);
-        }
-        let fill = if boss {
-            [128, 34, 26]
-        } else {
-            tint(offer.config.region)
-        };
-        let edge = if chosen || hovered {
-            palette::SULFUR
-        } else {
-            INK
-        };
-        diamond(&painter, pin, size, fill, edge, 3.0);
-        let cell = if boss { 3.0 } else { 2.0 };
-        stamp(
-            &painter,
-            pin,
-            mark(offer.config.objective),
-            cell,
-            widgets::color(palette::BONE),
+    for (r, plan) in profile.regions().iter().enumerate() {
+        let middle = at.x + STRIP * (r as f32 + 0.5);
+        let strip = Rect::from_min_size(
+            at + Vec2::new(STRIP * r as f32 + 5.0, 34.0),
+            Vec2::new(STRIP - 10.0, BOARD.y - 62.0),
         );
-        widgets::text(
-            &painter,
-            pin + Vec2::new(0.0, size + 12.0),
-            Align2::CENTER_CENTER,
+        painter.rect_filled(strip, 0.0, widgets::faded(tint(plan.place), 0.22));
+        landmark(&painter, plan.place, Pos2::new(middle, at.y + 250.0));
+        write(
+            Pos2::new(middle, at.y + 48.0),
             14.0,
-            widgets::color(if chosen {
+            palette::PARCHMENT,
+            plan.name.clone(),
+        );
+        let state = if plan.condition == Condition::Quiet {
+            plan.place.name().to_string()
+        } else {
+            format!("{} - {}", plan.place.name(), plan.condition.name())
+        };
+        write(Pos2::new(middle, at.y + 66.0), 14.0, palette::BONE, state);
+        if let Some(event) = profile.events.iter().find(|e| usize::from(e.region) == r) {
+            write(
+                Pos2::new(middle, at.y + 86.0),
+                14.0,
+                [232, 110, 80],
+                format!("{}  {}", event.kind.name(), event.left),
+            );
+        }
+
+        for area in &plan.areas {
+            for (from, before) in plan.areas.iter().enumerate() {
+                if area.from & (1 << from) != 0 {
+                    let walked = profile.cleared & world::bit(r, from) != 0;
+                    line(
+                        &painter,
+                        at + site(r, before),
+                        at + site(r, area),
+                        4.0,
+                        if walked { palette::GOLD } else { INK },
+                    );
+                }
+            }
+        }
+        for (a, area) in plan.areas.iter().enumerate() {
+            let pin = at + site(r, area);
+            let done = profile.cleared & world::bit(r, a) != 0;
+            let offer = campaign.offers.iter().position(|o| o.area == (r, a));
+            let size = if area.ruler { 24.0 } else { 17.0 };
+            let Some(i) = offer else {
+                // Taken, or not yet reached.
+                let fill = if done { palette::BRONZE } else { INK };
+                diamond(&painter, pin, size - 3.0, fill, INK, 2.0);
+                if area.ruler && !done {
+                    stamp(
+                        &painter,
+                        pin,
+                        mark(Objective::Boss),
+                        3.0,
+                        widgets::color(palette::STONE),
+                    );
+                }
+                continue;
+            };
+            let offer = &campaign.offers[i];
+            let hit = Rect::from_center_size(pin + Vec2::Y * 10.0, Vec2::new(100.0, 70.0));
+            let id = ui.id().with(("pin", r, a));
+            let response = ui.interact(hit, id, Sense::click());
+            let hovered = response.hovered();
+            if hovered {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            if response.clicked() {
+                picked = Some(i);
+            }
+            let chosen = campaign.chosen == i;
+            if chosen {
+                let ring = size + 8.0 + pulse * 5.0;
+                diamond(&painter, pin, ring, HIDE, palette::SULFUR, 2.0);
+            }
+            let fill = if area.ruler {
+                [128, 34, 26]
+            } else {
+                tint(plan.place)
+            };
+            let edge = if chosen || hovered {
                 palette::SULFUR
             } else {
                 palette::BONE
-            }),
-            offer.config.objective.name(),
-        );
-        for pip in 0..offer.config.danger {
-            let x = (pip as f32 - (offer.config.danger - 1) as f32 / 2.0) * 9.0;
-            let dot = pin + Vec2::new(x - 3.0, size + 22.0);
-            block(&painter, dot, Vec2::splat(6.0), palette::BLOOD);
+            };
+            diamond(&painter, pin, size, fill, edge, 3.0);
+            let cell = if area.ruler { 3.0 } else { 2.0 };
+            stamp(
+                &painter,
+                pin,
+                mark(offer.config.objective),
+                cell,
+                widgets::color(palette::BONE),
+            );
+            for pip in 0..offer.config.danger {
+                let x = (pip as f32 - (offer.config.danger - 1) as f32 / 2.0) * 9.0;
+                let dot = pin + Vec2::new(x - 3.0, size + 6.0);
+                block(&painter, dot, Vec2::splat(6.0), palette::BLOOD);
+            }
+            if chosen || hovered {
+                write(
+                    pin + Vec2::new(0.0, size + 24.0),
+                    14.0,
+                    palette::SULFUR,
+                    offer.config.title().to_string(),
+                );
+            }
+        }
+        if world::broken(plan, r, profile.cleared) {
+            write(
+                Pos2::new(middle, at.y + 250.0),
+                30.0,
+                palette::GOLD,
+                "BROKEN".to_string(),
+            );
         }
     }
+    write(
+        Pos2::new(face.center().x, at.y + 17.0),
+        14.0,
+        palette::SULFUR,
+        format!(
+            "{}  -  RULERS BROKEN {} OF {TO_ADVANCE}",
+            story::title(profile.front),
+            profile.broken()
+        ),
+    );
+    let force: Vec<&str> = profile.globals.iter().map(|g| g.name()).collect();
+    write(
+        Pos2::new(face.center().x, face.bottom() - 14.0),
+        14.0,
+        palette::BONE,
+        if force.is_empty() {
+            "THE BASTION".to_string()
+        } else {
+            force.join("  *  ")
+        },
+    );
     picked
+}
+
+/// The three ways the war can turn, laid over the board. Returns the one taken.
+fn crossroads(ui: &mut Ui, at: Pos2, choice: &[Global]) -> Option<Global> {
+    let painter = ui.painter().clone();
+    let face = Rect::from_min_size(at, BOARD);
+    painter.rect_filled(face, 0.0, widgets::color([22, 16, 12]));
+    let write = |spot: Pos2, size: f32, colour: Rgb, words: &str| {
+        widgets::text(
+            &painter,
+            spot,
+            Align2::CENTER_CENTER,
+            size,
+            widgets::color(colour),
+            words,
+        );
+    };
+    write(
+        Pos2::new(face.center().x, at.y + 70.0),
+        24.0,
+        palette::PARCHMENT,
+        "THE WAR MOVES ON",
+    );
+    write(
+        Pos2::new(face.center().x, at.y + 104.0),
+        14.0,
+        palette::BONE,
+        "CHOOSE WHAT COMES WITH IT. IT STAYS.",
+    );
+    let mut taken = None;
+    for (i, &global) in choice.iter().enumerate() {
+        let card = Rect::from_min_size(
+            at + Vec2::new(18.0 + i as f32 * 232.0, 150.0),
+            Vec2::new(220.0, 250.0),
+        );
+        let response = ui.interact(card, ui.id().with(("global", i)), Sense::click());
+        if response.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        if response.clicked() {
+            taken = Some(global);
+        }
+        painter.rect_filled(card, 0.0, widgets::color([46, 30, 20]));
+        let (light, dark) = if response.hovered() {
+            (palette::SULFUR, palette::BRONZE)
+        } else {
+            (palette::STONE_LIGHT, palette::BLACK)
+        };
+        widgets::bevel(
+            &painter,
+            card,
+            widgets::color(light),
+            widgets::color(dark),
+            4.0,
+        );
+        let middle = card.center().x;
+        write(
+            Pos2::new(middle, card.top() + 40.0),
+            19.0,
+            palette::SULFUR,
+            global.name(),
+        );
+        for (words, y, colour) in [
+            (global.bane(), 104.0, [214, 92, 70]),
+            (global.boon(), 178.0, [150, 190, 110]),
+        ] {
+            // Two short lines read better than one long one.
+            let split = words
+                .char_indices()
+                .filter(|&(_, c)| c == ' ')
+                .min_by_key(|&(i, _)| i.abs_diff(words.len() / 2))
+                .map_or(words.len(), |(i, _)| i);
+            let (first, second) = words.split_at(split);
+            write(Pos2::new(middle, card.top() + y), 14.0, colour, first);
+            write(
+                Pos2::new(middle, card.top() + y + 20.0),
+                14.0,
+                colour,
+                second.trim_start(),
+            );
+        }
+    }
+    taken
 }
 
 /// Text broken into lines no wider than so many letters. Returns where the next
@@ -423,7 +617,7 @@ fn wrapped(
 }
 
 /// The orders for the mission picked.
-fn sheet(painter: &Painter, at: Pos2, offer: &Offer) {
+fn sheet(painter: &Painter, at: Pos2, offer: &Offer, name: &str, marked: bool) {
     let face = Rect::from_min_size(at, SHEET);
     painter.rect_filled(face, 0.0, widgets::color([34, 28, 24]));
     painter.rect_stroke(
@@ -458,21 +652,37 @@ fn sheet(painter: &Painter, at: Pos2, offer: &Offer) {
             content,
         );
     };
-    text(left, 26.0, palette::BONE, config.region.name());
-    text(
-        left + Vec2::Y * 34.0,
-        18.0,
-        palette::SULFUR,
-        config.objective.name(),
+    text(left, 26.0, palette::BONE, name);
+    let situation = config.situation.map(|i| &SITUATIONS[i]);
+    let title = config.title();
+    text(left + Vec2::Y * 34.0, 18.0, palette::SULFUR, title);
+    // The work in order, or the single job of a ruler's gate.
+    let work = situation.map_or_else(
+        || config.objective.brief().to_string(),
+        |s| {
+            let steps = s.steps.iter().enumerate();
+            let lines: Vec<String> = steps
+                .map(|(i, step)| format!("{}. {}", i + 1, step.label))
+                .collect();
+            lines.join("\n")
+        },
     );
-    let mut next = wrapped(
-        painter,
-        left + Vec2::Y * 80.0,
-        15.0,
-        palette::PARCHMENT,
-        config.objective.brief(),
-        40,
-    );
+    // A ruler's orders are what is known of how it fights.
+    let work = config.ruler.map_or(work, |r| {
+        format!("{}\n{}\n{}", r.trick.hint(), r.ground.hint(), r.turn.hint())
+    });
+    // A ruler's orders are what is known of how it fights.
+    let work = config.ruler.map_or(work, |r| {
+        format!("{}\n{}\n{}", r.trick.hint(), r.ground.hint(), r.turn.hint())
+    });
+    // A ruler's orders are what is known of how it fights.
+    let work = config.ruler.map_or(work, |r| {
+        format!("{}\n{}\n{}", r.trick.hint(), r.ground.hint(), r.turn.hint())
+    });
+    let mut next = left + Vec2::Y * 72.0;
+    for line in work.lines() {
+        next = wrapped(painter, next, 14.0, palette::PARCHMENT, line, 40);
+    }
     widgets::rule(painter, next, width);
 
     next.y += 24.0;
@@ -492,7 +702,7 @@ fn sheet(painter: &Painter, at: Pos2, offer: &Offer) {
         next + Vec2::X * 96.0,
         16.0,
         palette::SULFUR,
-        &format!("{} SCRAP", offer.scrap),
+        &format!("{} IRON", offer.iron),
     );
     next.y += 30.0;
     if let Some(mutator) = config.mutator {
@@ -500,22 +710,43 @@ fn sheet(painter: &Painter, at: Pos2, offer: &Offer) {
         text(next + Vec2::X * 96.0, 16.0, palette::BLOOD, mutator.name());
         next.y += 30.0;
     }
-    if let Some(contract) = config.contract {
-        text(next, 14.0, palette::BRONZE, "BONUS");
+    let mut notes = Vec::new();
+    if let Some(event) = config.event {
+        notes.push(("EVENT", event.prize().to_string()));
+    }
+    if let Some(nemesis) = config.nemesis {
+        let gun = nemesis.gun.frame.spec().name;
+        notes.push(("HUNTER", format!("{} HAS YOUR {gun}", nemesis.name())));
+    }
+    for (head, words) in notes {
+        text(next, 14.0, palette::BRONZE, head);
         next = wrapped(
             painter,
             next + Vec2::X * 96.0,
             14.0,
-            palette::PARCHMENT,
-            contract.brief(),
+            palette::BLOOD,
+            &words,
             30,
-        ) - Vec2::new(96.0, -8.0);
+        ) - Vec2::new(96.0, -6.0);
+    }
+    if !config.sides.is_empty() {
+        text(next, 14.0, palette::BRONZE, "ALSO");
+        for side in &config.sides {
+            next = wrapped(
+                painter,
+                next + Vec2::X * 96.0,
+                14.0,
+                palette::PARCHMENT,
+                side.brief(),
+                30,
+            ) - Vec2::new(96.0, -6.0);
+        }
     }
     widgets::rule(painter, next, width);
 
     next.y += 24.0;
     text(next, 14.0, palette::BRONZE, "WIN IT AND TAKE HOME");
-    let crate_rect = Rect::from_min_size(next + Vec2::new(0.0, 16.0), Vec2::new(width, 96.0));
+    let crate_rect = Rect::from_min_size(next + Vec2::new(0.0, 14.0), Vec2::new(width, 78.0));
     painter.rect_filled(crate_rect, 0.0, widgets::color(palette::BLACK));
     widgets::bevel(
         painter,
@@ -544,7 +775,7 @@ fn sheet(painter: &Painter, at: Pos2, offer: &Offer) {
         }
         None => {
             for i in 0..3 {
-                let spot = middle + Vec2::new(-92.0 + i as f32 * 74.0, -38.0);
+                let spot = middle + Vec2::new(-92.0 + i as f32 * 74.0, -31.0);
                 block(painter, spot, Vec2::new(36.0, 36.0), palette::STONE_DARK);
                 widgets::text(
                     painter,
@@ -570,19 +801,228 @@ fn sheet(painter: &Painter, at: Pos2, offer: &Offer) {
         Pos2::new(left.x, face.bottom() - 22.0),
         14.0,
         palette::GOLD,
-        "MARKED. RIDE THE LIFT TO SET OUT.",
+        if marked {
+            "THE SLIPGATE IS OPEN."
+        } else {
+            "PICK IT ON THE MAP TO OPEN THE GATE."
+        },
     );
+}
+
+/// The curses that can be taken into the next area. Returns whether one changed.
+fn wagers(ui: &mut Ui, at: Pos2, campaign: &mut Campaign) -> bool {
+    let painter = ui.painter().clone();
+    widgets::text(
+        &painter,
+        at + Vec2::Y * 13.0,
+        Align2::LEFT_CENTER,
+        14.0,
+        widgets::color(palette::BRONZE),
+        "WAGER FOR BETTER SPOILS",
+    );
+    let mut changed = false;
+    for (i, wager) in Wager::ALL.into_iter().enumerate() {
+        let rect = Rect::from_min_size(
+            at + Vec2::new(220.0 + i as f32 * 168.0, 0.0),
+            Vec2::new(158.0, 26.0),
+        );
+        let response = ui.interact(rect, ui.id().with(("wager", i)), Sense::click());
+        if response.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        if response.clicked() {
+            campaign.profile.toggle(wager);
+            campaign.refresh();
+            changed = true;
+        }
+        let on = campaign.profile.wagers.contains(&wager);
+        let fill = if on { [120, 34, 26] } else { [46, 30, 20] };
+        painter.rect_filled(rect, 0.0, widgets::color(fill));
+        let edge = if on || response.hovered() {
+            palette::SULFUR
+        } else {
+            palette::STONE_DARK
+        };
+        widgets::bevel(
+            &painter,
+            rect,
+            widgets::color(edge),
+            widgets::color(palette::BLACK),
+            2.0,
+        );
+        widgets::text(
+            &painter,
+            rect.center(),
+            Align2::CENTER_CENTER,
+            14.0,
+            widgets::color(palette::BONE),
+            wager.name(),
+        );
+    }
+    changed
+}
+
+/// The way to the last fight of the story. Returns whether it was picked.
+fn heart(ui: &mut Ui, at: Pos2, campaign: &mut Campaign) -> bool {
+    let rect = Rect::from_min_size(at, Vec2::new(260.0, 36.0));
+    let response = ui.interact(rect, ui.id().with("heart"), Sense::click());
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    let painter = ui.painter();
+    let on = campaign.marked && campaign.heart;
+    let fill = if on { [150, 40, 30] } else { [96, 26, 22] };
+    painter.rect_filled(rect, 0.0, widgets::color(fill));
+    widgets::text(
+        painter,
+        rect.center(),
+        Align2::CENTER_CENTER,
+        19.0,
+        widgets::color(palette::SULFUR),
+        "INTO THE HEART",
+    );
+    if response.clicked() {
+        campaign.heart = true;
+        campaign.daily = false;
+        campaign.marked = true;
+    }
+    response.clicked()
+}
+
+/// The ways the story can end, laid over the board. Returns the one taken.
+fn endings(ui: &mut Ui, at: Pos2) -> Option<Ending> {
+    let painter = ui.painter().clone();
+    let face = Rect::from_min_size(at, BOARD);
+    painter.rect_filled(face, 0.0, widgets::color([22, 16, 12]));
+    let write = |spot: Pos2, size: f32, colour: Rgb, words: &str| {
+        widgets::text(
+            &painter,
+            spot,
+            Align2::CENTER_CENTER,
+            size,
+            widgets::color(colour),
+            words,
+        );
+    };
+    write(
+        Pos2::new(face.center().x, at.y + 90.0),
+        24.0,
+        palette::PARCHMENT,
+        "THE HEART IS STILL. WHAT NOW?",
+    );
+    let mut taken = None;
+    for (i, ending) in Ending::ALL.into_iter().enumerate() {
+        let card = Rect::from_min_size(
+            at + Vec2::new(18.0 + i as f32 * 232.0, 160.0),
+            Vec2::new(220.0, 180.0),
+        );
+        let response = ui.interact(card, ui.id().with(("ending", i)), Sense::click());
+        if response.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        if response.clicked() {
+            taken = Some(ending);
+        }
+        painter.rect_filled(card, 0.0, widgets::color([46, 30, 20]));
+        let middle = card.center().x;
+        write(
+            Pos2::new(middle, card.top() + 50.0),
+            19.0,
+            palette::SULFUR,
+            ending.name(),
+        );
+        write(
+            Pos2::new(middle, card.top() + 120.0),
+            14.0,
+            palette::BONE,
+            ending.rule().name(),
+        );
+    }
+    taken
+}
+
+/// The button for the day's own area. Returns whether it was picked.
+fn daily_war(ui: &mut Ui, at: Pos2, campaign: &mut Campaign) -> bool {
+    let day = crate::campaign::today();
+    let rect = Rect::from_min_size(at, Vec2::new(210.0, 26.0));
+    let response = ui.interact(rect, ui.id().with("daily"), Sense::click());
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    let painter = ui.painter();
+    let on = campaign.marked && campaign.daily;
+    let fill = if on { [120, 34, 26] } else { [46, 30, 20] };
+    painter.rect_filled(rect, 0.0, widgets::color(fill));
+    let text = match campaign.profile.daily_best.filter(|b| b.0 == day) {
+        Some((_, best)) => format!("DAILY WAR  {}:{:02}", best / 60, best % 60),
+        None => "DAILY WAR".to_string(),
+    };
+    widgets::text(
+        painter,
+        rect.center(),
+        Align2::CENTER_CENTER,
+        14.0,
+        widgets::color(palette::SULFUR),
+        &text,
+    );
+    if response.clicked() {
+        campaign.daily = true;
+        campaign.heart = false;
+        campaign.marked = true;
+    }
+    response.clicked()
 }
 
 /// The whole table, from the corner the panel's contents start at.
 pub(super) fn table(ui: &mut Ui, at: Pos2, campaign: &mut Campaign, sounds: &mut UiSounds) {
+    let choice = campaign.profile.choice();
+    // Picking a mission, even the one already shown, opens the gate to it.
     if let Some(picked) = board(ui, at, campaign)
-        && campaign.chosen != picked
+        && choice.is_none()
+        && !(campaign.marked && campaign.chosen == picked)
     {
         campaign.chosen = picked;
+        campaign.marked = true;
+        campaign.daily = false;
+        campaign.heart = false;
+        sounds.0.push(Sfx::Click);
+    }
+    if wagers(ui, at + Vec2::Y * (BOARD.y + 18.0), campaign) {
+        sounds.0.push(Sfx::Click);
+    }
+    if daily_war(ui, at + Vec2::new(912.0, BOARD.y + 18.0), campaign) {
+        sounds.0.push(Sfx::Click);
+    }
+    if campaign.profile.heart_open() && heart(ui, at + Vec2::new(430.0, -58.0), campaign) {
+        sounds.0.push(Sfx::Click);
+    }
+    if campaign.profile.heart
+        && campaign.profile.ending.is_none()
+        && let Some(ending) = endings(ui, at)
+        && campaign.profile.conclude(ending)
+    {
+        campaign.marked = false;
+        campaign.chosen = 0;
+        campaign.refresh();
+        sounds.0.push(Sfx::Click);
+    }
+    if let Some(choice) = choice
+        && let Some(global) = crossroads(ui, at, &choice)
+        && campaign.profile.advance(global)
+    {
+        campaign.marked = false;
+        campaign.chosen = 0;
+        campaign.refresh();
         sounds.0.push(Sfx::Click);
     }
     if let Some(offer) = campaign.offers.get(campaign.chosen) {
-        sheet(ui.painter(), at + Vec2::X * (BOARD.x + 34.0), offer);
+        let name = campaign.profile.regions()[offer.area.0].name.clone();
+        sheet(
+            ui.painter(),
+            at + Vec2::X * (BOARD.x + 34.0),
+            offer,
+            &name,
+            campaign.marked,
+        );
     }
 }

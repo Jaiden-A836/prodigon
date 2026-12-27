@@ -14,7 +14,8 @@ After any of these, run `cargo test`, then look with `--capture` or listen with
 
 ## Weapon type or part
 
-1. A row in `frames!`, `parts!` or `twists!` in `prodigon-sim/src/weapons/gun.rs`.
+1. A row in `frames!`, `parts!` or `twists!` in `prodigon-sim/src/weapons/gun.rs`
+   (sights and stocks: `fittings!` in `weapons/items.rs`).
 2. Behavior, if new, in `weapons/fire.rs`, `resolve.rs` or `shots.rs`.
 3. Model in `render/guns/`, sound in `audio/synth.rs`.
 

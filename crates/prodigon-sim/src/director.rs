@@ -220,6 +220,21 @@ pub fn composition(sector: u32) -> Vec<Spawn> {
     out
 }
 
+/// Bends a newly made monster to the world's rule.
+pub fn prepare(enemy: &mut Enemy, mutator: Option<Mutator>) {
+    // Weaker bodies for a swarm, and for a brittle world.
+    let tough = match mutator {
+        Some(Mutator::Swarm) if enemy.role == Role::Fodder => 0.5,
+        Some(Mutator::Brittle) => 0.67,
+        _ => 1.0,
+    };
+    enemy.health *= tough;
+    enemy.max_health *= tough;
+    if mutator == Some(Mutator::Silence) {
+        enemy.delay = 0.1;
+    }
+}
+
 /// Spawns waves, opens gates, vents gas and declares the sector cleared.
 pub fn run(
     mut commands: Commands,
@@ -231,7 +246,10 @@ pub fn run(
     mut events: MessageWriter<SimEvent>,
 ) {
     let director = &mut *director;
-    let living = enemies.iter().filter(|e| !e.dead).count();
+    let living = enemies
+        .iter()
+        .filter(|e| !e.dead && e.nap.is_none())
+        .count();
     director.spawn_timer -= DT;
     let next_open = director
         .queue
@@ -269,17 +287,7 @@ pub fn run(
         // Staggered starts keep a pack from moving in lockstep.
         let delay = 0.6 + rng.0.f32() * 0.5;
         let mut enemy = Enemy::new(spawn.species, spawn.gate, pos, delay).elite(spawn.traits);
-        // Weaker bodies for a swarm, and for a brittle world.
-        let tough = match director.mutator {
-            Some(Mutator::Swarm) if role == Role::Fodder => 0.5,
-            Some(Mutator::Brittle) => 0.67,
-            _ => 1.0,
-        };
-        enemy.health *= tough;
-        enemy.max_health *= tough;
-        if director.mutator == Some(Mutator::Silence) {
-            enemy.delay = 0.1;
-        }
+        prepare(&mut enemy, director.mutator);
         let entity = commands.spawn((enemy, Body::new(spawn.species, pos))).id();
         events.write(SimEvent::EnemySpawned {
             entity,

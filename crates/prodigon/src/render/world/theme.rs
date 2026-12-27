@@ -59,12 +59,48 @@ const UNDERCROFT: Theme = Theme {
     cold: Vec3::new(0.62, 0.45, 0.66),
 };
 
+/// Pale dressed stone in gold candlelight.
+const CATHEDRAL: Theme = Theme {
+    floor: Tex::Ashlar,
+    wall: Tex::Stone,
+    pillar: Tex::Stone,
+    platform: Tex::Ashlar,
+    liquid: Tex::Murk,
+    warm: Vec3::new(1.15, 0.9, 0.5),
+    cold: Vec3::new(0.62, 0.55, 0.85),
+};
+
+/// Burnt ground and rusted iron under a red sky.
+const ASH_FIELDS: Theme = Theme {
+    floor: Tex::Ash,
+    wall: Tex::Rust,
+    pillar: Tex::Rust,
+    platform: Tex::Plate,
+    liquid: Tex::Slag,
+    warm: Vec3::new(1.1, 0.62, 0.4),
+    cold: Vec3::new(0.6, 0.55, 0.55),
+};
+
+/// Cracked white tile under sickly lamps.
+const HOSPITAL: Theme = Theme {
+    floor: Tex::Tile,
+    wall: Tex::Tile,
+    pillar: Tex::Plate,
+    platform: Tex::Plate,
+    liquid: Tex::Murk,
+    warm: Vec3::new(0.88, 0.98, 0.8),
+    cold: Vec3::new(0.55, 0.75, 0.7),
+};
+
 /// The theme of a level by its name; anything unnamed is the foundry.
 pub fn of(name: &str) -> &'static Theme {
     match Region::ALL.into_iter().find(|r| r.name() == name) {
         Some(Region::Pumpworks) => &PUMPWORKS,
         Some(Region::ColdStore) => &COLD_STORE,
         Some(Region::Undercroft) => &UNDERCROFT,
+        Some(Region::Cathedral) => &CATHEDRAL,
+        Some(Region::AshFields) => &ASH_FIELDS,
+        Some(Region::Hospital) => &HOSPITAL,
         _ => &FOUNDRY,
     }
 }
@@ -76,6 +112,7 @@ impl Theme {
             BlockKind::Pillar => self.pillar,
             BlockKind::Crate => Tex::Crate,
             BlockKind::Platform => self.platform,
+            BlockKind::Deck | BlockKind::Unseen => Tex::Rust,
         }
     }
 }

@@ -1,9 +1,12 @@
 //! The one state machine every enemy runs. Species only differ in data.
 
 pub mod attacks;
+pub mod limbs;
 pub mod species;
+pub mod support;
 pub mod traits;
 
+use crate::gear::{Curse, Relic};
 use std::f32::consts::{PI, TAU};
 
 use bevy::ecs::message::MessageCursor;
@@ -11,8 +14,10 @@ use bevy::prelude::*;
 
 pub use attacks::{Attack, AttackSpec};
 pub use species::{Movement, Role, Species, SpeciesSpec};
+pub use support::{Aura, Rider, Strain};
 pub use traits::{Trait, Traits};
 
+use crate::world::Rules;
 use crate::{
     SimRng, SimTime, Stats,
     arena::Arena,
@@ -22,7 +27,7 @@ use crate::{
     nav::NavField,
     physics::{body_aabb, depenetrate, move_body},
     player::Player,
-    tuning::{DT, player as pt},
+    tuning::{DT, POLL_EVERY, player as pt},
     weapons::shots::Shot as Flying,
 };
 
@@ -107,6 +112,99 @@ pub fn gib_corpses(
     });
 }
 
+/// What a monster is doing before it knows the player is there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Nap {
+    /// Slow to notice anything.
+    Asleep,
+    Idle,
+    /// Paces round its post.
+    Patrol,
+    /// Called for, and on its way after this many seconds.
+    Due(f32),
+}
+
+impl Nap {
+    /// How far it sees, and how far off it hears a shot.
+    fn senses(self) -> (f32, f32) {
+        match self {
+            Self::Asleep => (9.0, 14.0),
+            Self::Idle | Self::Patrol => (22.0, 28.0),
+            Self::Due(_) => (3.0, 0.0),
+        }
+    }
+}
+
+/// How far a waking monster's cry carries, and how long a neighbour takes.
+const CRY_RANGE: f32 = 7.0;
+const CRY_DELAY: f32 = 0.35;
+/// How long a monster may be stranded before it is put back where it started.
+const STRANDED: f32 = 8.0;
+/// How long a monster stays angry at whoever hit it.
+pub const GRUDGE: f32 = 6.0;
+
+/// Wakes monsters that see, hear or feel something.
+pub fn stir(
+    time: Res<SimTime>,
+    arena: Res<Arena>,
+    player: Res<Player>,
+    mut director: ResMut<Director>,
+    mut enemies: Query<(&mut Enemy, &mut Body)>,
+    mut heard: Local<u32>,
+) {
+    let shots = player.arsenal.shots;
+    let quiet = player.arsenal.gun().frame == crate::weapons::Frame::Arbalest;
+    let noise = shots > *heard && !quiet;
+    *heard = shots;
+    let mut cries = Vec::new();
+    for (mut enemy, body) in &mut enemies {
+        let Some(nap) = enemy.nap else {
+            continue;
+        };
+        if enemy.dead {
+            continue;
+        }
+        let (sight, hearing) = nap.senses();
+        let distance = (player.pos - body.pos).xz().length();
+        let level = (player.pos.y - body.pos.y).abs() < 8.0;
+        let seen = time.is_poll()
+            && player.alive()
+            && !player.holds(Relic::Veil)
+            && level
+            && distance < sight
+            && arena.line_of_sight(body.center(), player.eye());
+        let due = match nap {
+            Nap::Due(left) => {
+                enemy.nap = Some(Nap::Due(left - DT));
+                left <= DT
+            }
+            _ => false,
+        };
+        if due || seen || enemy.health < enemy.max_health || (noise && distance < hearing) {
+            enemy.nap = None;
+            enemy.roused = true;
+            enemy.delay = 0.5;
+            director.release(enemy.gate, []);
+            // A called one says nothing; the rest rouse their neighbours.
+            if !due {
+                cries.push(body.center());
+            }
+        }
+    }
+    if cries.is_empty() {
+        return;
+    }
+    for (mut enemy, body) in &mut enemies {
+        if matches!(enemy.nap, Some(Nap::Asleep | Nap::Idle | Nap::Patrol))
+            && cries.iter().any(|&cry| {
+                cry.distance(body.center()) < CRY_RANGE && arena.line_of_sight(cry, body.center())
+            })
+        {
+            enemy.nap = Some(Nap::Due(CRY_DELAY));
+        }
+    }
+}
+
 /// Where an enemy is and how much room it takes.
 #[derive(Component, Clone, Debug)]
 pub struct Body {
@@ -175,12 +273,55 @@ pub struct Enemy {
     pub weak: f32,
     /// Spikes stuck in it.
     pub spikes: u32,
+    /// Holes punched in it, waiting to be cashed.
+    pub holes: u32,
+    /// Seconds it stays marked for a forking beam.
+    pub marked: f32,
     /// Velocity from hits and blasts, decaying.
     pub knock: Vec3,
     /// Damage taken since the last flinch.
     pub wounded: f32,
     /// Still waiting on the ceiling.
     pub perched: bool,
+    /// Unaware of the player until something stirs it.
+    pub nap: Option<Nap>,
+    /// It was woken, so it comes looking however far off the player is.
+    pub roused: bool,
+    /// Seconds it has had neither sight of the player nor a way there.
+    pub lost: f32,
+    /// Another monster it has turned on, and for how much longer.
+    pub grudge: Option<(Entity, f32)>,
+    /// What has been shot off it.
+    pub limbs: limbs::Limbs,
+    /// Which variety of its kind it is.
+    pub strain: Option<Strain>,
+    /// Ice or plate still to be broken.
+    pub shell: f32,
+    /// The parasite on its back.
+    pub rider: Option<Rider>,
+    /// It has already got up once.
+    pub risen: bool,
+    /// Seconds still behind another's shield, and still driven on.
+    pub shielded: f32,
+    pub haste: f32,
+    /// A parasite making for a host.
+    pub crawling: bool,
+    /// How fast the war has made it.
+    pub drive: f32,
+    /// A ruler's four attacks, taken in turn.
+    pub deck: Option<[Attack; 4]>,
+    /// The share of a hit that gets through while a ruler's trick holds.
+    pub guard: f32,
+    /// Only its back is soft.
+    pub rear: bool,
+    /// It has taken to the air.
+    pub aloft: bool,
+    /// The one that took the player's gun.
+    pub nemesis: bool,
+    /// Stands guard for a ruler.
+    pub keeper: bool,
+    /// It barely pauses between attacks.
+    pub hurry: bool,
 }
 
 impl Enemy {
@@ -212,9 +353,31 @@ impl Enemy {
             slow: 0.0,
             weak: 0.0,
             spikes: 0,
+            holes: 0,
+            marked: 0.0,
             knock: Vec3::ZERO,
             wounded: 0.0,
             perched: spec.movement == Movement::Perch,
+            nap: None,
+            roused: false,
+            lost: 0.0,
+            grudge: None,
+            limbs: limbs::Limbs::default(),
+            strain: None,
+            shell: 0.0,
+            rider: None,
+            risen: false,
+            shielded: 0.0,
+            haste: 0.0,
+            crawling: false,
+            drive: 1.0,
+            deck: None,
+            guard: 1.0,
+            rear: false,
+            aloft: false,
+            keeper: false,
+            nemesis: false,
+            hurry: false,
         }
     }
 
@@ -228,6 +391,36 @@ impl Enemy {
         self
     }
 
+    /// Makes it one of a strain, with the shell that goes with it.
+    pub fn strained(mut self, strain: Option<Strain>) -> Self {
+        self.strain = strain;
+        self.shell = self.max_health * strain.map_or(0.0, Strain::shell);
+        self
+    }
+
+    /// A parasite takes hold.
+    pub fn ridden(&mut self, rider: Rider, body: &mut Body) {
+        self.rider = Some(rider);
+        match rider {
+            Rider::Swellworm => {
+                self.max_health *= 1.6;
+                self.health *= 1.6;
+                body.radius *= 1.2;
+                body.height *= 1.2;
+            }
+            Rider::Splitlouse => {
+                self.max_health *= 0.5;
+                self.health = self.health.min(self.max_health);
+            }
+            Rider::Skullcap | Rider::Spinegraft => {}
+        }
+    }
+
+    /// Whether it is past half dead and wild with it.
+    pub fn frenzied(&self) -> bool {
+        self.strain == Some(Strain::Frenzied) && self.health < self.max_health * 0.5
+    }
+
     /// Switches to a phase and restarts its clock.
     pub fn enter(&mut self, state: AiState) {
         self.state = state;
@@ -238,6 +431,16 @@ impl Enemy {
         if state == AiState::Execution {
             self.spent = 0;
         }
+    }
+
+    /// Hurt by another monster, which it then goes for. Never a killing blow:
+    /// only the player finishes anything off.
+    pub fn maul(&mut self, by: Entity, amount: f32) {
+        if self.dead {
+            return;
+        }
+        self.health = (self.health - amount).max(1.0);
+        self.grudge = Some((by, GRUDGE));
     }
 
     /// A bash or shove. Anchors cannot be interrupted; Duelists and Supports
@@ -299,10 +502,41 @@ impl Enemy {
         }
     }
 
+    /// What is left to do once the arm an attack needs has been shot off.
+    fn with_what_is_left(&self, attack: Attack) -> Attack {
+        use Attack as A;
+        if limbs::Build::of(self.species) != limbs::Build::Upright {
+            return attack;
+        }
+        // The right arm shoots and the left one strikes.
+        let gun = !self.limbs.lost(limbs::Part::ArmR);
+        let blade = !self.limbs.lost(limbs::Part::ArmL);
+        let trooper = self.species == Species::Warden;
+        match attack {
+            A::Bolt | A::Snipe | A::Hook if !gun && trooper && blade => A::Lunge,
+            A::Lunge if !blade && trooper && gun => A::Bolt,
+            A::Bolt | A::Snipe | A::Hook if !gun => A::Charge,
+            A::Lunge | A::Slam if !blade => A::Charge,
+            A::Shockwave | A::Barrage if !gun && !blade => A::Charge,
+            other => other,
+        }
+    }
+
     /// Picks the attack that suits the species at this distance.
     fn choose_attack(&self, distance: f32, corpses: bool) -> Attack {
         use Attack as A;
         let turn = self.attacks_made;
+        if self.rider == Some(Rider::Spinegraft) && turn % 2 == 1 {
+            return A::Bolt;
+        }
+        if let Some(deck) = self.deck {
+            let at = turn as usize % deck.len();
+            // The next card that reaches, or failing that the next card.
+            return (0..deck.len())
+                .map(|i| deck[(at + i) % deck.len()])
+                .find(|a| distance <= a.spec().commit_range)
+                .unwrap_or(deck[at]);
+        }
         match self.species {
             Species::Gnasher | Species::Skitter | Species::Creeper => A::Bite,
             Species::Retcher => A::Spit,
@@ -331,6 +565,14 @@ impl Enemy {
             Species::MotherStitch => [A::Volley, A::Hatch, A::Barrage][turn as usize % 3],
             Species::Bellkeeper => {
                 [A::Shockwave, A::Snipe, A::Volley, A::Shockwave, A::Barrage][turn as usize % 5]
+            }
+            other => {
+                let [far, near] = other.spec().moves;
+                if distance < near.spec().commit_range {
+                    near
+                } else {
+                    far
+                }
             }
         }
     }
@@ -362,7 +604,16 @@ fn soak(enemy: &Enemy, body: &Body, hit: &Hit) -> f32 {
     if enemy.traits.has(Trait::Warded) {
         return 0.0;
     }
-    let mut amount = hit.amount;
+    let mut amount = hit.amount * enemy.guard;
+    if enemy.rear && !hit.explosive {
+        let forward = Quat::from_rotation_y(body.yaw) * Vec3::NEG_Z;
+        if forward.dot(hit.dir.with_y(0.0).normalize_or_zero()) < -0.3 {
+            amount *= 0.4;
+        }
+    }
+    if enemy.shielded > 0.0 {
+        amount *= 0.5;
+    }
     if enemy.weak > 0.0 {
         amount *= 1.25;
     }
@@ -400,6 +651,21 @@ pub fn damage(
     if hit.explosive {
         enemy.traits = enemy.traits.without(Trait::Warded);
     }
+    // Ice shatters under anything heavy; plate only wears down.
+    let mut amount = amount;
+    if enemy.shell > 0.0 && amount > 0.0 {
+        let rimed = enemy.strain == Some(Strain::Rimed);
+        if rimed && (hit.explosive || amount >= 40.0) {
+            enemy.shell = 0.0;
+            events.write(SimEvent::Reaction {
+                pos: hit.at,
+                name: "SHATTER",
+            });
+        } else {
+            enemy.shell = (enemy.shell - amount).max(0.0);
+            amount *= 0.3;
+        }
+    }
     enemy.health -= amount;
     enemy.react(&hit, amount);
     events.write(SimEvent::EnemyHit {
@@ -409,7 +675,30 @@ pub fn damage(
         dir: hit.dir,
         damage: amount,
     });
+    // Blasts rip at whatever they reach twice as hard.
+    let tearing = amount * if hit.explosive { 2.0 } else { 1.0 };
+    if let Some(part) = limbs::struck(enemy.species, body, hit.at)
+        && tearing > 0.0
+        && enemy.limbs.wear(part, tearing, enemy.max_health)
+    {
+        events.write(SimEvent::PartLost {
+            entity,
+            species: enemy.species,
+            part,
+            pos: hit.at,
+            dir: hit.dir,
+        });
+        if part == limbs::Part::Head {
+            enemy.health = enemy.health.min(0.0);
+        }
+    }
     if enemy.health > 0.0 {
+        return;
+    }
+    // A skullcap stands its host up once more.
+    if enemy.rider == Some(Rider::Skullcap) && !enemy.risen {
+        enemy.risen = true;
+        enemy.health = enemy.max_health * 0.4;
         return;
     }
     enemy.dead = true;
@@ -426,11 +715,18 @@ pub fn damage(
     });
     leave_behind(commands, enemy, body, gib);
     let bonus = if enemy.traits.is_elite() { 2.0 } else { 1.0 };
-    let amount = player.vitals.heal(spec.heal * bonus);
+    let mend = Rules::factor(player.rules.mend);
+    let mend = if player.curse() == Some(Curse::Glutton) {
+        0.0
+    } else {
+        mend
+    };
+    let amount = player.vitals.heal(spec.heal * bonus * mend);
     events.write(SimEvent::Healed {
         amount,
         burst: enemy.role != Role::Fodder,
     });
+    player.rush = crate::tuning::player::RUSH_TIME * Rules::factor(player.rules.rush);
     stats.kills += 1;
 }
 
@@ -445,7 +741,9 @@ fn leave_behind(commands: &mut Commands, enemy: &Enemy, body: &Body, gib: bool) 
         raisable: species.role() != Role::Anchor && species != Species::Skitter,
         age: 0.0,
     });
-    let bursts = species == Species::Bloater;
+    let bursts = matches!(species, Species::Bloater | Species::Gasbag);
+    let (strain, risen) = (enemy.strain, enemy.risen);
+    let linked = species.spec().aura == Aura::Link;
     commands.queue(move |world: &mut World| {
         if let Some(corpse) = corpse
             && let Some(mut corpses) = world.get_resource_mut::<Corpses>()
@@ -472,6 +770,33 @@ fn leave_behind(commands: &mut Commands, enemy: &Enemy, body: &Body, gib: bool) 
                 kind: HazardKind::Sulfur,
             });
         }
+        let foul = match strain {
+            Some(Strain::Rotten) => Some((2.6, 5.0)),
+            Some(Strain::Scorched) => Some((1.6, 3.0)),
+            _ => None,
+        };
+        if let Some((radius, life)) = foul {
+            world.spawn(Hazard {
+                pos,
+                radius,
+                arming: 0.5,
+                life,
+                dps: 10.0,
+                kind: HazardKind::Sulfur,
+            });
+        }
+        // The rider crawls off the body to find another.
+        if risen {
+            summon(world, Species::Skullcap, gate, pos);
+        }
+        if linked {
+            let mut others = world.query::<(&mut Enemy, &Body)>();
+            for (mut other, body) in others.iter_mut(world) {
+                if body.pos.distance(pos) < Aura::Link.reach() {
+                    other.flinch = other.flinch.max(1.5);
+                }
+            }
+        }
         if traits.has(Trait::Splitting) {
             for x in [-0.7, 0.7] {
                 summon(world, Species::Skitter, gate, pos + Vec3::X * x);
@@ -481,7 +806,7 @@ fn leave_behind(commands: &mut Commands, enemy: &Enemy, body: &Body, gib: bool) 
 }
 
 /// Puts a new enemy into a running fight.
-pub fn summon(world: &mut World, species: Species, gate: usize, pos: Vec3) {
+pub fn summon(world: &mut World, species: Species, gate: usize, pos: Vec3) -> Entity {
     let entity = world
         .spawn((Enemy::new(species, gate, pos, 0.4), Body::new(species, pos)))
         .id();
@@ -490,6 +815,7 @@ pub fn summon(world: &mut World, species: Species, gate: usize, pos: Vec3) {
         species,
         pos,
     });
+    entity
 }
 
 /// Preferred distance band of a strafing Duelist.
@@ -533,22 +859,61 @@ pub fn think(
         .map(|(_, _, b)| b.pos)
         .collect();
 
+    // Where everyone stands, for those who have turned on each other.
+    let standing: Vec<(Entity, Vec3, f32)> = enemies
+        .iter()
+        .filter(|(_, e, _)| !e.dead)
+        .map(|(entity, _, b)| (entity, b.pos, b.height))
+        .collect();
+    let mut mauled = Vec::new();
+
     for (entity, mut enemy, mut body) in &mut enemies {
+        if enemy.species == Species::Keystone {
+            continue;
+        }
         if enemy.dead {
             continue;
         }
+        enemy.shielded = (enemy.shielded - DT).max(0.0);
+        enemy.haste = (enemy.haste - DT).max(0.0);
+        // A parasite on its way to a host is moved elsewhere.
+        if enemy.crawling {
+            continue;
+        }
         let spec = enemy.species.spec();
-        let to_player = (player.pos - body.pos) * Vec3::new(1.0, 0.0, 1.0);
+        if let Some(nap) = enemy.nap {
+            pace(&arena, &time, entity, &enemy, &mut body, nap);
+            continue;
+        }
+        enemy.grudge = enemy.grudge.and_then(|(foe, left)| {
+            let alive = standing.iter().any(|&(e, ..)| e == foe);
+            (alive && left > DT).then_some((foe, left - DT))
+        });
+        let foe = enemy
+            .grudge
+            .and_then(|(foe, _)| standing.iter().find(|&&(e, ..)| e == foe).copied());
+        // What it is after: the player, unless something else has its blood up.
+        let (goal, goal_middle) = match foe {
+            Some((_, pos, height)) => (pos, pos + Vec3::Y * (height * 0.5)),
+            None => (player.pos, player.center()),
+        };
+        let to_player = (goal - body.pos) * Vec3::new(1.0, 0.0, 1.0);
         let distance = to_player.length();
         let toward = to_player.normalize_or_zero();
         body.previous_pos = body.pos;
         let mut wish = Vec3::ZERO;
-        let mut speed = spec.speed;
+        let mut speed = spec.speed * enemy.limbs.pace() * enemy.drive;
         if enemy.slow > 0.0 {
             speed *= 0.5;
         }
         if enemy.traits.has(Trait::Swift) {
             speed *= 1.35;
+        }
+        if enemy.haste > 0.0 {
+            speed *= 1.35;
+        }
+        if enemy.frenzied() {
+            speed *= 1.5;
         }
         if enemy.role == Role::Fodder && leaders.iter().any(|l| l.distance(body.pos) < PACK_RANGE) {
             speed *= 1.25;
@@ -576,6 +941,25 @@ pub fn think(
             enemy.timer += DT;
         }
 
+        // Fallen somewhere it cannot climb out of, and out of sight: it goes
+        // back to where it stood, so that a room can always be cleared.
+        if poll && enemy.roused && spec.movement == Movement::Walk {
+            let stranded = nav.direction(body.pos).is_none()
+                && distance > 3.0
+                && !arena.line_of_sight(body.center(), player.eye());
+            enemy.lost = if stranded {
+                enemy.lost + POLL_EVERY as f32 * DT
+            } else {
+                0.0
+            };
+            if enemy.lost > STRANDED {
+                enemy.lost = 0.0;
+                body.pos = enemy.post;
+                body.previous_pos = body.pos;
+                body.velocity = Vec3::ZERO;
+            }
+        }
+
         // Sliding into Fodder breaks its attack.
         if enemy.role == Role::Fodder
             && player.slide > 0.0
@@ -589,7 +973,8 @@ pub fn think(
             _ if stunned => {}
             AiState::Idle => {
                 enemy.delay = (enemy.delay - DT).max(0.0);
-                let engaged = director.gate_open(enemy.gate) && distance < spec.detect;
+                let engaged = foe.is_some()
+                    || director.gate_open(enemy.gate) && (enemy.roused || distance < spec.detect);
                 match enemy.role {
                     Role::Duelist | Role::Support if engaged => {
                         // Orbit, correcting toward the preferred band.
@@ -629,22 +1014,38 @@ pub fn think(
                     }
                     _ => {}
                 }
+                // With nothing in sight, a roused one goes to find it.
+                if enemy.roused
+                    && engaged
+                    && spec.movement == Movement::Walk
+                    && enemy.role != Role::Support
+                    && !arena.line_of_sight(body.center(), goal_middle)
+                {
+                    wish = nav.direction(body.pos).unwrap_or(wish);
+                }
                 if poll
                     && engaged
+                    // Those who help the others only strike what comes close.
+                    && (spec.aura == Aura::None || distance < 5.0)
                     && player.alive()
+                    && !player.holds(Relic::Veil)
                     && enemy.delay <= 0.0
-                    && (!spec.needs_sight || arena.line_of_sight(body.center(), player.eye()))
+                    && (!spec.needs_sight || arena.line_of_sight(body.center(), goal_middle))
                 {
-                    enemy.attack = enemy
-                        .choose_attack(distance, corpse_near(&arena, &corpses, body.pos).is_some());
+                    enemy.attack = enemy.with_what_is_left(enemy.choose_attack(
+                        distance,
+                        corpse_near(&arena, &corpses, body.pos).is_some(),
+                    ));
                     enemy.enter(AiState::Approach);
                 }
             }
             AiState::Approach => {
                 // Until the wind-up starts, the attack follows the distance.
                 if poll && enemy.windup <= 0.0 {
-                    enemy.attack = enemy
-                        .choose_attack(distance, corpse_near(&arena, &corpses, body.pos).is_some());
+                    enemy.attack = enemy.with_what_is_left(enemy.choose_attack(
+                        distance,
+                        corpse_near(&arena, &corpses, body.pos).is_some(),
+                    ));
                 }
                 let attack = enemy.attack.spec();
                 if !director.gate_open(enemy.gate) {
@@ -669,14 +1070,14 @@ pub fn think(
                     let locked =
                         enemy.attack == Attack::Snipe && enemy.windup > attack.windup - 0.3;
                     if enemy.attack == Attack::Snipe && !locked {
-                        enemy.aim = (player.center() - body.center()).normalize_or(Vec3::Z);
+                        enemy.aim = (goal_middle - body.center()).normalize_or(Vec3::Z);
                     }
                     if enemy.windup >= attack.windup {
                         let origin = body.center();
                         if enemy.attack != Attack::Snipe {
-                            enemy.aim = (player.center() - origin).normalize_or(Vec3::Z);
+                            enemy.aim = (goal_middle - origin).normalize_or(Vec3::Z);
                         }
-                        enemy.aim_point = player.pos;
+                        enemy.aim_point = goal;
                         enemy.attacks_made += 1;
                         enemy.enter(AiState::Execution);
                         // Fodder pounces.
@@ -693,15 +1094,14 @@ pub fn think(
                 } else {
                     // A straight run needs room for the whole body, or it
                     // snags on corners and crates the eye sees past.
-                    wish = if room_to_run(&arena, &body, player.pos) {
+                    wish = if room_to_run(&arena, &body, goal) {
                         toward
                     } else {
                         // With no way round, wait rather than grind into a wall.
-                        nav.direction(body.pos).unwrap_or(if distance < 6.0 {
-                            toward
-                        } else {
-                            Vec3::ZERO
-                        })
+                        // The routes lead to the player alone.
+                        nav.direction(body.pos)
+                            .filter(|_| foe.is_none())
+                            .unwrap_or(if distance < 6.0 { toward } else { Vec3::ZERO })
                     };
                 }
             }
@@ -722,6 +1122,17 @@ pub fn think(
                     &mut wish,
                     &mut speed,
                 );
+                // A rush or a bite lands on a monster it was meant for.
+                if matches!(
+                    enemy.attack,
+                    Attack::Bite | Attack::Lunge | Attack::Charge | Attack::Leap
+                ) && enemy.spent == 0
+                    && let Some((target, pos, _)) = foe
+                    && pos.distance(body.pos) < body.radius + 1.0
+                {
+                    enemy.spent = 1;
+                    mauled.push((target, entity, attack.damage));
+                }
                 if enemy.timer >= attack.execute {
                     enemy.enter(AiState::Recovery);
                 }
@@ -738,6 +1149,8 @@ pub fn think(
                 } else {
                     1.0
                 };
+                let haste = if enemy.frenzied() { 0.5 } else { haste };
+                let haste = if enemy.hurry { 0.4 } else { haste };
                 if enemy.timer >= spec.cooldown * haste {
                     enemy.enter(AiState::Idle);
                 }
@@ -749,7 +1162,7 @@ pub fn think(
             AiState::Idle | AiState::Approach | AiState::Cooldown if toward != Vec3::ZERO => {
                 let facing = f32::atan2(-toward.x, -toward.z);
                 // A shield is heavy to swing round, so it can be flanked.
-                body.yaw = if enemy.species == Species::Bulwark {
+                body.yaw = if enemy.species == Species::Bulwark || enemy.rear {
                     let turn = (facing - body.yaw + PI).rem_euclid(TAU) - PI;
                     body.yaw + turn.clamp(-BULWARK_TURN * DT, BULWARK_TURN * DT)
                 } else {
@@ -764,8 +1177,12 @@ pub fn think(
         body.velocity.x = wish.x * speed + enemy.knock.x;
         body.velocity.z = wish.z * speed + enemy.knock.z;
         enemy.knock *= 1.0 - 9.0 * DT;
-        if spec.movement == Movement::Hover {
-            let target = arena.floor_at(body.pos) + HOVER;
+        if spec.movement == Movement::Hover || enemy.aloft {
+            // A swooping one comes down to where it can bite.
+            let swoop = enemy.state == AiState::Execution
+                && matches!(enemy.attack, Attack::Bite | Attack::Lunge);
+            let height = if swoop { 0.4 } else { HOVER };
+            let target = arena.floor_at(body.pos) + height;
             body.velocity.y = (target - body.pos.y) * 4.0;
         } else {
             body.velocity.y -= pt::GRAVITY * DT;
@@ -791,6 +1208,35 @@ pub fn think(
         body.pos.x = body.pos.x.clamp(low.x, high.x);
         body.pos.z = body.pos.z.clamp(low.y, high.y);
     }
+    for (target, by, amount) in mauled {
+        if let Ok((_, mut enemy, _)) = enemies.get_mut(target) {
+            enemy.maul(by, amount);
+        }
+    }
+}
+
+/// A monster that has not noticed anything: still, or walking its beat.
+fn pace(arena: &Arena, time: &SimTime, entity: Entity, enemy: &Enemy, body: &mut Body, nap: Nap) {
+    body.previous_pos = body.pos;
+    if nap != Nap::Patrol {
+        return;
+    }
+    let spec = enemy.species.spec();
+    let turn = time.tick as f32 * DT * 0.4 + entity.index_u32() as f32;
+    let beat = enemy.post + Vec3::new(turn.cos(), 0.0, turn.sin()) * 2.0;
+    let wish = ((beat - body.pos) * Vec3::new(1.0, 0.0, 1.0)).normalize_or_zero();
+    body.velocity.x = wish.x * spec.speed * 0.3;
+    body.velocity.z = wish.z * spec.speed * 0.3;
+    body.velocity.y -= pt::GRAVITY * DT;
+    body.yaw = f32::atan2(-wish.x, -wish.z);
+    move_body(
+        arena,
+        &mut body.pos,
+        &mut body.velocity,
+        body.radius,
+        body.height,
+        DT,
+    );
 }
 
 /// Whether a body could walk straight to a spot without catching a shoulder.
@@ -845,6 +1291,7 @@ fn execute(
     let origin = body.center();
     let attack = enemy.attack;
     let bolt = |velocity: Vec3, damage: f32| Bolt {
+        owner: Some(entity),
         pos: origin,
         previous_pos: origin,
         velocity,
@@ -860,7 +1307,7 @@ fn execute(
                 Attack::Bite => 11.0,
                 Attack::Charge => 14.0,
                 _ => 18.0,
-            };
+            } * enemy.limbs.pace();
             let reach = body_aabb(body.pos, body.radius + 0.35, body.height);
             let target = body_aabb(player.pos, pt::RADIUS, player.height);
             use bevy::shape::IntersectsVolume;
@@ -963,7 +1410,9 @@ fn execute(
                 let at = corpses.0.swap_remove(index).pos;
                 let gate = enemy.gate;
                 events.write(SimEvent::Raised { pos: at });
-                commands.queue(move |world: &mut World| summon(world, Species::Gnasher, gate, at));
+                commands.queue(move |world: &mut World| {
+                    summon(world, Species::Gnasher, gate, at);
+                });
             }
         }
         Attack::Hatch if first => {
@@ -982,12 +1431,106 @@ fn execute(
                 }
             });
         }
+        Attack::Spiral => {
+            let shots = 18;
+            if enemy.spent < shots
+                && enemy.timer >= enemy.spent as f32 * spec.execute / shots as f32
+            {
+                let turn = Quat::from_rotation_y(enemy.spent as f32 * 0.52);
+                enemy.spent += 1;
+                for way in [turn * enemy.aim, turn.inverse() * enemy.aim] {
+                    commands.spawn(bolt(way * 13.0, spec.damage));
+                }
+            }
+        }
+        Attack::Sweep => {
+            let shots = 11;
+            if enemy.spent < shots
+                && enemy.timer >= enemy.spent as f32 * spec.execute / shots as f32
+            {
+                let turn = Quat::from_rotation_y((enemy.spent as f32 - 5.0) * 0.14);
+                enemy.spent += 1;
+                commands.spawn(bolt(turn * enemy.aim * 20.0, spec.damage));
+            }
+        }
+        Attack::Rain | Attack::Flood if first => {
+            let rain = enemy.attack == Attack::Rain;
+            for i in 0..if rain { 7 } else { 12 } {
+                let turn = i as f32 * 2.4;
+                let (centre, reach, radius) = if rain {
+                    (enemy.aim_point, (i as f32).sqrt() * 2.6, 1.4)
+                } else {
+                    let ring = if i < 5 { 2.5 } else { 5.5 };
+                    (body.pos, body.radius + ring, 1.3)
+                };
+                let turn = if rain {
+                    turn
+                } else {
+                    i as f32 * std::f32::consts::TAU / if i < 5 { 5.0 } else { 7.0 }
+                };
+                let at = centre + Vec3::new(turn.cos(), 0.0, turn.sin()) * reach;
+                commands.spawn(Hazard {
+                    pos: at.with_y(arena.floor_at(at)),
+                    radius,
+                    arming: 0.8,
+                    life: 2.0,
+                    dps: spec.damage,
+                    kind: if rain {
+                        HazardKind::Rain
+                    } else {
+                        HazardKind::Sulfur
+                    },
+                });
+            }
+        }
+        Attack::Leap => {
+            if first {
+                enemy.spent = 1;
+                body.velocity.y = 9.0;
+            }
+            let toward = (enemy.aim_point - body.pos).with_y(0.0);
+            *wish = toward.normalize_or_zero();
+            *speed = (toward.length() * 2.5).min(14.0);
+            if enemy.spent == 1 && enemy.timer >= spec.execute * 0.9 {
+                enemy.spent = 2;
+                commands.spawn(Wave {
+                    center: body.pos,
+                    radius: body.radius,
+                    max_radius: 7.0,
+                    speed: 14.0,
+                    damage: spec.damage,
+                    hit: false,
+                });
+            }
+        }
+        Attack::Summon if first => {
+            let gate = enemy.gate;
+            let side = body.radius + 1.0;
+            let spots = [body.pos + Vec3::Z * side, body.pos - Vec3::Z * side];
+            commands.queue(move |world: &mut World| {
+                let called = world
+                    .query::<&Enemy>()
+                    .iter(world)
+                    .filter(|e| e.species == Species::Ramhound && e.gate == gate)
+                    .count();
+                for at in spots.into_iter().take(3usize.saturating_sub(called)) {
+                    summon(world, Species::Ramhound, gate, at);
+                }
+            });
+        }
         _ => {}
     }
     // One-off attacks are marked so that they happen once.
     if !matches!(
         attack,
-        Attack::Bite | Attack::Lunge | Attack::Charge | Attack::Spit | Attack::Volley
+        Attack::Bite
+            | Attack::Lunge
+            | Attack::Charge
+            | Attack::Spit
+            | Attack::Volley
+            | Attack::Spiral
+            | Attack::Sweep
+            | Attack::Leap
     ) {
         enemy.spent = 1;
     }

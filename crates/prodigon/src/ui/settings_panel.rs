@@ -350,16 +350,17 @@ fn controls(ui: &mut Ui, body: Rect, draft: &mut Draft, sounds: &mut Vec<Sfx>) {
         ("JUMP", &[Jump]),
         ("CROUCH", &[Crouch]),
     ];
-    let right: [(&str, &[Action]); 6] = [
+    let right: [(&str, &[Action]); 7] = [
         ("PRIMARY FIRE", &[Fire]),
         ("SECONDARY", &[Secondary]),
         ("GUN-BASH", &[Melee]),
         ("GRENADE", &[Grenade]),
+        ("DASH / GRAPPLE", &[Dash, Hook]),
         ("INTERACT", &[Interact]),
         ("WEAPONS", &[Weapon1, Weapon2, Weapon3, Weapon4]),
     ];
-    for (column, rows) in [left, right].into_iter().enumerate() {
-        for (i, (name, actions)) in rows.into_iter().enumerate() {
+    for (column, rows) in [&left[..], &right[..]].into_iter().enumerate() {
+        for (i, &(name, actions)) in rows.iter().enumerate() {
             let at = body.min + Vec2::new(column as f32 * 356.0, 66.0 + i as f32 * 36.0);
             label(ui, at, name);
             let width = if actions.len() > 1 {

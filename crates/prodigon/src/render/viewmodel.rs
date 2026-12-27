@@ -1,6 +1,8 @@
 //! The held weapon, a child of the camera: recoil, pumping, sway and flash.
 
+use crate::heft::Heft;
 use bevy::prelude::*;
+use prodigon_sim::weapons::Melee;
 use prodigon_sim::{
     events::SimEvent,
     player::Player,
@@ -11,10 +13,7 @@ use super::{
     CameraSet, RetroMaterial, RetroParams, WorldCamera, guns, model::Pose, textures::image,
     viewing_run,
 };
-use crate::{
-    flow::{Screen, SettingsOrigin},
-    intro::IntroClock,
-};
+use crate::flow::{Screen, SettingsOrigin};
 
 /// Kept small and close so it never pokes through walls.
 const SCALE: f32 = 0.33;
@@ -33,6 +32,10 @@ struct Held(usize);
 #[derive(Component)]
 struct Action(Frame);
 
+/// The melee weapon, shown only while it swings.
+#[derive(Component)]
+struct Blade;
+
 /// What the models are drawn with, and which guns they were built from.
 #[derive(Resource)]
 struct Rigs {
@@ -40,6 +43,7 @@ struct Rigs {
     atlas: Handle<RetroMaterial>,
     flash: Handle<Mesh>,
     built: [Option<Gun>; SLOTS],
+    blade: Option<Melee>,
 }
 
 #[derive(Component)]
@@ -86,6 +90,7 @@ fn build(
         atlas,
         flash,
         built: [None; SLOTS],
+        blade: None,
     });
 }
 
@@ -95,9 +100,28 @@ fn arm(
     player: Res<Player>,
     mut rigs: ResMut<Rigs>,
     held: Query<(Entity, &Held)>,
+    blades: Query<(Entity, &Blade)>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     let carried = player.arsenal.guns;
+    let blade = player.arsenal.blade;
+    if rigs.blade != Some(blade) {
+        for (entity, _) in &blades {
+            commands.entity(entity).despawn();
+        }
+        if blade != Melee::Fists {
+            let model = guns::melee(blade).mesh(&Pose::default(), Vec3::splat(1.6));
+            commands.spawn((
+                Blade,
+                Mesh3d(meshes.add(model)),
+                MeshMaterial3d(rigs.atlas.clone()),
+                Transform::default(),
+                Visibility::Hidden,
+                ChildOf(rigs.hand),
+            ));
+        }
+        rigs.blade = Some(blade);
+    }
     if rigs.built == carried {
         return;
     }
@@ -165,6 +189,11 @@ fn stroke(frame: Frame, since: f32) -> f32 {
         Frame::Mortar | Frame::Limpet | Frame::Choir => 0.06 * arc(0.0, 0.4),
         Frame::Ripsaw | Frame::Lodestone | Frame::Crucible => 0.1 * arc(0.0, 0.6),
         Frame::ArcCoil | Frame::Furnace => 0.02 * arc(0.0, 0.1),
+        Frame::Twinspit | Frame::Punch | Frame::Flare => 0.05 * arc(0.0, 0.16),
+        Frame::Thresher | Frame::Drill | Frame::Bellows | Frame::Prism => 0.03 * arc(0.0, 0.1),
+        Frame::Coachlock | Frame::Arbalest => 0.14 * arc(0.4, 1.1),
+        Frame::Doorknocker | Frame::Fan | Frame::Hopper => 0.12 * arc(0.15, 0.5),
+        Frame::Longnail | Frame::Stovepipe | Frame::Anvil => 0.08 * arc(0.0, 0.8),
     }
 }
 
@@ -175,20 +204,34 @@ fn animate(
     time: Res<Time>,
     state: Res<State<Screen>>,
     origin: Res<SettingsOrigin>,
-    intro: Res<IntroClock>,
     player: Res<Player>,
     mut events: MessageReader<SimEvent>,
     mut hand: Single<(&mut Transform, &mut Visibility), With<Hand>>,
-    mut held: Query<(&Held, &mut Visibility), Without<Hand>>,
-    mut actions: Query<(&Action, &mut Transform), Without<Hand>>,
+    mut held: Query<(&Held, &mut Visibility), (Without<Hand>, Without<Blade>)>,
+    mut actions: Query<(&Action, &mut Transform), (Without<Hand>, Without<Blade>)>,
     mut flashes: Query<
         (&Flash, &mut Transform, &mut Visibility),
-        (Without<Hand>, Without<Held>, Without<Action>),
+        (
+            Without<Hand>,
+            Without<Held>,
+            Without<Action>,
+            Without<Blade>,
+        ),
+    >,
+    mut swung: Query<
+        (&mut Transform, &mut Visibility),
+        (
+            With<Blade>,
+            Without<Hand>,
+            Without<Held>,
+            Without<Action>,
+            Without<Flash>,
+        ),
     >,
     mut motion: Local<Motion>,
 ) {
     let screen = *state.get();
-    let shown = viewing_run(screen, origin.0) || (screen == Screen::Intro && intro.awake());
+    let shown = viewing_run(screen, origin.0);
     let (transform, visibility) = &mut *hand;
     **visibility = if shown && !player.arsenal.zoomed && player.alive() {
         Visibility::Visible
@@ -203,20 +246,23 @@ fn animate(
         };
         visible.set_if_neq(wanted);
     }
+    for (mut part, mut visible) in &mut swung {
+        visible.set_if_neq(if motion.swing > 0.0 {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+        // A stepped chop from high on the left to low on the right.
+        let t = ((1.0 - motion.swing) * 6.0).floor() / 6.0;
+        part.translation = Vec3::new(-0.42 + 0.6 * t, 0.22 - 0.38 * t, -0.35);
+        part.rotation = Quat::from_rotation_z(0.9 - 2.1 * t) * Quat::from_rotation_x(-0.7 * t);
+    }
     let mut fired = false;
     for event in events.read() {
         match *event {
             SimEvent::Fired { frame } => {
                 fired = true;
-                motion.kick = match frame {
-                    Frame::ArcCoil | Frame::Furnace => 0.25,
-                    Frame::Riveter | Frame::Spiker => 0.6,
-                    Frame::Stub | Frame::Lodestone | Frame::Choir => 0.9,
-                    Frame::Harpoon | Frame::Ripsaw | Frame::Limpet => 1.3,
-                    Frame::Boiler | Frame::Mortar => 2.2,
-                    Frame::Lance | Frame::Ram | Frame::Toll => 1.8,
-                    Frame::Crucible => 3.0,
-                };
+                motion.kick = Heft::of(frame).kick() * player.arsenal.gun().kick_scale();
             }
             SimEvent::Melee { .. } => motion.swing = 1.0,
             SimEvent::GrenadeThrown => motion.dip = 0.9,
@@ -228,7 +274,7 @@ fn animate(
             _ => {}
         }
     }
-    if screen != Screen::InGame && screen != Screen::Intro {
+    if screen != Screen::InGame {
         return;
     }
     let dt = time.delta_secs();
@@ -269,13 +315,14 @@ fn animate(
         + Vec3::new(
             -0.1 * bash,
             0.035 * bash - 0.14 * motion.raise - 0.03 * motion.dip,
-            0.035 * motion.kick - 0.13 * bash,
+            0.042 * motion.kick - 0.13 * bash,
         );
     transform.rotation = Quat::from_euler(
         EulerRot::YXZ,
         0.9 * bash + 0.13,
-        0.12 * motion.kick - 0.6 * motion.raise - 0.25 * motion.dip,
-        -0.16 * slide + motion.drag.x * 0.3,
+        0.14 * motion.kick - 0.6 * motion.raise - 0.25 * motion.dip,
+        // Heavy weapons twist in the grip as they go off.
+        -0.16 * slide + motion.drag.x * 0.3 - 0.05 * (motion.kick - 1.0).max(0.0),
     );
     for (action, mut part) in &mut actions {
         part.translation.z = stroke(action.0, motion.since);
@@ -291,7 +338,8 @@ fn animate(
             let roll = fastrand::f32() * std::f32::consts::TAU;
             part.translation = flash.0;
             part.rotation = Quat::from_rotation_z(roll);
-            part.scale = Vec3::splat(0.8 + fastrand::f32() * 0.7);
+            let size = 0.6 + 0.25 * motion.kick;
+            part.scale = Vec3::splat(size + fastrand::f32() * 0.5);
         }
     }
 }

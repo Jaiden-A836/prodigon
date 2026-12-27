@@ -122,7 +122,7 @@ atlas. Both arms are part of the model.
 
 | Motion | Trigger | Behaviour |
 |---|---|---|
-| Recoil | firing | kick of 0.6 / 2.2 / 1.8 by weapon, settling fast |
+| Recoil | firing | kick of 0.65 to 3.4 by [weight](effects.md#weight), settling fast |
 | Muzzle flash | firing | 0.07 s, random roll and size |
 | Raise | weapon switch | rises from below |
 | Bash | melee | thrusts forward and across |
@@ -132,5 +132,11 @@ atlas. Both arms are part of the model.
 | Lag | turning | trails behind quick looks |
 | Roll | sliding | tilts |
 
-The weapon is hidden while zoomed and after death, and appears during the intro's
-waking shot.
+The weapon is hidden while zoomed and after death.
+
+## People
+
+`render/vanguards.rs` builds the garrison and survivors on the same skeleton as
+the monsters: armour or a coat over a jointed body, a painted face in one of
+four looks, hair or an open helm. Duties (stand, walk, spar, shoot, sit) are
+poses stepped ten times a second.

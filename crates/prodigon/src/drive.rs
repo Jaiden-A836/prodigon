@@ -3,7 +3,8 @@
 //!
 //! Each line appended to `<dir>/commands` is run in order:
 //! `key W 60` (hold for 60 frames), `mouse left 10`, `look DX DY`,
-//! `click X Y`, `wait N`, `face X Z`, `warp X Z`, `aim`, `shot NAME`, `state`,
+//! `click X Y`, `wait N`, `face X Z`, `warp X Z`, `prop KIND`, `aim`,
+//! `shot NAME`, `state`,
 //! `quit`.
 
 use std::{collections::VecDeque, fmt::Write as _, path::PathBuf};
@@ -19,10 +20,11 @@ use bevy::{
 };
 use bevy_egui::{EguiInput, EguiPreUpdateSet, egui};
 use prodigon_sim::{
-    arena::Arena,
+    arena::{Arena, Block, BlockKind},
     enemy::{Body, Enemy},
     mission::Mission,
     player::Player,
+    props::Prop,
 };
 
 use crate::{controls::Look, flow::Screen, render::OffscreenOutput};
@@ -202,6 +204,32 @@ fn drive(world: &mut World, mut queue: Local<Queue>) {
         Some("aim") => aim(world),
         // Puts the player within sight of the nearest enemy, wherever it is.
         Some("near") => near(world),
+        // Stands the player a few steps from a kind of prop, to look at it.
+        Some("prop") => {
+            let wanted = words.get(1).copied().unwrap_or_default();
+            let found = world
+                .query::<&Prop>()
+                .iter(world)
+                .find(|p| format!("{:?}", p.kind).eq_ignore_ascii_case(wanted))
+                .map(|p| p.pos);
+            if let Some(target) = found {
+                let arena = world.resource::<Arena>();
+                let at = (0..8u8)
+                    .map(|turn| {
+                        let angle = f32::from(turn) * std::f32::consts::FRAC_PI_4;
+                        let mut at = target + Quat::from_rotation_y(angle) * Vec3::X * 3.5;
+                        at.y = arena.floor_at(at.with_y(target.y + 0.5));
+                        at
+                    })
+                    .find(|&at| arena.tile(at).open())
+                    .unwrap_or(target);
+                let mut player = world.resource_mut::<Player>();
+                player.pos = at;
+                player.previous_pos = at;
+                player.velocity = Vec3::ZERO;
+                face(world, target);
+            }
+        }
         // Puts the player somewhere, to look at a particular thing.
         Some("warp") => {
             if let (Some(x), Some(z)) = (number(1), number(2)) {
@@ -254,20 +282,45 @@ fn drive(world: &mut World, mut queue: Local<Queue>) {
                 face(world, target + Vec3::Y * 1.3);
             }
         }
-        // Stands the player in a corner of a mission's room, looking across it.
+        // Stands the player at the far side of a mission's room, looking across it.
         Some("room") => {
             let arena = world.resource::<Arena>();
             let index = number(1).unwrap_or(0.0) as usize;
             if let Some(room) = arena.rooms.get(index) {
                 let centre = room.center();
-                let mut at = centre.lerp(Vec3::new(room.min.x, room.floor, room.min.y), 0.55);
-                at.y = arena.floor_at(at + Vec3::Y * 4.0);
+                // A spawn spot is known to be clear; take the farthest one.
+                let at = room
+                    .spawns
+                    .iter()
+                    .copied()
+                    .max_by(|a, b| a.distance(centre).total_cmp(&b.distance(centre)))
+                    .unwrap_or(centre);
                 info!("drive: {} {:?} floor {}", room.name, room.kind, room.floor);
                 let mut player = world.resource_mut::<Player>();
                 player.pos = at;
                 player.previous_pos = at;
                 player.velocity = Vec3::ZERO;
                 face(world, centre + Vec3::Y * 1.5);
+            }
+        }
+        // Stands the player under the first walkway, looking along it.
+        Some("deck") => {
+            let arena = world.resource::<Arena>();
+            let wide = |b: &&Block| b.kind == BlockKind::Deck && b.max.x - b.min.x > 3.0;
+            let deck = arena
+                .blocks
+                .iter()
+                .filter(wide)
+                .nth(number(1).unwrap_or(0.0) as usize);
+            if let Some(deck) = deck.copied() {
+                let mid = (deck.min + deck.max) / 2.0;
+                let beside = Vec3::new(mid.x + 4.0, mid.y, deck.max.z + 9.0);
+                let at = beside.with_y(arena.floor_at(beside.with_y(deck.min.y - 1.0)));
+                let mut player = world.resource_mut::<Player>();
+                player.pos = at;
+                player.previous_pos = at;
+                player.velocity = Vec3::ZERO;
+                face(world, mid);
             }
         }
         Some("shot") => {

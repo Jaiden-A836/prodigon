@@ -1,11 +1,13 @@
 //! The interface: one visual language of bolted iron, shared by every screen.
 
+mod captions;
 mod face;
 mod hud;
 mod intro;
 mod logo;
 mod menus;
 mod mission;
+mod saves;
 pub mod settings_panel;
 mod stations;
 mod widgets;
@@ -36,6 +38,8 @@ impl Plugin for UiPlugin {
             .add_plugins((
                 hud::HudPlugin,
                 menus::MenuPlugin,
+                saves::SavesScreenPlugin,
+                captions::CaptionPlugin,
                 mission::MissionHudPlugin,
                 stations::StationPlugin,
                 settings_panel::SettingsPanelPlugin,

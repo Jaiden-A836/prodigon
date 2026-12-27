@@ -49,6 +49,8 @@ pub enum PropKind {
     Cache,
     /// Breeds skitters while a stitcher is about.
     Corpses,
+    /// A bed of iron points. Whatever is knocked onto it does not get up.
+    Spikes,
 }
 
 /// Numbers that set one kind of prop apart.
@@ -83,6 +85,7 @@ impl PropKind {
             Self::Locker => spec(f32::INFINITY, 0.55, 2.0, true),
             Self::Cache => spec(40.0, 0.6, 1.8, true),
             Self::Corpses => spec(50.0, 0.8, 0.7, false),
+            Self::Spikes => spec(f32::INFINITY, 1.1, 0.1, false),
         }
     }
 
@@ -92,16 +95,26 @@ impl PropKind {
         match region {
             Region::Foundry => &[
                 Barrel, Barrel, Barrel, Crates, Crucible, SteamPipe, GasBottle, Crusher, JumpPlate,
-                Turret,
+                Turret, Spikes, Spikes,
             ],
             Region::Pumpworks => &[
                 FuseBox, FuseBox, SteamPipe, SteamPipe, Barrel, Crates, Coolant, JumpPlate, Turret,
             ],
             Region::ColdStore => &[
-                Rack, Rack, Coolant, Coolant, Crates, Crates, GasBottle, FuseBox, Barrel,
+                Rack, Rack, Coolant, Coolant, Crates, Crates, GasBottle, FuseBox, Barrel, Spikes,
+            ],
+            Region::Cathedral => &[
+                Corpses, Crusher, Crates, Crates, Spikes, Spikes, Turret, JumpPlate, Barrel,
+            ],
+            Region::AshFields => &[
+                Barrel, Barrel, GasBottle, Crates, Crates, Corpses, Turret, JumpPlate, Spikes,
+            ],
+            Region::Hospital => &[
+                Corpses, Corpses, GasBottle, GasBottle, Rack, FuseBox, Coolant, Crates, Barrel,
             ],
             Region::Undercroft => &[
-                Corpses, Corpses, Crusher, Crusher, JumpPlate, Crates, Barrel, Turret,
+                Corpses, Corpses, Crusher, Crusher, JumpPlate, Crates, Barrel, Turret, Spikes,
+                Spikes,
             ],
         }
     }
@@ -134,6 +147,12 @@ const TURRET_EVERY: f32 = 0.35;
 const TURRET_REACH: f32 = 14.0;
 /// Upward speed a jump plate gives.
 const LEAP: f32 = 11.5;
+/// Knockback speed that drives a body down onto spikes, and what that does.
+const IMPALE_SPEED: f32 = 3.0;
+const IMPALE_DAMAGE: f32 = 200.0;
+/// What walking over them costs, and how often.
+const PRICK_DAMAGE: f32 = 8.0;
+const PRICK_EVERY: f32 = 0.6;
 /// Distance from a locker at which it can be opened.
 pub const REACH: f32 = 2.2;
 
@@ -193,9 +212,9 @@ fn prop_gun() -> Gun {
     Gun::plain(Frame::Mortar)
 }
 
-/// Scrap in a smashed cache and in an opened locker.
-const CACHE_SCRAP: u32 = 30;
-const LOCKER_SCRAP: u32 = 15;
+/// Black Iron in a smashed cache and in an opened locker.
+const CACHE_IRON: u32 = 30;
+const LOCKER_IRON: u32 = 15;
 
 /// What happens when a prop is spent.
 fn spend(
@@ -314,14 +333,21 @@ pub fn run(
             if rolling {
                 prop.fuse = Some(0.0);
             } else {
-                body.pos += delta.normalize_or(Vec3::X) * overlap;
+                // Only where there is room: a wall wins over a prop.
+                let aside = body.pos + delta.normalize_or(Vec3::X) * overlap;
+                if !collides(&arena, aside, body.radius, body.height) {
+                    body.pos = aside;
+                }
             }
         }
         let delta = apart(player.pos);
         let overlap = pt::RADIUS + spec.radius - delta.length();
         let level = (player.pos.y - prop.pos.y).abs() < spec.height.max(0.6);
         if spec.solid && !rolling && overlap > 0.0 && level {
-            player.pos += delta.normalize_or(Vec3::X) * overlap;
+            let aside = player.pos + delta.normalize_or(Vec3::X) * overlap;
+            if !collides(&arena, aside, pt::RADIUS, player.height) {
+                player.pos = aside;
+            }
         }
 
         match kind {
@@ -344,6 +370,24 @@ pub fn run(
                         kind,
                         pos: prop.pos,
                     });
+                }
+            }
+            PropKind::Spikes => {
+                for (mut enemy, body) in &mut enemies {
+                    let over = apart(body.pos).length() < spec.radius;
+                    let low = (body.pos.y - here.y).abs() < 0.6;
+                    if over && low && !enemy.dead && enemy.knock.length() > IMPALE_SPEED {
+                        let share = if enemy.species.is_boss() { 0.1 } else { 1.0 };
+                        enemy.health -= IMPALE_DAMAGE * share;
+                        enemy.knock = Vec3::ZERO;
+                        events.write(SimEvent::Slammed { pos: body.center() });
+                    }
+                }
+                prop.clock = (prop.clock - DT).max(0.0);
+                if delta.length() < spec.radius && level && player.grounded && prop.clock <= 0.0 {
+                    prop.clock = PRICK_EVERY;
+                    events.write(SimEvent::Hurt { from: here });
+                    player.hurt(PRICK_DAMAGE, "SPIKES", &mut events);
                 }
             }
             PropKind::JumpPlate => {
@@ -383,9 +427,9 @@ pub fn run(
             PropKind::Locker if prop.health > 0.0 || prop.fuse.is_none() => {
                 if input.pressed(|b| b.interact) && delta.length() < REACH && prop.clock == 0.0 {
                     prop.clock = 1.0;
-                    stats.scrap += LOCKER_SCRAP;
-                    events.write(SimEvent::ScrapFound {
-                        amount: LOCKER_SCRAP,
+                    stats.iron += LOCKER_IRON;
+                    events.write(SimEvent::IronFound {
+                        amount: LOCKER_IRON,
                     });
                     events.write(SimEvent::PropWorked {
                         kind,
@@ -427,10 +471,8 @@ pub fn run(
                 commands.entity(entity).despawn();
                 spend(&mut commands, &prop, &mut blasts, &mut enemies);
                 if kind == PropKind::Cache {
-                    stats.scrap += CACHE_SCRAP;
-                    events.write(SimEvent::ScrapFound {
-                        amount: CACHE_SCRAP,
-                    });
+                    stats.iron += CACHE_IRON;
+                    events.write(SimEvent::IronFound { amount: CACHE_IRON });
                 }
                 events.write(SimEvent::PropWorked {
                     kind,

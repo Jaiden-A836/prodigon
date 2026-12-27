@@ -1,7 +1,7 @@
 //! Grows a mission level from a seed.
 //!
-//! Rooms of irregular shape are set down one after another, each joined to an
-//! earlier one by a passage that may bend and climb. A main way leads from the
+//! Huge halls and the chambers round them are set down one after another, each
+//! opening onto an earlier one through a short, wide way that may climb. A main way leads from the
 //! start to the exit, side rooms branch off it and a few extra passages close
 //! loops. Only then is each room furnished: ledges with stairs up to them,
 //! stepped daises, slag pits with a way over, columns and crates.
@@ -12,20 +12,25 @@ use bevy::prelude::*;
 use fastrand::Rng;
 
 use super::{
-    Arena, Block, BlockKind, Door, Light, Torch,
+    Arena, Block, BlockKind, Door, Lift, Light, Torch,
     tiles::{STEP, TILE, Tile},
 };
+use crate::physics::collides;
 use crate::region::Region;
 use crate::seed::stream;
 
 /// Tiles across and down the space a level grows in.
-const SPAN: i32 = 110;
+const SPAN: i32 = 170;
 /// Floors lie between no steps and this many above the ground.
 const TOP_LEVEL: i32 = 15;
 /// Metres from a passage floor to its roof.
 const PASSAGE_HEIGHT: f32 = 4.8;
 /// Extra passages that close loops, at most.
-const LOOPS: usize = 4;
+const LOOPS: usize = 8;
+/// Loops a level must end up with, so that there is always another way round.
+const LEAST_LOOPS: usize = 3;
+/// Ways out of anything smaller than a hall, so that none is a plain crossroads.
+const WAYS_OUT: usize = 3;
 
 /// What a room is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +55,8 @@ pub struct Placed {
     pub floor: f32,
     /// Height of the roof.
     pub ceil: f32,
+    /// Where monsters hide behind a sliding panel.
+    pub closet: Option<Vec3>,
     /// Rooms passed through from the start.
     pub depth: u32,
     /// Whether it lies on the way from the start to the exit.
@@ -85,7 +92,7 @@ pub struct Size {
 
 impl Default for Size {
     fn default() -> Self {
-        Self { main: 10, side: 7 }
+        Self { main: 10, side: 8 }
     }
 }
 
@@ -163,6 +170,13 @@ impl Outline {
     }
 }
 
+impl Site {
+    /// Whether it has as many ways out as it may have.
+    fn crowded(&self) -> bool {
+        self.kind != RoomKind::Large && self.used.iter().filter(|&&u| u).count() >= WAYS_OUT
+    }
+}
+
 /// A room on the grid before the level is drawn.
 struct Site {
     at: IVec2,
@@ -202,12 +216,21 @@ impl Route {
         self.legs.iter().flatten().flatten().copied()
     }
 
+    /// Whether it runs from door to door without a corner.
+    fn straight(&self) -> bool {
+        self.legs[0].is_empty() && self.legs[2].is_empty()
+    }
+
     /// The leg with the most room for stairs, and the steps it can take.
     fn stairs(&self) -> (usize, i32) {
         let room = |leg: usize| {
             let strips = self.legs[leg].len() as i32;
             // The strips beside a door or a corner stay flat.
-            if leg == 1 { strips - 4 } else { strips - 2 }
+            if leg == 1 && !self.straight() {
+                strips - 4
+            } else {
+                strips - 2
+            }
         };
         let best = (0..3).max_by_key(|&leg| room(leg)).unwrap_or(0);
         (best, room(best).max(0))
@@ -368,18 +391,18 @@ impl Grown {
     fn sprout(&mut self, rng: &mut Rng, parent: usize, kind: RoomKind, main: bool) -> bool {
         let (wide, deep) = match kind {
             RoomKind::Small | RoomKind::Treasure => (rng.i32(9..=11), rng.i32(9..=11)),
-            RoomKind::Large => (rng.i32(14..=18), rng.i32(14..=18)),
+            RoomKind::Large => (rng.i32(18..=26), rng.i32(18..=26)),
             _ => (rng.i32(11..=14), rng.i32(11..=14)),
         };
         let side = rng.usize(..4);
         let from = &self.sites[parent];
-        if from.used[side] {
+        if from.used[side] || from.crowded() {
             return false;
         }
         let out = SIDES[side];
         let across = IVec2::new(out.y.abs(), out.x.abs());
-        let width = if rng.u32(..3) == 0 { 3 } else { 2 };
-        let gap = rng.i32(3..=10);
+        let width = rng.i32(3..=4);
+        let gap = rng.i32(4..=6);
         let shift = if gap >= width + 4 && rng.bool() {
             rng.i32(-9..=9)
         } else {
@@ -396,9 +419,10 @@ impl Grown {
         let shape = SHAPES[rng.usize(..SHAPES.len())];
         let outline = Outline::cut(rng, shape, wide, deep);
         let height = match kind {
-            RoomKind::Large | RoomKind::Vertical => rng.i32(9..=11),
-            RoomKind::Small | RoomKind::Treasure => rng.i32(5..=6),
-            _ => rng.i32(6..=8),
+            RoomKind::Large => rng.i32(16..=22),
+            RoomKind::Vertical => rng.i32(11..=14),
+            RoomKind::Small | RoomKind::Treasure => rng.i32(5..=7),
+            _ => rng.i32(7..=9),
         } as f32;
         let mut site = Site {
             at,
@@ -420,8 +444,15 @@ impl Grown {
         let (_, steps) = route.stairs();
         let low = (from.level - steps).max(0);
         let high = (from.level + steps).min(TOP_LEVEL);
-        let far = if rng.bool() { low } else { high };
-        site.level = if rng.u32(..3) == 0 {
+        // The main way climbs for a stretch, then descends, so that a level has
+        // real height; side rooms go either way.
+        let rising = if main {
+            (self.sites.len() / 4).is_multiple_of(2)
+        } else {
+            rng.bool()
+        };
+        let far = if rising { high } else { low };
+        site.level = if !main && rng.u32(..3) == 0 {
             rng.i32(low..=high)
         } else {
             far
@@ -454,10 +485,10 @@ impl Grown {
         }
         for side in 0..4 {
             let (from, to) = (&self.sites[a], &self.sites[b]);
-            if from.used[side] || to.used[(side + 2) % 4] {
+            if from.used[side] || to.used[(side + 2) % 4] || from.crowded() || to.crowded() {
                 continue;
             }
-            let Some(route) = Self::route(from, to, side, 2) else {
+            let Some(route) = Self::route(from, to, side, 3) else {
                 continue;
             };
             let long = route.tiles().count() > 60;
@@ -485,9 +516,9 @@ fn grow(rng: &mut Rng, size: Size) -> Grown {
         let wide = rng.i32(8..=10);
         let outline = Outline::cut(rng, Shape::Octagon, wide, wide);
         grown.claim(Site {
-            at: IVec2::new(rng.i32(20..SPAN - 30), rng.i32(20..SPAN - 30)),
+            at: IVec2::new(rng.i32(40..SPAN - 50), rng.i32(40..SPAN - 50)),
             outline,
-            level: rng.i32(0..=10),
+            level: rng.i32(0..=4),
             height: 6.0,
             kind: Small,
             main: true,
@@ -498,8 +529,8 @@ fn grow(rng: &mut Rng, size: Size) -> Grown {
         for i in 1..size.main {
             let kind = if i == exit {
                 Small
-            } else if i % 3 == 0 {
-                [Large, Vertical][rng.usize(..2)]
+            } else if i % 3 == 1 {
+                Large
             } else {
                 [Medium, Objective, Vertical][rng.usize(..3)]
             };
@@ -520,7 +551,7 @@ fn grow(rng: &mut Rng, size: Size) -> Grown {
                 continue;
             }
             let side = grown.sites.len() - size.main;
-            let kind = [Treasure, Medium, Small, Objective, Large, Vertical][side % 6];
+            let kind = [Treasure, Medium, Small, Objective, Vertical, Medium][side % 6];
             grown.sprout(rng, parent, kind, false);
         }
         if grown.sites.len() < size.main + size.side {
@@ -542,6 +573,9 @@ fn grow(rng: &mut Rng, size: Size) -> Grown {
                 break;
             }
             loops += usize::from(grown.close(a, b));
+        }
+        if loops < LEAST_LOOPS && size.main + size.side > 10 {
+            continue;
         }
         return grown;
     }
@@ -575,6 +609,24 @@ fn names(region: Region, kind: RoomKind) -> &'static [&'static str] {
         (Region::Undercroft, Objective) => &["ALTAR ROOM", "RUNE DAIS"],
         (Region::Undercroft, Vertical) => &["BELL LOFT", "THE TIERS"],
         (Region::Undercroft, Treasure) => &["RELIQUARY", "TITHE VAULT"],
+        (Region::Cathedral, Small) => &["VESTRY", "BELL ROPE ROOM", "CANDLE STORE"],
+        (Region::Cathedral, Medium) => &["SIDE CHAPEL", "CHOIR WALK", "SCRIPTORIUM"],
+        (Region::Cathedral, Large) => &["GREAT NAVE", "CROSSING", "CHAPTER COURT"],
+        (Region::Cathedral, Objective) => &["HIGH ALTAR", "SANCTUARY"],
+        (Region::Cathedral, Vertical) => &["BELL TOWER", "ORGAN LOFT"],
+        (Region::Cathedral, Treasure) => &["TREASURY", "RELIC CELL"],
+        (Region::AshFields, Small) => &["DUGOUT", "PUMP SHED", "SENTRY POST"],
+        (Region::AshFields, Medium) => &["TRENCH LINE", "BURNT ORCHARD", "CART YARD"],
+        (Region::AshFields, Large) => &["CRATER FIELD", "GUN PARK", "OPEN FLATS"],
+        (Region::AshFields, Objective) => &["SIGNAL MOUND", "BATTERY"],
+        (Region::AshFields, Vertical) => &["WATCH TOWER", "SLAG HEAP"],
+        (Region::AshFields, Treasure) => &["BURIED CACHE", "QUARTER STORE"],
+        (Region::Hospital, Small) => &["LINEN ROOM", "DISPENSARY", "WASH ROOM"],
+        (Region::Hospital, Medium) => &["LONG WARD", "THEATRE HALL", "DAY ROOM"],
+        (Region::Hospital, Large) => &["FEVER WARD", "INNER COURT", "DYING HALL"],
+        (Region::Hospital, Objective) => &["OPERATING PIT", "STILL ROOM"],
+        (Region::Hospital, Vertical) => &["STAIR WARD", "LIGHT WELL"],
+        (Region::Hospital, Treasure) => &["MATRON'S SAFE", "MORGUE VAULT"],
     }
 }
 
@@ -605,9 +657,102 @@ struct Plot<'a> {
     tiles: Vec<Tile>,
     /// Tiles that must stay bare: doorways and the middle.
     keep: Vec<bool>,
+    /// The row a gantry crosses the room along.
+    gantry: Option<i32>,
+    /// The low corner of a monster closet.
+    closet: Option<IVec2>,
 }
 
+/// Steps up to a gantry deck.
+const GANTRY_STEPS: i32 = 7;
+/// Tiles a closet covers across, walls and all.
+const CLOSET_WIDE: i32 = 5;
+
 impl Plot<'_> {
+    /// Whether a rectangle is flat bare floor that nothing has claimed.
+    fn bare(&self, at: IVec2, wide: i32, deep: i32) -> bool {
+        (0..deep).all(|y| {
+            (0..wide).all(|x| {
+                self.cell(at.x + x, at.y + y).is_some_and(|i| {
+                    let tile = self.tiles[i];
+                    !self.keep[i]
+                        && tile.solid.is_none_or(|k| k == BlockKind::Platform)
+                        && !tile.slag
+                        && tile.floor == self.base()
+                })
+            })
+        })
+    }
+
+    fn hold(&mut self, at: IVec2, wide: i32, deep: i32) {
+        for y in 0..deep {
+            for x in 0..wide {
+                if let Some(i) = self.cell(at.x + x, at.y + y) {
+                    self.keep[i] = true;
+                }
+            }
+        }
+    }
+
+    /// A walkway crossing the hall overhead, with stairs up to one end. The
+    /// other end is served by a lift, and a jump pad lies beside it.
+    fn gantry(&mut self, rng: &mut Rng) {
+        let size = self.size();
+        if size.x < 17 {
+            return;
+        }
+        let first = [size.y / 4, size.y * 3 / 4 - 2];
+        let start = rng.usize(..2);
+        for row in [first[start], first[1 - start]] {
+            if !self.bare(IVec2::new(2, row - 1), size.x - 4, 4) {
+                continue;
+            }
+            for i in 0..GANTRY_STEPS {
+                for y in row..row + 2 {
+                    self.sink(2 + i, y, i + 1, false);
+                }
+            }
+            self.hold(IVec2::new(2, row - 1), size.x - 4, 4);
+            self.gantry = Some(row);
+            return;
+        }
+    }
+
+    /// A walled hut with a sliding front, for monsters to lie in wait.
+    fn closet(&mut self, rng: &mut Rng) {
+        let size = self.size();
+        for _ in 0..60 {
+            let at = IVec2::new(
+                rng.i32(1..(size.x - CLOSET_WIDE - 1).max(2)),
+                rng.i32(1..(size.y - 5).max(2)),
+            );
+            if !self.bare(at, CLOSET_WIDE, 4) {
+                continue;
+            }
+            for y in 0..3 {
+                for x in 0..CLOSET_WIDE {
+                    if y == 0 || x == 0 || x == CLOSET_WIDE - 1 {
+                        self.stand(at.x + x, at.y + y, BlockKind::Wall, 3.2);
+                    }
+                }
+            }
+            self.hold(at, CLOSET_WIDE, 4);
+            self.closet = Some(at);
+            return;
+        }
+    }
+
+    /// Whether a row lies in the strip a gantry crosses.
+    fn under_gantry(&self, y: i32) -> bool {
+        self.gantry.is_some_and(|r| (r - 1..r + 3).contains(&y))
+    }
+
+    /// Whether a tile lies within the closet.
+    fn closeted(&self, x: i32, y: i32) -> bool {
+        self.closet
+            .is_some_and(|c| (c.x..c.x + CLOSET_WIDE).contains(&x) && (c.y..c.y + 3).contains(&y))
+    }
+
     fn size(&self) -> IVec2 {
         IVec2::new(self.site.outline.wide, self.site.outline.deep)
     }
@@ -658,10 +803,112 @@ impl Plot<'_> {
                 let ring = (x * 2 + 1).abs().max((y * 2 + 1).abs()) / 2;
                 let (px, py) = (c.x + x, c.y + y);
                 // The middle may be raised even though it is kept bare.
-                if let Some(i) = self.cell(px, py) {
+                if let Some(i) = self.cell(px, py).filter(|_| !self.under_gantry(py)) {
                     let steps = (half + 1 - ring).clamp(1, 3);
                     let floor = (self.site.level + steps) as f32 * STEP;
                     self.tiles[i] = Tile::floor(floor, self.ceil());
+                }
+            }
+        }
+    }
+
+    /// A stepped mound filling the middle of a hall, with its crown to take.
+    fn ziggurat(&mut self) {
+        let size = self.size();
+        let c = size / 2;
+        let half = (size.x.min(size.y) / 2 - 4).max(3);
+        for y in c.y - half..c.y + half {
+            for x in c.x - half..c.x + half {
+                let ring = (x * 2 + 1 - c.x * 2).abs().max((y * 2 + 1 - c.y * 2).abs()) / 2;
+                let steps = (half - ring).clamp(1, 7);
+                if let Some(i) = self.cell(x, y).filter(|_| !self.under_gantry(y)) {
+                    let floor = (self.site.level + steps) as f32 * STEP;
+                    self.tiles[i] = Tile::floor(floor, self.ceil());
+                }
+            }
+        }
+    }
+
+    /// A sunken floor stepped down ring by ring, overlooked from all round.
+    fn bowl(&mut self) {
+        let size = self.size();
+        let c = size / 2;
+        let half = (size.x.min(size.y) / 2 - 3).max(3);
+        let deep = self.site.level.min(5);
+        for y in c.y - half..c.y + half {
+            for x in c.x - half..c.x + half {
+                let ring = (x * 2 + 1 - c.x * 2).abs().max((y * 2 + 1 - c.y * 2).abs()) / 2;
+                self.sink(x, y, -(half - ring).clamp(1, deep.max(1)), false);
+            }
+        }
+    }
+
+    /// Lakes of slag to either side of a broad causeway, crossed again midway.
+    fn causeway(&mut self, rng: &mut Rng) {
+        let size = self.size();
+        let along_x = rng.bool();
+        let deep = self.site.level.min(2);
+        for y in 3..size.y - 3 {
+            for x in 3..size.x - 3 {
+                let (across, along) = if along_x { (y, x) } else { (x, y) };
+                let wide = if along_x { size.y } else { size.x };
+                let long = if along_x { size.x } else { size.y };
+                if (across * 2 - (wide - 1)).abs() <= 3 || (along * 2 - (long - 1)).abs() <= 2 {
+                    continue;
+                }
+                self.sink(x, y, -deep, true);
+            }
+        }
+    }
+
+    /// Two rows of great columns, as in a nave.
+    fn nave(&mut self) {
+        let size = self.size();
+        for y in (3..size.y - 3).step_by(4) {
+            for x in [size.x / 4, size.x - 1 - size.x / 4] {
+                self.stand(x, y, BlockKind::Pillar, self.site.height);
+                self.stand(x, y + 1, BlockKind::Pillar, self.site.height);
+            }
+        }
+    }
+
+    /// Rows of benches either side of an aisle.
+    fn pews(&mut self) {
+        let size = self.size();
+        for y in (3..size.y - 3).step_by(3) {
+            for x in 3..size.x - 3 {
+                if (x * 2 - (size.x - 1)).abs() > 3 {
+                    self.stand(x, y, BlockKind::Crate, 1.2);
+                }
+            }
+        }
+    }
+
+    /// Shell mounds thrown up across the open ground.
+    fn craters(&mut self, rng: &mut Rng) {
+        let size = self.size();
+        for _ in 0..size.x * size.y / 70 + 2 {
+            let at = IVec2::new(rng.i32(2..size.x - 4), rng.i32(2..size.y - 4));
+            for offset in [
+                IVec2::X,
+                IVec2::Y,
+                IVec2::ONE,
+                IVec2::new(2, 1),
+                IVec2::new(1, 2),
+            ] {
+                let p = at + offset;
+                self.stand(p.x, p.y, BlockKind::Platform, 1.2);
+            }
+        }
+    }
+
+    /// Partitions reaching in from both walls, leaving a way down the middle.
+    fn wards(&mut self) {
+        let size = self.size();
+        for y in (4..size.y - 3).step_by(5) {
+            for x in 1..size.x / 2 - 2 {
+                for px in [x, size.x - 1 - x] {
+                    self.stand(px, y, BlockKind::Pillar, 2.4);
                 }
             }
         }
@@ -671,7 +918,11 @@ impl Plot<'_> {
     fn ledge(&mut self, rng: &mut Rng) {
         let size = self.size();
         let first = rng.usize(..4);
-        let sides = if rng.bool() {
+        let hall = self.site.kind == RoomKind::Large;
+        let sides = if hall {
+            // A hall has galleries all about it, at two heights.
+            vec![first, (first + 1) % 4, (first + 2) % 4]
+        } else if rng.bool() {
             vec![first]
         } else {
             vec![first, (first + 2) % 4]
@@ -680,7 +931,11 @@ impl Plot<'_> {
             if self.site.used[side] {
                 continue;
             }
-            let height = rng.i32(4..=6);
+            let height = if hall {
+                rng.i32(5..=12)
+            } else {
+                rng.i32(4..=6)
+            };
             let deep = 2;
             let long = if side % 2 == 0 { size.y } else { size.x };
             let turned = rng.bool();
@@ -814,6 +1069,8 @@ fn furnish<'a>(
         site,
         tiles: vec![base; (wide * deep) as usize],
         keep: vec![false; (wide * deep) as usize],
+        gantry: None,
+        closet: None,
     };
     for y in 0..deep {
         for x in 0..wide {
@@ -828,6 +1085,17 @@ fn furnish<'a>(
     if plain {
         return plot;
     }
+    // The built things claim their ground first.
+    let mut built = plot.clone();
+    if site.kind == RoomKind::Large && rng.u32(..3) > 0 {
+        built.gantry(rng);
+    }
+    if matches!(site.kind, RoomKind::Large | RoomKind::Medium) && rng.bool() {
+        built.closet(rng);
+    }
+    if built.walkable(doors) {
+        plot = built;
+    }
     #[derive(Clone, Copy)]
     enum Feature {
         Dais,
@@ -835,6 +1103,13 @@ fn furnish<'a>(
         Pit,
         Columns,
         Clutter,
+        Ziggurat,
+        Bowl,
+        Causeway,
+        Nave,
+        Pews,
+        Craters,
+        Wards,
     }
     use Feature::*;
     let favoured = match region {
@@ -842,11 +1117,26 @@ fn furnish<'a>(
         Region::Pumpworks => [Pit, Pit],
         Region::ColdStore => [Clutter, Ledge],
         Region::Undercroft => [Columns, Dais],
+        Region::Cathedral => [Pews, Columns],
+        Region::AshFields => [Craters, Pit],
+        Region::Hospital => [Wards, Clutter],
     };
     let mut features = match site.kind {
         RoomKind::Objective => vec![Dais, Columns],
         RoomKind::Vertical => vec![Ledge, Columns],
-        RoomKind::Large => vec![favoured[rng.usize(..2)], Ledge, Columns, Clutter],
+        RoomKind::Large => {
+            // The landmark of the hall, three to a region.
+            let pieces = match region {
+                Region::Foundry => [Causeway, Ziggurat, Nave],
+                Region::Pumpworks => [Bowl, Causeway, Ziggurat],
+                Region::ColdStore => [Nave, Bowl, Causeway],
+                Region::Undercroft => [Ziggurat, Nave, Bowl],
+                Region::Cathedral => [Nave, Pews, Ziggurat],
+                Region::AshFields => [Craters, Bowl, Causeway],
+                Region::Hospital => [Wards, Nave, Causeway],
+            };
+            vec![pieces[rng.usize(..3)], Ledge, Clutter]
+        }
         RoomKind::Medium => vec![
             favoured[rng.usize(..2)],
             [Dais, Ledge, Pit, Columns][rng.usize(..4)],
@@ -862,12 +1152,74 @@ fn furnish<'a>(
             Pit => next.pit(rng),
             Columns => next.columns(rng),
             Clutter => next.clutter(rng),
+            Ziggurat => next.ziggurat(),
+            Bowl => next.bowl(),
+            Causeway => next.causeway(rng),
+            Nave => next.nave(),
+            Pews => next.pews(),
+            Craters => next.craters(rng),
+            Wards => next.wards(),
         }
         if next.walkable(doors) {
             plot = next;
         }
     }
     plot
+}
+
+/// What a level holds that its tiles cannot describe.
+#[derive(Default)]
+struct Built {
+    blocks: Vec<Block>,
+    lifts: Vec<Lift>,
+    pads: Vec<Vec3>,
+    closets: Vec<Door>,
+}
+
+/// The deck, posts, lift and jump pad of a gantry whose stair is in the tiles.
+fn gantry(built: &mut Built, plot: &Plot<'_>, row: i32, origin: Vec2) {
+    let size = plot.size();
+    let floor = plot.base();
+    let height = floor + GANTRY_STEPS as f32 * STEP;
+    let at = |x: i32, y: i32| origin + IVec2::new(x, y).as_vec2() * TILE;
+    let cuboid = |low: Vec2, high: Vec2, from: f32, to: f32, kind| Block {
+        min: Vec3::new(low.x, from, low.y),
+        max: Vec3::new(high.x, to, high.y),
+        kind,
+    };
+    let (from, to) = (2 + GANTRY_STEPS, size.x - 4);
+    built.blocks.push(cuboid(
+        at(from, row),
+        at(to, row + 2),
+        height - 0.3,
+        height,
+        BlockKind::Deck,
+    ));
+    for x in [from + (to - from) / 3, from + (to - from) * 2 / 3] {
+        let post = at(x, row);
+        built.blocks.push(cuboid(
+            post,
+            post + 0.4,
+            floor,
+            height - 0.3,
+            BlockKind::Pillar,
+        ));
+    }
+    built.lifts.push(Lift {
+        block: cuboid(
+            at(to, row),
+            at(to + 1, row + 2),
+            floor,
+            floor + 0.3,
+            BlockKind::Deck,
+        ),
+        bottom: floor + 0.3,
+        top: height,
+        goal: floor + 0.3,
+        ridden: false,
+    });
+    let pad = at(from + (to - from) / 2, row + 2) + Vec2::new(0.0, TILE / 2.0);
+    built.pads.push(Vec3::new(pad.x, floor, pad.y));
 }
 
 /// Draws a whole level. The same seed and size give the same level.
@@ -908,6 +1260,7 @@ pub fn generate(seed: u64, size: Size, region: Region, stale: &[String]) -> Aren
     }
 
     let mut placed: Vec<Placed> = Vec::new();
+    let mut built = Built::default();
     for (i, site) in grown.sites.iter().enumerate() {
         // The tiles just inside each doorway of this room, from its corner.
         let doors: Vec<IVec2> = grown
@@ -945,6 +1298,7 @@ pub fn generate(seed: u64, size: Size, region: Region, stale: &[String]) -> Aren
             props: Vec::new(),
             objective: Vec3::ZERO,
             neighbours: Vec::new(),
+            closet: None,
         };
         let middle = plot.size() / 2;
         let mut free = Vec::new();
@@ -954,6 +1308,9 @@ pub fn generate(seed: u64, size: Size, region: Region, stale: &[String]) -> Aren
                 let Some(c) = plot.cell(x, y) else { continue };
                 let tile = plot.tiles[c];
                 put(site.at + IVec2::new(x, y), tile);
+                if plot.closeted(x, y) {
+                    continue;
+                }
                 if (x, y) == (middle.x, middle.y) {
                     info.objective = centre(site.at + middle, tile.floor);
                 }
@@ -992,8 +1349,37 @@ pub fn generate(seed: u64, size: Size, region: Region, stale: &[String]) -> Aren
             });
             taken
         };
+        if let Some(row) = plot.gantry {
+            gantry(&mut built, &plot, row, world(site.at));
+        }
+        if let Some(at) = plot.closet {
+            let spot = centre(site.at + at + IVec2::new(2, 1), info.floor);
+            let low = world(site.at + at + IVec2::new(1, 3)) - Vec2::Y * 0.5;
+            built.closets.push(Door {
+                block: Block {
+                    min: Vec3::new(low.x, info.floor, low.y),
+                    max: Vec3::new(low.x + 3.0 * TILE, info.floor + 3.2, low.y + 0.5),
+                    kind: BlockKind::Wall,
+                },
+                open: false,
+                lift: 0.0,
+                locked: true,
+                keyed: false,
+                // It belongs to no room's lock-in.
+                room: usize::MAX,
+                closet: Some(spot),
+            });
+            info.closet = Some(spot);
+        }
         info.posts = take(2, &|at| level(at) && roomy.contains(at));
-        info.spawns = take(if big { 14 } else { 8 }, &|_| true);
+        info.spawns = take(
+            match site.kind {
+                RoomKind::Large => 28,
+                _ if big => 14,
+                _ => 8,
+            },
+            &|_| true,
+        );
         info.props = take(if big { 5 } else { 3 }, &level);
         placed.push(info);
     }
@@ -1030,6 +1416,24 @@ pub fn generate(seed: u64, size: Size, region: Region, stale: &[String]) -> Aren
             .filter(|&i| !grown.behind(i, g))
             .max_by_key(|&i| (!placed[i].main, placed[i].depth, i))
     });
+    arena.add_blocks(built.blocks);
+    arena.lifts = built.lifts;
+    arena.pads = built.pads;
+    arena.doors.extend(built.closets);
+    // Nothing is left standing inside what was built over it.
+    for room in &mut placed {
+        let lifts = &arena.lifts;
+        let clear = |at: &Vec3| {
+            let under_lift = lifts.iter().any(|l| {
+                at.xz().cmpge(l.block.min.xz() - 0.5).all()
+                    && at.xz().cmple(l.block.max.xz() + 0.5).all()
+            });
+            !under_lift && !collides(&arena, *at, 0.5, 2.0)
+        };
+        room.spawns.retain(clear);
+        room.posts.retain(clear);
+        room.props.retain(clear);
+    }
     for passage in &grown.passages {
         let level = |p: IVec2| {
             passage
@@ -1057,6 +1461,7 @@ pub fn generate(seed: u64, size: Size, region: Region, stale: &[String]) -> Aren
                 locked: locked == Some(passage.ends),
                 keyed: locked == Some(passage.ends),
                 room,
+                closet: None,
             });
         }
     }
@@ -1123,6 +1528,18 @@ fn light(arena: &mut Arena, rooms: &[Placed], passages: &[Vec3], rng: &mut Rng) 
             }
         }
     }
+    // A hall is too big for a few lamps: more hang low over its floor.
+    for room in rooms.iter().filter(|r| r.kind == RoomKind::Large) {
+        let c = room.center();
+        let half = (room.max - room.min) / 2.0;
+        let y = (room.floor + 7.0).min(room.ceil - 1.2);
+        for (x, z) in [(0.0, -0.6), (0.0, 0.6), (-0.6, 0.0), (0.6, 0.0), (0.0, 0.0)] {
+            arena.lights.push(Light {
+                pos: Vec3::new(c.x + half.x * x, y, c.z + half.y * z),
+                warm: true,
+            });
+        }
+    }
     for &at in passages {
         arena.lights.push(Light {
             pos: at + Vec3::Y * (PASSAGE_HEIGHT - 0.6),
@@ -1155,7 +1572,9 @@ fn light(arena: &mut Arena, rooms: &[Placed], passages: &[Vec3], rng: &mut Rng) 
         rng.shuffle(&mut faces);
         let mut hung: Vec<Torch> = Vec::new();
         for torch in faces {
-            if hung.len() < 7 && hung.iter().all(|t| t.pos.distance(torch.pos) > 6.0) {
+            // Halls have more wall to light.
+            let most = if room.kind == RoomKind::Large { 16 } else { 7 };
+            if hung.len() < most && hung.iter().all(|t| t.pos.distance(torch.pos) > 6.0) {
                 hung.push(torch);
             }
         }
@@ -1194,7 +1613,7 @@ pub fn all_floor_reachable(arena: &Arena) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{nav::NavField, physics::collides};
+    use crate::nav::NavField;
 
     /// Many seeds: the right size, everything reachable and nothing buried.
     #[test]
@@ -1202,7 +1621,8 @@ mod tests {
         for seed in 0..500 {
             let region = Region::ALL[seed as usize % 4];
             let arena = generate(seed, Size::default(), region, &[]);
-            assert_eq!(arena.rooms.len(), 17, "seed {seed}");
+            let size = Size::default();
+            assert_eq!(arena.rooms.len(), size.main + size.side, "seed {seed}");
             assert!(all_floor_reachable(&arena), "seed {seed} reach");
             for room in &arena.rooms {
                 assert!(room.spawns.len() >= 2, "seed {seed} {} spawns", room.name);
@@ -1274,5 +1694,76 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod openness {
+    use super::*;
+
+    #[test]
+    fn five_hundred_seeds_give_open_looping_levels() {
+        for seed in 0..500 {
+            let region = Region::ALL[seed as usize % 4];
+            let arena = generate(seed, Size::default(), region, &[]);
+            let halls: Vec<&Placed> = arena
+                .rooms
+                .iter()
+                .filter(|r| r.kind == RoomKind::Large)
+                .collect();
+            assert!(halls.len() >= 3, "seed {seed}: {} halls", halls.len());
+            for hall in halls {
+                let span = hall.max - hall.min;
+                assert!(span.min_element() >= 30.0, "seed {seed}: {span}");
+                assert!(hall.ceil - hall.floor >= 12.0, "seed {seed}");
+            }
+            // Each link is counted from both of its ends.
+            let links: usize = arena
+                .rooms
+                .iter()
+                .map(|r| r.neighbours.len())
+                .sum::<usize>()
+                / 2;
+            assert!(links >= arena.rooms.len() - 1 + LEAST_LOOPS, "seed {seed}");
+            for room in arena.rooms.iter().filter(|r| r.kind != RoomKind::Large) {
+                assert!(
+                    room.neighbours.len() <= WAYS_OUT,
+                    "seed {seed}: {}",
+                    room.name
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod features {
+    use super::*;
+
+    #[test]
+    fn halls_have_walkways_to_pass_under_and_closets_to_spring() {
+        let (mut decks, mut closets) = (0, 0);
+        for seed in 0..100 {
+            let arena = generate(seed, Size::default(), Region::Foundry, &[]);
+            closets += arena.doors.iter().filter(|d| d.closet.is_some()).count();
+            for deck in arena.blocks.iter().filter(|b| b.kind == BlockKind::Deck) {
+                if deck.max.x - deck.min.x < 3.0 {
+                    continue;
+                }
+                decks += 1;
+                let middle = (deck.min + deck.max) / 2.0;
+                let floor = arena.height_at(middle.xz());
+                // There is room to walk beneath, and to stand on top.
+                assert!(floor + 2.0 < deck.min.y, "seed {seed}");
+                assert!(!collides(
+                    &arena,
+                    middle.with_y(deck.max.y + 0.05),
+                    0.4,
+                    1.8
+                ));
+            }
+            assert_eq!(arena.lifts.len(), arena.pads.len());
+        }
+        assert!(decks > 100 && closets > 100, "{decks} {closets}");
     }
 }

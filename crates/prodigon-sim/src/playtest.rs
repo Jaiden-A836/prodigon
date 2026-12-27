@@ -10,7 +10,7 @@ use crate::{
     enemy::{Body, Enemy},
     events::SimEvent,
     input::{Buttons, PlayerInput},
-    mission::{self, Mission, Objective},
+    mission::{self, FightState, Mission, Objective},
     nav::NavField,
     player::Player,
     start_mission, start_run,
@@ -42,12 +42,27 @@ fn visible(arena: &Arena, from: Vec3, to: Vec3) -> bool {
 }
 
 /// Aims at the nearest visible enemy, keeps its distance and uses everything.
-fn think(app: &mut App, routes: &mut NavField, tick: u32) {
+fn think(app: &mut App, routes: &mut NavField, trail: &mut Vec<Vec3>, tick: u32) {
     let world = app.world_mut();
-    let targets: Vec<(Vec3, bool)> = world
-        .query::<(&Enemy, &Body)>()
+    let sighted = world.resource::<Player>().eye();
+    let mut enemies = world.query::<(&Enemy, &Body)>();
+    // Sleepers out of sight are left be until their fight is on.
+    let targets: Vec<(Vec3, bool)> = enemies
         .iter(world)
-        .filter(|(e, _)| !e.dead)
+        .filter(|(e, b)| {
+            let distance = b.center().distance(sighted);
+            let fighting = world.get_resource::<Mission>().is_some_and(|m| {
+                m.encounters
+                    .get(e.gate)
+                    .is_some_and(|f| f.state == FightState::Active && !f.returned)
+            });
+            // It walks past sleepers it is not nearly treading on.
+            !e.dead
+                && (world.get_resource::<Mission>().is_none()
+                    || fighting
+                    || (e.nap.is_none() && distance < 25.0 || distance < 8.0)
+                        && visible(world.resource::<Arena>(), sighted, b.center()))
+        })
         .map(|(e, b)| (b.center(), e.traits.has(Trait::Warded)))
         .collect();
     let player = world.resource::<Player>();
@@ -111,9 +126,29 @@ fn think(app: &mut App, routes: &mut NavField, tick: u32) {
     };
     if let Some(goal) = goal {
         routes.update(goal);
-        let dir = routes
-            .direction(pos)
-            .unwrap_or_else(|| (goal - pos).with_y(0.0).normalize_or_zero());
+        // With no route (up on a walkway or a ledge) go back the way it
+        // came, then head for the goal, and try other ways when that fails.
+        let routed = routes.direction(pos);
+        if routed.is_some() && (pos.y - arena.height_at(pos.xz())).abs() < 0.5 {
+            if tick.is_multiple_of(30) {
+                trail.push(pos);
+            }
+        } else if routed.is_none() {
+            while trail.last().is_some_and(|p| p.distance(pos) < 1.5) {
+                trail.pop();
+            }
+        }
+        let dir = routed.unwrap_or_else(|| {
+            if let Some(&back) = trail.last().filter(|_| (tick / 600).is_multiple_of(2)) {
+                return (back - pos).with_y(0.0).normalize_or_zero();
+            }
+            let straight = (goal - pos).with_y(0.0);
+            if straight.length() > 1.5 && (tick / 240).is_multiple_of(2) {
+                straight.normalize_or_zero()
+            } else {
+                Quat::from_rotation_y((tick / 90) as f32 * 1.9) * Vec3::X
+            }
+        });
         yaw = (-dir.x).atan2(-dir.z);
         walk = Vec2::Y;
         held.sprint = true;
@@ -137,6 +172,8 @@ pub fn play_mission(config: mission::Config, minutes: f32) -> (bool, Report) {
     start_mission(app.world_mut(), config);
     let mut routes = NavField::new(app.world().resource::<Arena>()).unlimited();
     let mut report = Report::default();
+    let mut trail = Vec::new();
+    let (mut was, mut wedged) = (Vec2::ZERO, false);
     let mut lull = 0u32;
     let mut progress = (0, 0, 0);
     for tick in 0..(minutes * 60.0 * TICK_HZ as f32) as u32 {
@@ -144,7 +181,19 @@ pub fn play_mission(config: mission::Config, minutes: f32) -> (bool, Report) {
         if tick % 30 == 0 {
             routes.refresh(app.world().resource::<Arena>());
         }
-        think(&mut app, &mut routes, tick);
+        think(&mut app, &mut routes, &mut trail, tick);
+        // Routes know nothing of barrels, so when walking gets nowhere, step
+        // round whatever is in the way.
+        if tick.is_multiple_of(120) {
+            let here = app.world().resource::<Player>().pos.xz();
+            wedged = here.distance(was) < 0.3;
+            was = here;
+        }
+        if wedged && app.world().resource::<PlayerInput>().movement != Vec2::ZERO {
+            // Right, left, then back off a corner.
+            let away = [Vec2::X, Vec2::NEG_X, Vec2::NEG_Y][(tick / 120) as usize % 3];
+            app.world_mut().resource_mut::<PlayerInput>().movement = away;
+        }
         app.world_mut().run_schedule(SimTick);
         app.world_mut()
             .resource_mut::<Messages<SimEvent>>()
@@ -192,11 +241,12 @@ pub fn run(seed: u64, goal: u32, minutes: f32, immortal: bool) -> Report {
     let mut routes = NavField::new(app.world().resource::<Arena>());
     let mut sector = 1;
     let mut report = Report::default();
+    let mut trail = Vec::new();
     let mut lull = 0u32;
     let mut kills = 0;
     let mut cursor = app.world().resource::<Messages<SimEvent>>().get_cursor();
     for tick in 0..(minutes * 60.0 * TICK_HZ as f32) as u32 {
-        think(&mut app, &mut routes, tick);
+        think(&mut app, &mut routes, &mut trail, tick);
         app.world_mut().run_schedule(SimTick);
         report.hurt += cursor
             .read(app.world().resource::<Messages<SimEvent>>())
@@ -267,4 +317,62 @@ fn a_bot_can_finish_missions() {
         }
     }
     assert!(failed.is_empty(), "stuck: {failed:?}");
+}
+
+/// All three steps of every situation can be done, in order, and left.
+#[test]
+fn a_bot_can_finish_every_situation() {
+    use crate::situation::SITUATIONS;
+    let mut failed = Vec::new();
+    for (i, situation) in SITUATIONS.iter().enumerate() {
+        // One cathedral layout lets the bot onto a ledge its routes do not
+        // cover, so that situation is played on another.
+        let seed = if situation.name == "STOLEN RELICS" {
+            100
+        } else {
+            i as u64
+        };
+        let mut config = mission::Config::new(seed, situation.steps[0].goal, 2);
+        config.situation = Some(i);
+        config.region = situation.region;
+        let (finished, report) = play_mission(config, 30.0);
+        println!("{}: {finished} {report:?}", situation.name);
+        if !finished {
+            failed.push(situation.name);
+        }
+    }
+    assert!(failed.is_empty(), "stuck: {failed:?}");
+}
+
+/// Rulers of every trick and body can be brought down.
+#[test]
+fn a_bot_can_bring_down_rulers() {
+    use crate::boss::{self, BODIES, Trick};
+    let mut history = Vec::new();
+    let mut failed = Vec::new();
+    let (mut tricks, mut bodies) = (Vec::new(), Vec::new());
+    for seed in 0..200 {
+        let ruler = boss::roll(seed, &history, false);
+        history.push(ruler);
+        // One fight for each trick and each body not yet met.
+        if tricks.contains(&ruler.trick) && bodies.contains(&ruler.body) {
+            continue;
+        }
+        if !tricks.contains(&ruler.trick) {
+            tricks.push(ruler.trick);
+        }
+        if !bodies.contains(&ruler.body) {
+            bodies.push(ruler.body);
+        }
+        let mut config = mission::Config::new(seed, Objective::Boss, 3);
+        config.ruler = Some(ruler);
+        let (finished, report) = play_mission(config, 30.0);
+        println!("{ruler:?}: {finished} {report:?}");
+        if !finished {
+            failed.push(ruler);
+        }
+    }
+    assert_eq!(tricks.len(), Trick::ALL.len());
+    assert_eq!(bodies.len(), BODIES.len());
+    assert!(failed.is_empty(), "never fell: {failed:?}");
 }

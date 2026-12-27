@@ -2,13 +2,14 @@
 //! twists add to any of them.
 
 use bevy::prelude::*;
-use prodigon_sim::weapons::{Action, Barrel, Core, Frame, Gun, ShotKind};
+use prodigon_sim::weapons::{Action, Barrel, Core, Frame, Gun, ShotKind, Sight, Stock};
 
+use super::arsenal;
 use super::{Rig, bar, blank, collar, grip, left_arm, part, right_arm, tile};
 use crate::render::model::{Bone, Model};
 
 /// A lit line along the gun.
-fn glow(model: &mut Model, tile: u8, from: [f32; 3], to: [f32; 3], radius: f32) {
+pub(super) fn glow(model: &mut Model, tile: u8, from: [f32; 3], to: [f32; 3], radius: f32) {
     model.glow_tube(
         tile,
         5,
@@ -20,7 +21,7 @@ fn glow(model: &mut Model, tile: u8, from: [f32; 3], to: [f32; 3], radius: f32) 
 }
 
 /// Grip, hand and a plain receiver, which every type starts from.
-fn receiver(tile: u8, half: f32, length: f32) -> Model {
+pub(super) fn receiver(tile: u8, half: f32, length: f32) -> Model {
     let half = half * 0.62;
     let length = length * 0.8;
     let mut body = blank();
@@ -58,7 +59,13 @@ fn receiver(tile: u8, half: f32, length: f32) -> Model {
     body
 }
 
-fn done(frame: Frame, mut body: Model, mut moving: Model, muzzle: [f32; 3], support: f32) -> Rig {
+pub(super) fn done(
+    frame: Frame,
+    mut body: Model,
+    mut moving: Model,
+    muzzle: [f32; 3],
+    support: f32,
+) -> Rig {
     // Held a little high, where the camera can read the shape.
     body.lift(0.02);
     moving.lift(0.02);
@@ -454,6 +461,21 @@ pub(super) fn frame(frame: Frame) -> Rig {
         Frame::Toll => toll(),
         Frame::Choir => choir(),
         Frame::Crucible => crucible(),
+        Frame::Twinspit => arsenal::twinspit(),
+        Frame::Flare => arsenal::flare(),
+        Frame::Coachlock => arsenal::coachlock(),
+        Frame::Punch => arsenal::punch(),
+        Frame::Thresher => arsenal::thresher(),
+        Frame::Drill => arsenal::drill(),
+        Frame::Doorknocker => arsenal::doorknocker(),
+        Frame::Fan => arsenal::fan(),
+        Frame::Bellows => arsenal::bellows(),
+        Frame::Hopper => arsenal::hopper(),
+        Frame::Longnail => arsenal::longnail(),
+        Frame::Arbalest => arsenal::arbalest(),
+        Frame::Prism => arsenal::prism(),
+        Frame::Stovepipe => arsenal::stovepipe(),
+        Frame::Anvil => arsenal::anvil(),
         Frame::Riveter => super::riveter(),
         Frame::Boiler => super::boiler(),
         Frame::Lance => super::lance(),
@@ -524,6 +546,45 @@ pub(super) fn fit(rig: &mut Rig, gun: Gun) {
             );
         }
         Some(Barrel::Choked) => collar(body, tile::BRASS, x, y, near - 0.02, 0.042, 0.05),
+        None => {}
+    }
+    match gun.sight {
+        Some(Sight::Ring) => {
+            part(body, tile::IRON, [0.0, 0.075, -0.04], [0.012, 0.04, 0.012]);
+            collar(body, tile::BRASS, 0.0, 0.11, -0.04, 0.028, 0.012);
+        }
+        Some(Sight::Scope) => {
+            part(body, tile::IRON, [0.0, 0.07, -0.02], [0.02, 0.03, 0.08]);
+            collar(body, tile::STEEL, 0.0, 0.105, -0.02, 0.027, 0.15);
+            collar(body, tile::BRASS, 0.0, 0.105, -0.1, 0.034, 0.025);
+        }
+        Some(Sight::Lens) => {
+            part(body, tile::IRON, [0.0, 0.075, -0.05], [0.012, 0.045, 0.012]);
+            part(body, tile::ARC, [0.0, 0.115, -0.05], [0.04, 0.035, 0.008]);
+        }
+        Some(Sight::Heat) => {
+            part(body, tile::RUST, [0.0, 0.08, -0.03], [0.045, 0.045, 0.06]);
+            part(
+                body,
+                tile::SULFUR,
+                [0.0, 0.08, 0.002],
+                [0.028, 0.028, 0.006],
+            );
+        }
+        None => {}
+    }
+    match gun.stock {
+        Some(Stock::Padded) => part(body, tile::GLOVE, [0.0, -0.02, 0.17], [0.075, 0.11, 0.06]),
+        Some(Stock::Braced) => {
+            part(body, tile::IRON, [0.0, -0.01, 0.15], [0.035, 0.05, 0.14]);
+            part(body, tile::STEEL, [0.0, -0.07, 0.17], [0.035, 0.09, 0.03]);
+        }
+        Some(Stock::Folding) => {
+            for side in [-0.04, 0.04] {
+                part(body, tile::STEEL, [side, 0.0, 0.14], [0.01, 0.018, 0.13]);
+            }
+        }
+        Some(Stock::Light) => part(body, tile::RUST, [0.0, 0.0, 0.15], [0.025, 0.035, 0.13]),
         None => {}
     }
     // The action sits on the left of the receiver, in view.
@@ -642,6 +703,51 @@ pub fn projectile(kind: ShotKind) -> Model {
             for x in [-0.08, 0.08] {
                 part(&mut model, tile::STEEL, [x, 0.0, -0.28], [0.09, 0.02, 0.05]);
             }
+        }
+        ShotKind::Flare => {
+            bar(
+                &mut model,
+                tile::FLASH,
+                6,
+                0.0,
+                0.0,
+                &[(0.08, 0.05, 0.05), (-0.08, 0.06, 0.06)],
+            );
+        }
+        ShotKind::Dart => {
+            part(
+                &mut model,
+                tile::STEEL,
+                [0.0, 0.0, 0.0],
+                [0.025, 0.025, 0.55],
+            );
+            part(&mut model, tile::RUST, [0.0, 0.0, 0.24], [0.1, 0.012, 0.09]);
+        }
+        ShotKind::Rocket => {
+            bar(
+                &mut model,
+                tile::RUST,
+                7,
+                0.0,
+                0.0,
+                &[(0.2, 0.07, 0.07), (-0.16, 0.08, 0.08), (-0.3, 0.004, 0.004)],
+            );
+            part(
+                &mut model,
+                tile::HAZARD,
+                [0.0, 0.0, 0.2],
+                [0.24, 0.02, 0.08],
+            );
+            part(
+                &mut model,
+                tile::FLASH,
+                [0.0, 0.0, 0.26],
+                [0.08, 0.08, 0.06],
+            );
+        }
+        ShotKind::Weight => {
+            part(&mut model, tile::IRON, [0.0, 0.0, 0.0], [0.5, 0.5, 0.3]);
+            part(&mut model, tile::STEEL, [0.0, 0.0, -0.3], [0.8, 0.6, 0.22]);
         }
         ShotKind::Scrap => {
             part(&mut model, tile::RUST, [0.0, 0.0, 0.0], [0.2, 0.15, 0.17]);

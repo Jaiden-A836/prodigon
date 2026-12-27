@@ -6,6 +6,8 @@ use prodigon_sim::weapons::{Frame, Gun};
 
 use super::model::{BONES, Bone, Model};
 
+mod arsenal;
+pub use arsenal::melee;
 mod frames;
 
 pub use frames::{projectile, rod};

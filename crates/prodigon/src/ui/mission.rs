@@ -12,6 +12,7 @@ use prodigon_sim::{
     campaign::Upgrade,
     enemy::Enemy,
     events::SimEvent,
+    garrison::{TALK_REACH, Vanguard},
     mission::{Mission, elite_name},
     player::Player,
 };
@@ -204,7 +205,11 @@ fn map(
             }
         }
     }
-    for door in arena.doors.iter().filter(|d| d.solid()) {
+    for door in arena
+        .doors
+        .iter()
+        .filter(|d| d.solid() && d.closet.is_none())
+    {
         let (low, high) = (door.block.min.xz(), door.block.max.xz());
         if !shown((low + high) / 2.0) {
             continue;
@@ -244,7 +249,10 @@ fn map(
 }
 
 fn boss_bar(painter: &Painter, full: Rect, enemies: &Query<&Enemy>) {
-    let Some(boss) = enemies.iter().find(|e| e.species.is_boss() && !e.dead) else {
+    let Some(boss) = enemies
+        .iter()
+        .find(|e| e.species.is_boss() && !e.dead && e.nap.is_none())
+    else {
         return;
     };
     let centre = Pos2::new(full.center().x, full.top() + 112.0);
@@ -291,11 +299,15 @@ impl Notices {
             .collect();
         for event in events {
             let text = match event {
-                SimEvent::ScrapFound { amount } => format!("{amount} SCRAP"),
+                SimEvent::IronFound { amount } => format!("{amount} IRON"),
                 SimEvent::KeyTaken => "YOU GOT THE IRON KEY".into(),
                 SimEvent::RoomSealed => "THE DOORS SLAM SHUT".into(),
                 SimEvent::RoomCleared => "THE ROOM IS CLEAR".into(),
                 SimEvent::ObjectiveStep => "OBJECTIVE ADVANCED".into(),
+                SimEvent::SideDone { kind } => format!("DONE: {}", kind.brief()),
+                SimEvent::Surprised { kind } => kind.news().into(),
+                SimEvent::StageCleared => "CHECKPOINT - ON TO THE NEXT".into(),
+                SimEvent::Recalled => "YOUR SUIT PULLED YOU BACK. IT CANNOT AGAIN".into(),
                 SimEvent::ObjectiveComplete => "THE WAY OUT IS OPEN".into(),
                 SimEvent::Raised { .. } => "SOMETHING GETS BACK UP".into(),
                 _ => continue,
@@ -310,6 +322,7 @@ impl Notices {
 
 #[allow(clippy::too_many_arguments)]
 fn draw(
+    vanguards: Query<&Vanguard>,
     mut contexts: EguiContexts,
     state: Res<State<Screen>>,
     origin: Res<SettingsOrigin>,
@@ -343,27 +356,55 @@ fn draw(
                 Some(offer) => format!(
                     "NEXT: {} - {}",
                     offer.config.region.name(),
-                    offer.config.objective.name()
+                    offer.config.title()
                 ),
                 None => String::new(),
             };
-            text(painter, head, 15.0, palette::BRONZE, goal);
-            if let Some(station) = base::in_reach(player.pos) {
-                prompt = Some(format!("[{key}] {}", station.name()));
+            let arriving = base.as_ref().is_some_and(|base| base.arrival.is_some());
+            if !arriving {
+                text(painter, head, 15.0, palette::BRONZE, goal);
+                if let Some(station) = base::in_reach(player.pos) {
+                    prompt = Some(format!("[{key}] {}", station.name()));
+                } else if let Some(vanguard) = vanguards
+                    .iter()
+                    .find(|v| v.pos.xz().distance(player.pos.xz()) < TALK_REACH)
+                {
+                    prompt = Some(format!("[{key}] {}", vanguard.speaker.name()));
+                }
             }
         } else if let Some(mission) = &mission {
             let objective = mission.config.objective;
             let line = if mission.complete {
-                "DONE - GET TO THE LIFT".to_string()
+                "DONE - GET TO THE GATE".to_string()
             } else {
-                format!(
-                    "{}  {}/{}",
-                    objective.brief(),
-                    mission.done,
-                    objective.count()
-                )
+                let label = mission.step().map_or(objective.brief(), |s| s.label);
+                let part = format!("{label}  {}/{}", mission.done, mission.need());
+                if mission.plan.len() > 1 {
+                    format!("{}.  {part}", mission.stage + 1)
+                } else {
+                    part
+                }
             };
             text(painter, head, 18.0, palette::SULFUR, line);
+            // The optional work, under the compass.
+            for (row, side) in mission.sides.iter().enumerate() {
+                let done = !side.kind.at_the_end() && side.met(mission, &player);
+                let tint = if done {
+                    palette::BRONZE
+                } else {
+                    palette::PARCHMENT
+                };
+                let mark = if done { "+" } else { "-" };
+                let count = side.kind.need();
+                let part = if count > 1 && !done {
+                    format!("  {}/{count}", side.got)
+                } else {
+                    String::new()
+                };
+                let at = head + Vec2::Y * (84.0 + row as f32 * 16.0);
+                let line = format!("{mark} {}{part}", side.kind.brief());
+                text(painter, at, 11.0, tint, line);
+            }
             compass(painter, full, &player, &mission.targets(&arena));
             let keen = campaign.profile.owned(Upgrade::Cartography) > 0;
             map(painter, full, mission, &arena, &player, keen);

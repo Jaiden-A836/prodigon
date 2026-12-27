@@ -1,8 +1,11 @@
-//! What a weapon is: one of sixteen types, up to three parts and a twist. All
+//! What a weapon is: one of sixteen types, a grade and up to six parts. All
 //! of it is plain data, so a gun can be saved exactly as it was found.
 
+use crate::gear::{Curse, Power};
 use fastrand::Rng;
 use serde::{Deserialize, Serialize};
+
+use super::items::{Piece, Rarity, Sight, Slot, Stat, Stock, fits_sight};
 
 /// How a type delivers its damage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,10 +91,40 @@ frames! {
     Toll: "TOLL", "BREAK WIND-UPS", "PEAL", Cone, 45.0, 1, 0.0, 14.0, 1.4, 6.0, 9.0;
     Choir: "CHOIR", "SEND HELPERS", "RECALL", Shot, 14.0, 1, 0.3, 30.0, 0.9, 1.0, 2.0;
     Crucible: "CRUCIBLE", "END THE ROOM", "NONE", Shot, 40.0, 1, 0.0, 60.0, 2.0, 0.0, 3.0;
+    Twinspit: "TWINSPIT", "A BARREL PER TRIGGER", "OTHER BARREL", Ray, 13.0, 1, 0.01, 40.0, 0.17, 0.17, 2.0;
+    Flare: "FLARE PISTOL", "MARK AND BURN", "SIGNAL", Shot, 30.0, 1, 0.005, 40.0, 0.7, 5.0, 3.0;
+    Coachlock: "COACHLOCK", "ONE VAST SHOT", "HIP BLAST", Ray, 170.0, 1, 0.002, 45.0, 2.0, 3.5, 24.0;
+    Punch: "TICKET PUNCH", "STACK, THEN CASH", "CASH IN", Ray, 18.0, 1, 0.006, 45.0, 0.24, 1.2, 2.0;
+    Thresher: "THRESHER", "SPINS UP HOT", "VENT STEAM", Ray, 9.0, 1, 0.035, 35.0, 0.11, 2.0, 2.0;
+    Drill: "STEAM DRILL", "BORE THROUGH PLATE", "LUNGE", Cone, 15.0, 1, 0.0, 4.2, 0.1, 2.0, 1.0;
+    Doorknocker: "DOORKNOCKER", "THROWS YOU BOTH", "BOTH BARRELS", Ray, 14.0, 8, 0.13, 16.0, 1.1, 3.0, 4.0;
+    Fan: "SHRAPNEL FAN", "CUT A WIDE LINE", "FULL CIRCLE", Ray, 9.0, 14, 0.3, 18.0, 0.9, 4.0, 1.5;
+    Bellows: "FROST BELLOWS", "FREEZE, THEN BREAK", "SHATTER", Cone, 4.0, 1, 0.0, 8.0, 0.1, 2.5, 0.3;
+    Hopper: "GIB HOPPER", "FEEDS ON THE FALLEN", "SPEW", Shot, 40.0, 1, 0.02, 35.0, 0.5, 2.5, 6.0;
+    Longnail: "LONGNAIL", "HOLD TO DRIVE IT HOME", "SIGHT", Ray, 70.0, 1, 0.0, 90.0, 0.9, 0.0, 14.0;
+    Arbalest: "ARBALEST", "KILLS WITHOUT A SOUND", "PINNING BOLT", Shot, 95.0, 1, 0.0, 45.0, 1.1, 4.0, 8.0;
+    Prism: "SPLIT PRISM", "FORKS ONTO THE MARKED", "MARK", Ray, 7.0, 1, 0.0, 30.0, 0.09, 0.4, 0.5;
+    Stovepipe: "STOVEPIPE", "STEER THE ROCKET", "STEER", Shot, 90.0, 1, 0.0, 60.0, 1.3, 0.0, 10.0;
+    Anvil: "ANVIL", "WEIGHT FROM ABOVE", "THREE IN A ROW", Shot, 100.0, 1, 0.0, 35.0, 1.4, 6.0, 12.0;
 }
 
 /// Kills that fill the Crucible.
 pub const CRUCIBLE_CHARGE: u32 = 12;
+
+impl Frame {
+    /// The Precision types, whose head hits count double.
+    pub fn is_precise(self) -> bool {
+        matches!(
+            self,
+            Self::Lance | Self::Harpoon | Self::Longnail | Self::Arbalest | Self::Prism
+        )
+    }
+
+    /// The types that build up power while the trigger is held.
+    pub fn charges(self) -> bool {
+        self == Self::Longnail
+    }
+}
 
 macro_rules! parts {
     ($(#[$doc:meta])* $kind:ident { $($id:ident: $name:literal, $note:literal, $damage:literal, $cooldown:literal;)* }) => {
@@ -212,29 +245,6 @@ twists! {
     Longshot: "LONG SHOT", "HARDER THE FURTHER AWAY";
 }
 
-/// How much behaviour a gun has.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub enum Quality {
-    #[default]
-    Plain,
-    Worked,
-    Forged,
-    Cursed,
-    Named,
-}
-
-impl Quality {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Plain => "PLAIN",
-            Self::Worked => "WORKED",
-            Self::Forged => "FORGED",
-            Self::Cursed => "CURSED IRON",
-            Self::Named => "NAMED",
-        }
-    }
-}
-
 /// The highest mark a gun can carry.
 pub const MARKS: u8 = 5;
 
@@ -246,11 +256,17 @@ pub struct Gun {
     pub action: Option<Action>,
     pub core: Option<Core>,
     pub twist: Option<Twist>,
-    pub quality: Quality,
+    pub sight: Option<Sight>,
+    pub stock: Option<Stock>,
+    #[serde(rename = "quality")]
+    pub rarity: Rarity,
     /// 1 to 5; each adds a little damage.
     pub mark: u8,
     /// Which of the named guns this is.
     pub named: Option<u8>,
+    /// The drawback it carries for its extra bite.
+    #[serde(default)]
+    pub curse: Option<Curse>,
     /// Picks the nickname.
     pub tag: u16,
 }
@@ -293,6 +309,135 @@ named! {
     "LAST PSALM": Choir, Split, KillFed, Blood, Greed;
 }
 
+/// Uniques past the first twelve, whose parts are rolled from their place in
+/// the list.
+const MORE: [(&str, Frame); 48] = [
+    ("GLASSMOUTH", Frame::Riveter),
+    ("THE DEACON", Frame::Boiler),
+    ("NIGHT SOIL", Frame::Spiker),
+    ("HONEST JOHN", Frame::Stub),
+    ("PALE ANSWER", Frame::Lance),
+    ("THE AUNT", Frame::Mortar),
+    ("GRAVE TITHE", Frame::Harpoon),
+    ("CINDERELLA", Frame::Furnace),
+    ("THE MAGPIE KING", Frame::Lodestone),
+    ("SECOND WIFE", Frame::Limpet),
+    ("MATINS", Frame::Toll),
+    ("THE CONGREGATION", Frame::Choir),
+    ("SUNDERING", Frame::Crucible),
+    ("BOTH BARRELS", Frame::Twinspit),
+    ("LANTERN JACK", Frame::Flare),
+    ("THE MAGISTRATE", Frame::Coachlock),
+    ("FARE DODGER", Frame::Punch),
+    ("HARVEST HOME", Frame::Thresher),
+    ("TOOTH PULLER", Frame::Drill),
+    ("BAILIFF", Frame::Doorknocker),
+    ("PEACOCK", Frame::Fan),
+    ("OLD WINTER", Frame::Bellows),
+    ("GLUTTON'S GUT", Frame::Hopper),
+    ("THE SURVEYOR", Frame::Longnail),
+    ("CHURCH MOUSE", Frame::Arbalest),
+    ("STAINED GLASS", Frame::Prism),
+    ("CHIMNEY SWEEP", Frame::Stovepipe),
+    ("LAST STRAW", Frame::Anvil),
+    ("SAINT ELMO", Frame::ArcCoil),
+    ("MILLSTONE", Frame::Ripsaw),
+    ("PILE DRIVER", Frame::Ram),
+    ("WIDOWMAKER", Frame::Boiler),
+    ("THE HERON", Frame::Lance),
+    ("DOG'S DINNER", Frame::Riveter),
+    ("PRAYER WHEEL", Frame::Thresher),
+    ("NUMBER NINE", Frame::Coachlock),
+    ("BRIAR", Frame::Spiker),
+    ("THE BEADLE", Frame::Stub),
+    ("SCOLD'S BRIDLE", Frame::Harpoon),
+    ("FAT TUESDAY", Frame::Mortar),
+    ("ASH WEDNESDAY", Frame::Furnace),
+    ("JUDGEMENT", Frame::Anvil),
+    ("THE COMET", Frame::Stovepipe),
+    ("MORNING STAR", Frame::Prism),
+    ("QUIET MARY", Frame::Arbalest),
+    ("THE MENAGERIE", Frame::Hopper),
+    ("GALLOW'S HUMOUR", Frame::Punch),
+    ("THE DROWNING", Frame::Bellows),
+];
+
+/// What each unique breaks. The last twenty break two rules and are mythical.
+const POWERS: [(Power, Option<Power>); 60] = [
+    (Power::Leeching, None),
+    (Power::Kindling, None),
+    (Power::Frostbite, None),
+    (Power::Concussive, None),
+    (Power::Shoving, None),
+    (Power::Branding, None),
+    (Power::Arcing, None),
+    (Power::Executioner, None),
+    (Power::Giantslayer, None),
+    (Power::FirstBlood, None),
+    (Power::Desperate, None),
+    (Power::Skyborne, None),
+    (Power::Running, None),
+    (Power::Bursting, None),
+    (Power::Plating, None),
+    (Power::Quickening, None),
+    (Power::Thrifty, None),
+    (Power::Echoing, None),
+    (Power::Bounty, None),
+    (Power::Intimate, None),
+    (Power::Leeching, None),
+    (Power::Kindling, None),
+    (Power::Frostbite, None),
+    (Power::Concussive, None),
+    (Power::Shoving, None),
+    (Power::Branding, None),
+    (Power::Arcing, None),
+    (Power::Executioner, None),
+    (Power::Giantslayer, None),
+    (Power::FirstBlood, None),
+    (Power::Desperate, None),
+    (Power::Skyborne, None),
+    (Power::Running, None),
+    (Power::Bursting, None),
+    (Power::Plating, None),
+    (Power::Quickening, None),
+    (Power::Thrifty, None),
+    (Power::Echoing, None),
+    (Power::Bounty, None),
+    (Power::Intimate, None),
+    (Power::Leeching, Some(Power::Concussive)),
+    (Power::Kindling, Some(Power::Desperate)),
+    (Power::Frostbite, Some(Power::Echoing)),
+    (Power::Concussive, Some(Power::Shoving)),
+    (Power::Shoving, Some(Power::Skyborne)),
+    (Power::Branding, Some(Power::Bounty)),
+    (Power::Arcing, Some(Power::Branding)),
+    (Power::Executioner, Some(Power::Running)),
+    (Power::Giantslayer, Some(Power::Intimate)),
+    (Power::FirstBlood, Some(Power::Arcing)),
+    (Power::Desperate, Some(Power::Bursting)),
+    (Power::Skyborne, Some(Power::Leeching)),
+    (Power::Running, Some(Power::Executioner)),
+    (Power::Bursting, Some(Power::Plating)),
+    (Power::Plating, Some(Power::Kindling)),
+    (Power::Quickening, Some(Power::Giantslayer)),
+    (Power::Thrifty, Some(Power::Quickening)),
+    (Power::Echoing, Some(Power::Frostbite)),
+    (Power::Bounty, Some(Power::FirstBlood)),
+    (Power::Intimate, Some(Power::Thrifty)),
+];
+
+/// How many guns have names of their own.
+pub const UNIQUES: usize = 60;
+
+/// The name of a unique.
+pub fn unique_name(index: usize) -> &'static str {
+    let index = index % UNIQUES;
+    match NAMED.get(index) {
+        Some(named) => named.name,
+        None => MORE[index - NAMED.len()].0,
+    }
+}
+
 const NICKNAMES: [&str; 16] = [
     "GRUDGE",
     "TITHE",
@@ -323,53 +468,199 @@ impl Gun {
     }
 
     pub fn named(index: usize, mark: u8) -> Self {
-        let n = &NAMED[index % NAMED.len()];
+        let index = index % UNIQUES;
+        let rarity = if POWERS[index].1.is_some() {
+            Rarity::Mythical
+        } else {
+            Rarity::Legendary
+        };
+        if index >= NAMED.len() {
+            let mut rng = Rng::with_seed(index as u64 * 7919 + 11);
+            let frame = MORE[index - NAMED.len()].1;
+            return Self {
+                rarity,
+                named: Some(index as u8),
+                tag: index as u16,
+                ..Self::roll(&mut rng, frame, Rarity::Rare, mark)
+            };
+        }
+        let n = &NAMED[index];
         Self {
             frame: n.frame,
             barrel: Some(n.barrel),
             action: Some(n.action),
             core: Some(n.core),
             twist: Some(n.twist),
-            quality: Quality::Named,
+            sight: None,
+            stock: None,
+            rarity,
             mark: mark.clamp(1, MARKS),
-            named: Some((index % NAMED.len()) as u8),
+            named: Some(index as u8),
+            curse: None,
             tag: index as u16,
         }
     }
 
-    /// A random gun of a quality. Named guns ignore `frame`.
-    pub fn roll(rng: &mut Rng, frame: Frame, quality: Quality, mark: u8) -> Self {
-        if quality == Quality::Named {
-            return Self::named(rng.usize(..NAMED.len()), mark);
+    /// A random gun of a grade. Legendary guns and better have names of their
+    /// own and ignore `frame`.
+    pub fn roll(rng: &mut Rng, frame: Frame, rarity: Rarity, mark: u8) -> Self {
+        if rarity >= Rarity::Legendary {
+            return Self::named(rng.usize(..UNIQUES), mark);
         }
         let mut gun = Self {
             frame,
-            quality,
+            rarity,
             mark: mark.clamp(1, MARKS),
-            tag: rng.u16(..),
+            tag: rng.u16(1..),
             ..Self::default()
         };
-        let barrel = *pick(rng, Barrel::ALL, |&b| fits_barrel(frame, b));
-        let action = *pick(rng, Action::ALL, |&a| fits_action(frame, a));
-        // A plain core is the absence of one.
-        let core = *pick(rng, &Core::ALL[1..], |&c| fits_core(frame, c));
-        match quality {
-            Quality::Worked => match rng.u8(..3) {
-                0 => gun.barrel = Some(barrel),
-                1 => gun.action = Some(action),
-                _ => gun.core = Some(core),
-            },
-            Quality::Forged | Quality::Cursed => {
-                gun.barrel = Some(barrel);
-                gun.action = Some(action);
-                gun.core = Some(core);
-            }
-            _ => {}
-        }
-        if quality == Quality::Cursed {
+        // Grades above the lowest come with some of their slots filled.
+        let count = match rarity {
+            Rarity::Trash => 0,
+            Rarity::Common => rng.usize(..2),
+            Rarity::Uncommon => 1 + rng.usize(..2),
+            Rarity::Rare => 2 + rng.usize(..2),
+            _ => 3 + rng.usize(..2),
+        };
+        let mut slots = [
+            Slot::Barrel,
+            Slot::Sight,
+            Slot::Stock,
+            Slot::Action,
+            Slot::Core,
+        ];
+        rng.shuffle(&mut slots);
+        // Epic work always breaks a rule.
+        if rarity == Rarity::Epic {
             gun.twist = Some(*pick(rng, Twist::ALL, |&t| fits_twist(frame, t)));
+            if rng.u32(..100) < 25 {
+                gun.curse = Some(Curse::ALL[rng.usize(..Curse::ALL.len())]);
+            }
+        }
+        let all = Piece::all();
+        for slot in slots {
+            if gun.fitted() >= count.max(usize::from(gun.twist.is_some())) {
+                break;
+            }
+            let pool: Vec<Piece> = all
+                .iter()
+                .copied()
+                .filter(|p| p.slot() == slot && p.fits(frame))
+                .collect();
+            if !pool.is_empty() {
+                gun.set(slot, Some(pool[rng.usize(..pool.len())]));
+            }
         }
         gun
+    }
+
+    /// The rules this gun breaks.
+    pub fn powers(self) -> impl Iterator<Item = Power> {
+        let pair = self.named.map(|i| POWERS[usize::from(i) % UNIQUES]);
+        pair.into_iter()
+            .flat_map(|(first, second)| [Some(first), second])
+            .flatten()
+    }
+
+    /// The part in a slot.
+    pub fn part(&self, slot: Slot) -> Option<Piece> {
+        match slot {
+            Slot::Barrel => self.barrel.map(Piece::Barrel),
+            Slot::Sight => self.sight.map(Piece::Sight),
+            Slot::Stock => self.stock.map(Piece::Stock),
+            Slot::Action => self.action.map(Piece::Action),
+            Slot::Core => self.core.filter(|&c| c != Core::Plain).map(Piece::Core),
+            Slot::Twist => self.twist.map(Piece::Twist),
+        }
+    }
+
+    /// Puts a part of the right kind in a slot, or empties it.
+    pub fn set(&mut self, slot: Slot, piece: Option<Piece>) {
+        match slot {
+            Slot::Barrel => self.barrel = None,
+            Slot::Sight => self.sight = None,
+            Slot::Stock => self.stock = None,
+            Slot::Action => self.action = None,
+            Slot::Core => self.core = None,
+            Slot::Twist => self.twist = None,
+        }
+        match piece.filter(|p| p.slot() == slot) {
+            Some(Piece::Barrel(p)) => self.barrel = Some(p),
+            Some(Piece::Sight(p)) => self.sight = Some(p),
+            Some(Piece::Stock(p)) => self.stock = Some(p),
+            Some(Piece::Action(p)) => self.action = Some(p),
+            Some(Piece::Core(p)) => self.core = Some(p),
+            Some(Piece::Twist(p)) => self.twist = Some(p),
+            None => {}
+        }
+    }
+
+    /// How many slots hold something.
+    pub fn fitted(&self) -> usize {
+        Slot::ALL
+            .iter()
+            .filter(|&&s| self.part(s).is_some())
+            .count()
+    }
+
+    /// The one stat a Trash weapon is bad at.
+    pub fn flaw(&self) -> Option<Stat> {
+        (self.rarity == Rarity::Trash).then(|| Stat::ALL[usize::from(self.tag) % Stat::ALL.len()])
+    }
+
+    /// Where this copy sits in its type's band, from -1 to 1. An untagged gun
+    /// is dead centre.
+    fn luck(&self, stat: Stat) -> f32 {
+        if self.tag == 0 {
+            return 0.0;
+        }
+        let mixed = (u32::from(self.tag) << 3 | stat as u32).wrapping_mul(0x9E37_79B1);
+        (mixed >> 16) as f32 / 32767.5 - 1.0
+    }
+
+    /// Multiplier on a stat from this copy, its grade, sight and stock.
+    pub fn factor(&self, stat: Stat) -> f32 {
+        let mut factor = 1.0 + stat.band() * self.luck(stat);
+        if self.flaw() == Some(stat) {
+            factor *= if stat == Stat::Damage { 0.97 } else { 0.75 };
+        }
+        if stat == Stat::Damage {
+            factor *= self.rarity.power();
+        }
+        factor
+            * self.sight.map_or(1.0, |p| p.factor(stat))
+            * self.stock.map_or(1.0, |p| p.factor(stat))
+    }
+
+    /// The six stats as bars from 0 to 1, comparable between types.
+    pub fn bars(&self) -> [f32; 6] {
+        let spec = self.frame.spec();
+        let (stability, handling) = match spec.cooldown {
+            c if c < 0.2 => (0.7, 0.6),
+            c if c < 0.6 => (0.6, 0.7),
+            c if c < 1.0 => (0.4, 0.5),
+            _ => (0.3, 0.35),
+        };
+        let per_shot = self.damage() * self.pellets() as f32;
+        [
+            (per_shot / 8.0).ln() / (250.0_f32 / 8.0).ln(),
+            (2.2 / self.cooldown()).ln() / (2.2_f32 / 0.08).ln(),
+            (self.range() / 2.0).ln() / (100.0_f32 / 2.0).ln(),
+            1.0 - self.spread() * 6.0,
+            stability * self.factor(Stat::Stability),
+            handling * self.factor(Stat::Handling),
+        ]
+        .map(|v| v.clamp(0.05, 1.0))
+    }
+
+    /// Multiplier on how hard it kicks.
+    pub fn kick_scale(&self) -> f32 {
+        1.0 / self.factor(Stat::Stability)
+    }
+
+    /// Seconds after drawing it before it can fire.
+    pub fn swap_time(&self) -> f32 {
+        0.22 / self.factor(Stat::Handling)
     }
 
     /// Whether every part is allowed on this type.
@@ -378,12 +669,15 @@ impl Gun {
             && self.action.is_none_or(|a| fits_action(self.frame, a))
             && self.core.is_none_or(|c| fits_core(self.frame, c))
             && self.twist.is_none_or(|t| fits_twist(self.frame, t))
+            && self.sight.is_none_or(|s| fits_sight(self.frame, s))
+            && self.fitted() <= self.rarity.capacity()
     }
 
     /// Damage multiplier from parts and mark.
     pub fn damage_scale(&self) -> f32 {
         let mark = 1.0 + 0.06 * f32::from(self.mark.clamp(1, MARKS) - 1);
-        mark * self.barrel.map_or(1.0, |p| p.scale().0)
+        mark * self.factor(Stat::Damage)
+            * self.barrel.map_or(1.0, |p| p.scale().0)
             * self.action.map_or(1.0, |p| p.scale().0)
             * self.core.map_or(1.0, |p| p.scale().0)
     }
@@ -393,6 +687,7 @@ impl Gun {
         self.frame.spec().cooldown
             * self.barrel.map_or(1.0, |p| p.scale().1)
             * self.action.map_or(1.0, |p| p.scale().1)
+            / self.factor(Stat::Rate)
     }
 
     /// Damage of one pellet or projectile.
@@ -422,11 +717,12 @@ impl Gun {
         if self.action == Some(Action::Hair) {
             spread = spread * 1.3 + 0.008;
         }
-        spread
+        spread / self.factor(Stat::Accuracy)
     }
 
     pub fn range(&self) -> f32 {
         self.frame.spec().range
+            * self.factor(Stat::Range)
             * match self.barrel {
                 Some(Barrel::Long) => 1.4,
                 Some(Barrel::Sawn) => 0.65,
@@ -450,7 +746,7 @@ impl Gun {
     /// The name as shown: parts first, then what it is.
     pub fn name(&self) -> String {
         if let Some(index) = self.named {
-            return NAMED[usize::from(index) % NAMED.len()].name.to_string();
+            return unique_name(usize::from(index)).to_string();
         }
         let mut words: Vec<&str> = Vec::new();
         words.extend(self.barrel.map(Barrel::name));
@@ -458,6 +754,9 @@ impl Gun {
         words.extend(self.action.filter(|_| words.len() < 2).map(Action::name));
         words.push(self.frame.spec().name);
         let mut name = words.join(" ");
+        if let Some(curse) = self.curse {
+            name = format!("{} {name}", curse.name());
+        }
         if self.twist.is_some() {
             name.push_str(" '");
             name.push_str(NICKNAMES[usize::from(self.tag) % NICKNAMES.len()]);
@@ -467,8 +766,8 @@ impl Gun {
     }
 
     /// What breaking it up is worth.
-    pub fn scrap(&self) -> u32 {
-        (4 + 6 * self.quality as u32) * u32::from(self.mark.max(1))
+    pub fn worth(&self) -> u32 {
+        (10 << self.rarity as u32) * u32::from(self.mark.max(1))
     }
 }
 
@@ -496,7 +795,7 @@ pub fn fits_action(frame: Frame, action: Action) -> bool {
         _ if frame == Frame::Crucible => matches!(action, Action::Weighted | Action::Quick),
         Action::Burst => !matches!(frame.spec().delivery, Delivery::Cone) && frame != Frame::Lance,
         Action::WindUp => frame.spec().cooldown < 0.5,
-        Action::Pressure => frame.spec().cooldown >= 0.3,
+        Action::Pressure => frame.spec().cooldown >= 0.3 && !frame.charges(),
         _ => true,
     }
 }
@@ -514,6 +813,8 @@ pub fn fits_twist(frame: Frame, twist: Twist) -> bool {
     match twist {
         Twist::Ricochet => matches!(delivery, Delivery::Ray | Delivery::Shot),
         Twist::BashReload => frame.spec().secondary_cooldown >= 1.0,
+        // Held triggers have no tenth shot to speak of.
+        Twist::Stutter => !frame.charges(),
         Twist::Greed => frame.spec().secondary_cooldown >= 1.0,
         Twist::Longshot => frame.spec().range >= 15.0,
         Twist::Patience => delivery != Delivery::Cone,

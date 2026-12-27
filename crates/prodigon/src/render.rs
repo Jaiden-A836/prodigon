@@ -10,6 +10,7 @@ pub mod monsters;
 pub mod props;
 pub mod skins;
 pub mod textures;
+pub mod vanguards;
 pub mod viewmodel;
 pub mod world;
 
@@ -183,6 +184,7 @@ impl Plugin for RenderPlugin {
             )
             .add_systems(PostUpdate, apply_mood)
             .add_plugins((
+                vanguards::VanguardPlugin,
                 world::WorldPlugin,
                 actors::ActorPlugin,
                 fx::FxPlugin,
@@ -282,7 +284,7 @@ pub fn viewing_run(screen: Screen, origin: Screen) -> bool {
         Screen::InGame | Screen::Paused | Screen::GameOver | Screen::Station | Screen::Debrief => {
             true
         }
-        Screen::Settings => origin == Screen::Paused,
+        Screen::Settings | Screen::Saves => origin == Screen::Paused,
         Screen::MainMenu | Screen::Intro => false,
     }
 }

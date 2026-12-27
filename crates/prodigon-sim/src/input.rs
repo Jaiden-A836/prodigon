@@ -14,6 +14,8 @@ pub struct Buttons {
     pub sprint: bool,
     pub crouch: bool,
     pub interact: bool,
+    pub dash: bool,
+    pub hook: bool,
     pub weapon: [bool; 4],
 }
 

@@ -38,7 +38,7 @@ The newest 240 are kept and they are cleared on a new sector.
 
 | Event | Visuals | Camera and screen |
 |---|---|---|
-| Shot | muzzle light and flame; tracer (Riveter) or beam (Lance) | punch 0.02 / 0.07 / 0.09 by weapon, and shake |
+| Shot | muzzle light and flame; tracer (Riveter) or beam (Lance) | punch, shake and muzzle light by the weapon's weight |
 | Shot hits a surface | sparks, dust, bullet hole | |
 | Enemy hit | blood sized by damage, splat on the surface behind | hit marker |
 | Enemy killed | blood burst (tripled when gibbed), floor pool, extra splats when gibbed | kill marker, hit stop |
@@ -98,3 +98,16 @@ dust hangs in the air (see [rendering](rendering.md#level-geometry)).
 Add the event in the simulation, then handle it in `react` in `render/fx.rs` and,
 if it should be heard, in [sound](sound-effects.md). See
 [adding content](../engineering/adding-content.md).
+
+## Weight
+
+`heft.rs` puts every weapon in one of four classes. The class sets the view
+punch, the throw of the weapon in the hand, the muzzle light and the low thump
+under its report.
+
+| Class | Weapons | Punch (rad) |
+|---|---|---|
+| Light | Riveter, Spiker, Furnace Hose, Arc Coil | 0.018 |
+| Medium | Stub, Ripsaw, Limpet, Choir, Lodestone | 0.038 |
+| Heavy | Boiler, Slag Mortar, Harpoon, Toll | 0.072 |
+| Super | Lance, Ram, Crucible | 0.1 |

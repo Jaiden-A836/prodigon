@@ -6,7 +6,9 @@ use bevy::{
     shape::{IntersectsVolume, RayCast3d},
 };
 
+use crate::burst::Burst;
 use crate::props::Prop;
+use crate::weapons::Nade;
 use crate::{
     Stats,
     arena::Arena,
@@ -16,12 +18,14 @@ use crate::{
     input::PlayerInput,
     physics::body_aabb,
     player::Player,
-    tuning::{DT, blast, grenade, player as pt, slag},
+    tuning::{DT, blast, player as pt, slag},
 };
 
 /// An enemy projectile in flight.
 #[derive(Component, Clone, Debug)]
 pub struct Bolt {
+    /// The monster that fired it.
+    pub owner: Option<Entity>,
     pub pos: Vec3,
     pub previous_pos: Vec3,
     pub velocity: Vec3,
@@ -36,6 +40,7 @@ pub struct Grenade {
     pub pos: Vec3,
     pub velocity: Vec3,
     pub fuse: f32,
+    pub kind: Nade,
 }
 
 /// Where a ground hazard came from, which decides how it looks.
@@ -96,6 +101,7 @@ pub fn bolts(
     mut player: ResMut<Player>,
     mut bolts: Query<(Entity, &mut Bolt)>,
     director: Res<Director>,
+    mut enemies: Query<(Entity, &mut Enemy, &Body)>,
     mut events: MessageWriter<SimEvent>,
 ) {
     for (entity, mut bolt) in &mut bolts {
@@ -120,6 +126,16 @@ pub fn bolts(
             });
             player.hurt(bolt.damage, bolt.attack.cause(), &mut events);
             commands.entity(entity).despawn();
+        } else if let Some(owner) = bolt.owner
+            && let Some((_, mut struck, _)) = enemies.iter_mut().find(|(other, e, body)| {
+                // Its own kind shrugs it off.
+                let kin = bolt.owner == Some(*other);
+                let aabb = body_aabb(body.pos, body.radius, body.height);
+                !kin && !e.dead && ray.aabb_intersection_at(&aabb).is_some()
+            })
+        {
+            struck.maul(owner, bolt.damage);
+            commands.entity(entity).despawn();
         } else if wall.is_some() || bolt.life <= 0.0 {
             commands.entity(entity).despawn();
         } else {
@@ -132,7 +148,7 @@ pub fn bolts(
 pub fn grenades(
     mut commands: Commands,
     arena: Res<Arena>,
-    mut blasts: ResMut<Blasts>,
+    mut bursts: MessageWriter<Burst>,
     mut grenades: Query<(Entity, &mut Grenade)>,
     enemies: Query<(&Enemy, &Body)>,
     mut events: MessageWriter<SimEvent>,
@@ -164,11 +180,9 @@ pub fn grenades(
             continue;
         }
         commands.entity(entity).despawn();
-        blasts.0.push(Blast {
+        bursts.write(Burst {
+            kind: g.kind,
             at: g.pos,
-            radius: grenade::RADIUS,
-            damage: grenade::DAMAGE,
-            hurts: None,
         });
     }
 }

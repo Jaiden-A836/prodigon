@@ -37,6 +37,8 @@ const KEY: Vec3 = Vec3::new(0.34, 0.82, -0.46);
 pub struct Pose {
     pub turns: [Vec3; BONES],
     pub offset: Vec3,
+    /// A bit for every bone that has been taken off.
+    pub gone: u16,
 }
 
 impl Default for Pose {
@@ -44,6 +46,7 @@ impl Default for Pose {
         Self {
             turns: [Vec3::ZERO; BONES],
             offset: Vec3::ZERO,
+            gone: 0,
         }
     }
 }
@@ -273,7 +276,17 @@ impl Model {
         }
         self.points
             .iter()
-            .map(|p| joints[p.bone].transform_point3(p.at))
+            .map(|p| {
+                if pose.gone & (1 << p.bone) == 0 {
+                    return joints[p.bone].transform_point3(p.at);
+                }
+                // What is gone folds away into the joint it came off at.
+                let mut root = p.bone;
+                while pose.gone & (1 << PARENT[root]) != 0 && PARENT[root] != root {
+                    root = PARENT[root];
+                }
+                joints[root].translation.into()
+            })
             .collect()
     }
 

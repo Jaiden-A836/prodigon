@@ -14,7 +14,7 @@ use prodigon_sim::{
     events::SimEvent,
     mission::Mission,
     player::Player,
-    tuning::{grenade, player as pt},
+    tuning::player as pt,
     weapons::{Arsenal, CRUCIBLE_CHARGE, Frame},
 };
 
@@ -132,6 +132,7 @@ fn hud(
     enemies: Query<(&Enemy, &Body)>,
     base: Option<Res<Base>>,
     mission: Option<Res<Mission>>,
+    campaign: Res<crate::campaign::Campaign>,
 ) -> Result {
     let screen = *state.get();
     let visible = [Screen::InGame, Screen::Paused]
@@ -157,6 +158,31 @@ fn hud(
         arsenal(painter, bar, &player.arsenal);
         reticle(painter, full.center(), &player.arsenal);
         hit_marks(painter, full.center(), &feel);
+        if let Some((who, words, _)) = campaign.radio.filter(|_| base.is_none()) {
+            for (line, y, size, colour) in [
+                (who.name(), 132.0, 14.0, palette::SULFUR),
+                (words, 154.0, 17.0, palette::BONE),
+            ] {
+                widgets::text(
+                    painter,
+                    Pos2::new(full.center().x, full.top() + y),
+                    Align2::CENTER_CENTER,
+                    size,
+                    widgets::color(colour),
+                    line,
+                );
+            }
+        }
+        if let Some((relic, left)) = player.relic {
+            widgets::text(
+                painter,
+                Pos2::new(full.center().x, bar.top() - 26.0),
+                Align2::CENTER_CENTER,
+                21.0,
+                widgets::color(palette::GOLD),
+                format!("{} {}", relic.name(), left.ceil()),
+            );
+        }
         if arena_run {
             objective(
                 painter, full, &director, &arena, &player, &settings, &feedback,
@@ -167,27 +193,6 @@ fn hud(
         }
     });
     Ok(())
-}
-
-/// The bare status bar flickering on as the operator wakes.
-pub(super) fn boot(painter: &Painter, full: Rect) {
-    let bar = Rect::from_min_max(Pos2::new(full.left(), full.bottom() - BAR), full.max);
-    plate(painter, bar);
-    let gauges = bar.center().x - 420.0;
-    let copper = widgets::color(palette::COPPER);
-    emblem(painter, Pos2::new(gauges, bar.top() + 30.0), true, copper);
-    widgets::gauge(
-        painter,
-        Rect::from_min_size(
-            Pos2::new(gauges + 20.0, bar.top() + 23.0),
-            Vec2::new(200.0, 14.0),
-        ),
-        10,
-        1.0,
-        copper,
-    );
-    let frame = Rect::from_center_size(bar.center() + Vec2::Y * 3.0, Vec2::splat(72.0));
-    face::draw(painter, frame, face::Mood::default());
 }
 
 /// Red for pain and amber for pickups, over the whole view.
@@ -473,6 +478,126 @@ pub(super) fn icon(frame: Frame) -> [&'static str; 6] {
             "###.##.#######..",
             "##..............",
         ],
+        Frame::Twinspit => [
+            "..##########+...",
+            "..##............",
+            "############+...",
+            "######..........",
+            "###.##..........",
+            "##..............",
+        ],
+        Frame::Flare => [
+            "................",
+            "....#######++...",
+            "...########++...",
+            "######..........",
+            "###.##..........",
+            "##..............",
+        ],
+        Frame::Coachlock => [
+            "..#...#...#.....",
+            "################",
+            "################",
+            "######..........",
+            "###.###.........",
+            "##..............",
+        ],
+        Frame::Punch => [
+            "......########..",
+            "......#.....+...",
+            "########....+...",
+            "########+++++...",
+            "###.##..........",
+            "##..............",
+        ],
+        Frame::Thresher => [
+            "....##+++++++++.",
+            "#########.......",
+            "########+++++++.",
+            "#########.......",
+            "###.##+++++++++.",
+            "##....++........",
+        ],
+        Frame::Drill => [
+            "......##........",
+            "########++......",
+            "##########++++..",
+            "########++......",
+            "###.####........",
+            "##..............",
+        ],
+        Frame::Doorknocker => [
+            ".......##.......",
+            "##############..",
+            "##############++",
+            "##############++",
+            "###.##..........",
+            "##..............",
+        ],
+        Frame::Fan => [
+            "..........###++.",
+            "..........###++.",
+            "#############++.",
+            "#############++.",
+            "###.##....###++.",
+            "##........###++.",
+        ],
+        Frame::Bellows => [
+            ".#.#.#..........",
+            ".#####.....++...",
+            "###########++...",
+            "########...++...",
+            "###.##..........",
+            "##..............",
+        ],
+        Frame::Hopper => [
+            "...#+#+#........",
+            "...######.......",
+            "############+...",
+            "##########......",
+            "###.##..........",
+            "##..............",
+        ],
+        Frame::Longnail => [
+            "....#...#...#...",
+            "################",
+            "######++++++++++",
+            "################",
+            "###.##..........",
+            "##..............",
+        ],
+        Frame::Arbalest => [
+            ".........##.....",
+            "...........##...",
+            "#########++++###",
+            "########...##...",
+            "###.##...##.....",
+            "##..............",
+        ],
+        Frame::Prism => [
+            "...........+....",
+            "......####+++...",
+            "#########+++++..",
+            "#########.+++...",
+            "###.##.....+....",
+            "##..............",
+        ],
+        Frame::Stovepipe => [
+            "..#############.",
+            "..#############+",
+            "..#############+",
+            "#####.##........",
+            "###.##..........",
+            "##..............",
+        ],
+        Frame::Anvil => [
+            "....############",
+            "......########..",
+            "########..##....",
+            "##############..",
+            "###.##..........",
+            "##..............",
+        ],
         Frame::Crucible => [
             "..........####..",
             "........#+++++#.",
@@ -681,10 +806,29 @@ fn arsenal(painter: &Painter, bar: Rect, arsenal: &Arsenal) {
             tint,
             if charging {
                 format!("{}/{CRUCIBLE_CHARGE} KILLS", arsenal.crucible)
+            } else if gun.frame == Frame::Hopper && arsenal.chunks > 0 {
+                format!("{} LOADED", arsenal.chunks)
             } else {
                 gun.frame.spec().name.to_string()
             },
         );
+        // Heat of the rotary pair, or the drive held in the Longnail.
+        let build = match gun.frame {
+            Frame::Thresher | Frame::Drill => arsenal.heat,
+            Frame::Longnail if active => arsenal.pressure / 1.2,
+            _ => 0.0,
+        };
+        if build > 0.0 {
+            painter.rect_filled(
+                Rect::from_min_size(slot.left_top(), Vec2::new(slot.width() * build, 3.0)),
+                0.0,
+                widgets::color(if build >= 1.0 {
+                    palette::BLOOD
+                } else {
+                    palette::SULFUR
+                }),
+            );
+        }
         // Recovery of the weapon, shown as a shrinking strip.
         let cooldown = gun.cooldown();
         let remaining = (arsenal.cooldowns[i] / cooldown).clamp(0.0, 1.0);
@@ -701,7 +845,7 @@ fn arsenal(painter: &Painter, bar: Rect, arsenal: &Arsenal) {
         painter,
         Rect::from_center_size(centre, Vec2::new(96.0, 68.0)),
     );
-    let ready = arsenal.grenade <= 0.0;
+    let ready = arsenal.grenade <= 0.0 && arsenal.nade.is_some();
     let tint = widgets::color(if ready {
         palette::SULFUR
     } else {
@@ -713,12 +857,14 @@ fn arsenal(painter: &Painter, bar: Rect, arsenal: &Arsenal) {
         Align2::CENTER_CENTER,
         13.0,
         tint,
-        "GRENADE",
+        arsenal.nade.map_or("NO GRENADE", |n| n.name()),
     );
-    let status = if ready {
+    let status = if arsenal.nade.is_none() {
+        "-".to_string()
+    } else if ready {
         "READY".to_string()
     } else {
-        format!("{:.1}", arsenal.grenade.min(grenade::COOLDOWN))
+        format!("{:.1}", arsenal.grenade)
     };
     widgets::text(
         painter,

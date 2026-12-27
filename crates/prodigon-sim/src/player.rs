@@ -1,7 +1,9 @@
 //! First-person movement and survivability.
 
+use crate::gear::{Curse, MODULE_SLOTS, Module, Relic};
 use bevy::prelude::*;
 
+use crate::world::Rules;
 use crate::{
     arena::Arena,
     events::SimEvent,
@@ -26,6 +28,10 @@ pub struct Player {
     pub pitch: f32,
     pub height: f32,
     pub grounded: bool,
+    /// Where the suit will pull the player back to, while it still can.
+    pub recall: Option<Vec3>,
+    /// Seconds left of the burst of speed a kill gives.
+    pub rush: f32,
     /// Seconds of slide left.
     pub slide: f32,
     pub vitals: Vitals,
@@ -34,6 +40,18 @@ pub struct Player {
     pub death: Option<&'static str>,
     /// How much harder blows land in the current sector.
     pub threat: f32,
+    /// What the war and the region bend about this mission.
+    pub rules: Rules,
+    /// The suit modules worn, and the relic held with the time it has left.
+    pub modules: [Option<Module>; MODULE_SLOTS],
+    pub relic: Option<(Relic, f32)>,
+    /// Seconds before another dash, and left of the one under way.
+    pub dash: f32,
+    pub burst: f32,
+    /// The second jump is spent.
+    pub leapt: bool,
+    /// Where the grapple holds, and for how much longer.
+    pub hook: Option<(Vec3, f32)>,
 }
 
 impl Player {
@@ -47,12 +65,34 @@ impl Player {
             pitch: 0.0,
             height: HEIGHT,
             grounded: true,
+            recall: None,
+            rush: 0.0,
             slide: 0.0,
             vitals: Vitals::default(),
             arsenal: Arsenal::default(),
             death: None,
             threat: 1.0,
+            rules: Rules::default(),
+            modules: [None; MODULE_SLOTS],
+            relic: None,
+            dash: 0.0,
+            burst: 0.0,
+            leapt: false,
+            hook: None,
         }
+    }
+
+    pub fn wears(&self, module: Module) -> bool {
+        self.modules.contains(&Some(module))
+    }
+
+    pub fn holds(&self, relic: Relic) -> bool {
+        self.relic.is_some_and(|(held, _)| held == relic)
+    }
+
+    /// The curse on the gun in hand.
+    pub fn curse(&self) -> Option<Curse> {
+        self.arsenal.guns[self.arsenal.current].and_then(|g| g.curse)
     }
 
     /// Where the player sees and shoots from.
@@ -82,13 +122,31 @@ impl Player {
         if !self.alive() {
             return;
         }
-        let hit = self.vitals.damage(amount * self.threat);
+        if self.holds(Relic::Aegis) {
+            return;
+        }
+        let cursed = if self.curse() == Some(Curse::Brittle) {
+            1.35
+        } else {
+            1.0
+        };
+        let harm = Rules::factor(self.rules.harm) * cursed;
+        let hit = self.vitals.damage(amount * self.threat * harm);
         if hit.bled > 0.0 {
             events.write(SimEvent::HealthHit);
         } else if hit.absorbed > 0.0 {
             events.write(SimEvent::PlatingHit);
         }
         if self.vitals.is_dead() {
+            // The suit can do this once.
+            if let Some(spot) = self.recall.take() {
+                self.pos = spot;
+                self.previous_pos = spot;
+                self.velocity = Vec3::ZERO;
+                self.vitals.health = 100.0;
+                events.write(SimEvent::Recalled);
+                return;
+            }
             self.death = Some(cause);
             events.write(SimEvent::PlayerDied);
         }
@@ -138,8 +196,41 @@ pub fn movement(
     } else {
         WALK
     };
+    player.rush = (player.rush - DT).max(0.0);
+    let speed = if player.rush > 0.0 {
+        speed * RUSH_PACE
+    } else {
+        speed
+    };
+    let speed = if player.holds(Relic::Haste) {
+        player.arsenal.haste = player.arsenal.haste.max(0.1);
+        speed * 1.4
+    } else {
+        speed
+    };
+    player.dash = (player.dash - DT).max(0.0);
+    player.burst = (player.burst - DT).max(0.0);
+    if input.pressed(|b| b.dash) && player.dash <= 0.0 {
+        let ahead = rotation * Vec3::NEG_Z;
+        let dir = if wish == Vec3::ZERO {
+            ahead
+        } else {
+            wish.normalize_or_zero()
+        };
+        player.velocity.x = dir.x * DASH;
+        player.velocity.z = dir.z * DASH;
+        player.burst = DASH_TIME;
+        player.dash = if player.wears(Module::Thrusters) {
+            0.7
+        } else {
+            1.6
+        };
+        events.write(SimEvent::Slid);
+    }
     let mut horizontal = player.velocity.xz();
-    if player.slide > 0.0 {
+    if player.burst > 0.0 {
+        // A dash carries straight.
+    } else if player.slide > 0.0 {
         horizontal *= 1.0 - 0.9 * DT;
     } else {
         let accel = if player.grounded {
@@ -156,8 +247,15 @@ pub fn movement(
         player.velocity.y = JUMP_SPEED;
         player.slide = 0.0;
         events.write(SimEvent::Jumped);
+    } else if input.pressed(|b| b.jump) && player.wears(Module::Rebound) && !player.leapt {
+        player.velocity.y = JUMP_SPEED;
+        player.leapt = true;
+        events.write(SimEvent::Jumped);
     }
-    player.velocity.y -= GRAVITY * player.gravity * DT;
+    player.leapt &= !player.grounded;
+    let weight = player.gravity * Rules::factor(player.rules.gravity);
+    player.velocity.y -= GRAVITY * weight * DT;
+    grapple(player, &arena, &input, &mut events);
 
     let falling = -player.velocity.y;
     let was_grounded = player.grounded;
@@ -170,6 +268,13 @@ pub fn movement(
         DT,
     );
     player.grounded = moved.grounded;
+    let pad = |p: &Vec3| p.xz().distance(player.pos.xz()) < 1.0 && (p.y - player.pos.y).abs() < 0.3;
+    if moved.grounded && arena.pads.iter().any(pad) {
+        player.velocity.y = PAD_SPEED;
+        player.grounded = false;
+        let pos = player.pos;
+        events.write(SimEvent::PadThrew { pos });
+    }
     if moved.grounded && !was_grounded && falling > 6.0 {
         events.write(SimEvent::Landed { speed: falling });
     }
@@ -186,4 +291,40 @@ pub fn regenerate(mut player: ResMut<Player>, mut events: MessageWriter<SimEvent
         }
         None => {}
     }
+}
+
+/// How far the grapple reaches and how fast it hauls.
+const HOOK_REACH: f32 = 28.0;
+const HOOK_SPEED: f32 = 17.0;
+
+/// Throws the grapple at whatever the player aims at and hauls them to it.
+fn grapple(
+    player: &mut Player,
+    arena: &Arena,
+    input: &PlayerInput,
+    events: &mut MessageWriter<SimEvent>,
+) {
+    if input.pressed(|b| b.hook) && player.wears(Module::Grapple) {
+        let eye = player.eye();
+        let look = Quat::from_euler(EulerRot::YXZ, player.yaw, player.pitch, 0.0) * Vec3::NEG_Z;
+        let steps = (HOOK_REACH / 0.4) as u32;
+        player.hook = (2..steps)
+            .map(|i| eye + look * i as f32 * 0.4)
+            .find(|&at| collides(arena, at, 0.1, 0.1))
+            .map(|at| (at, 1.4));
+        if player.hook.is_some() {
+            events.write(SimEvent::Jumped);
+        }
+    }
+    let Some((anchor, left)) = player.hook else {
+        return;
+    };
+    let pull = anchor - player.eye();
+    if left <= DT || pull.length() < 2.0 || input.pressed(|b| b.jump) {
+        player.hook = None;
+        return;
+    }
+    player.hook = Some((anchor, left - DT));
+    player.velocity = pull.normalize_or_zero() * HOOK_SPEED;
+    player.grounded = false;
 }

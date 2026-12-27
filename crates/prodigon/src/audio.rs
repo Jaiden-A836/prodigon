@@ -10,6 +10,7 @@ use std::{collections::HashMap, fs, io, path::Path, sync::Arc};
 use bevy::{audio::AddAudioSource, prelude::*};
 use prodigon_sim::{
     arena::Arena,
+    base::Base,
     director::{Director, Mutator},
     enemy::{Attack, Body, Enemy, Role, Species},
     events::SimEvent,
@@ -203,10 +204,16 @@ fn from_events(
                 let sfx = match attack {
                     Attack::Bite => Sfx::Bite,
                     Attack::Spit | Attack::Glob => Sfx::Spit,
-                    Attack::Bolt | Attack::Barrage | Attack::Volley => Sfx::Cannon,
+                    Attack::Bolt
+                    | Attack::Barrage
+                    | Attack::Volley
+                    | Attack::Spiral
+                    | Attack::Sweep => Sfx::Cannon,
                     Attack::Snipe => Sfx::Gun(Frame::Lance),
                     Attack::Lunge | Attack::Hook => Sfx::Slash,
-                    Attack::Shockwave | Attack::Slam | Attack::Charge => Sfx::Slam,
+                    Attack::Shockwave | Attack::Slam | Attack::Charge | Attack::Leap => Sfx::Slam,
+                    Attack::Rain | Attack::Flood => Sfx::Explosion,
+                    Attack::Summon => Sfx::Rise,
                     Attack::Burst => Sfx::Explosion,
                     Attack::Raise => Sfx::Rise,
                     Attack::Hatch => Sfx::Gib,
@@ -230,6 +237,9 @@ fn from_events(
                 }
             }
             SimEvent::Extracted => cues.own(Sfx::Clear, 1.0),
+            SimEvent::GateEntered => cues.own(Sfx::Clear, 0.8),
+            SimEvent::Said { .. } => cues.own(Sfx::Click, 0.5),
+            SimEvent::Arrived => cues.own(Sfx::Chime, 1.0),
             SimEvent::PlatingHit => cues.own(Sfx::PlatingHit, 0.8),
             SimEvent::HealthHit => cues.own(Sfx::HealthHit, 0.9),
             SimEvent::PlatingRegenStarted => cues.own(Sfx::RegenStart, 0.7),
@@ -240,6 +250,19 @@ fn from_events(
             SimEvent::GrenadeThrown => cues.own(Sfx::Throw, 0.8),
             SimEvent::GrenadeBounced { pos } => cues.at(Sfx::Bounce, pos, 0.8),
             SimEvent::Explosion { pos } => cues.at(Sfx::Explosion, pos, 2.2),
+            SimEvent::Ridden { pos, .. } => cues.at(Sfx::Shove, pos, 1.4),
+            SimEvent::Reaction { pos, .. } => cues.at(Sfx::Gun(Frame::Bellows), pos, 1.4),
+            SimEvent::Burst { kind, pos } => {
+                use prodigon_sim::weapons::Nade;
+                let sfx = match kind {
+                    Nade::Bell => Sfx::Gun(Frame::Toll),
+                    Nade::Cold | Nade::Ward => Sfx::Gun(Frame::Bellows),
+                    Nade::Web | Nade::Blink => Sfx::Gun(Frame::ArcCoil),
+                    Nade::Slag => Sfx::Gun(Frame::Mortar),
+                    _ => Sfx::Explosion,
+                };
+                cues.at(sfx, pos, 1.6);
+            }
             SimEvent::BarrelShoved { pos } => cues.at(Sfx::Shove, pos, 1.0),
             SimEvent::SectorStarted { .. } => {
                 kinds.clear();
@@ -254,13 +277,20 @@ fn from_events(
             SimEvent::PlayerDied => cues.own(Sfx::Death, 1.0),
             SimEvent::PropWorked { pos, .. } => cues.at(Sfx::Clunk, pos, 1.0),
             SimEvent::CorpseGibbed { pos, .. } => cues.at(Sfx::Gib, pos, 1.0),
+            SimEvent::PartLost { pos, .. } | SimEvent::Slammed { pos } => {
+                cues.at(Sfx::Gib, pos, 0.7)
+            }
             SimEvent::DoorMoved { pos } => cues.at(Sfx::Door, pos, 1.2),
             SimEvent::DoorStopped { pos } => cues.at(Sfx::Clunk, pos, 1.1),
+            SimEvent::PadThrew { pos } => cues.at(Sfx::Gate, pos, 0.7),
+            SimEvent::StageCleared => cues.own(Sfx::Chime, 1.0),
+            SimEvent::Recalled => cues.own(Sfx::Gate, 1.0),
+            SimEvent::SideDone { .. } | SimEvent::Surprised { .. } => cues.own(Sfx::Chime, 0.8),
             SimEvent::KeyTaken => {
                 cues.own(Sfx::Chime, 1.0);
                 cues.own(Sfx::Gate, 0.6);
             }
-            SimEvent::ScrapFound { .. } => {
+            SimEvent::IronFound { .. } => {
                 cues.own(Sfx::Click, 1.0);
                 cues.own(Sfx::Chime, 0.5);
             }
@@ -309,7 +339,7 @@ fn surroundings(
         cues.own(Sfx::Heartbeat, 0.9);
     }
     pacing.ambience -= dt;
-    let paused = theme_for(*state.get(), origin.0, false) == Theme::Paused;
+    let paused = theme_for(*state.get(), origin.0, false, false) == Theme::Paused;
     if pacing.ambience <= 0.0 && !paused {
         pacing.ambience = 2.5 + fastrand::f32() * 6.0;
         let sfx = [Sfx::Drip, Sfx::Drip, Sfx::Groan, Sfx::Hiss, Sfx::Clunk][fastrand::usize(..5)];
@@ -395,7 +425,12 @@ fn send(
 }
 
 /// The piece that belongs to a screen; Settings keeps that of its origin.
-fn theme_for(screen: Screen, origin: Screen, cleared: bool) -> Theme {
+fn theme_for(screen: Screen, origin: Screen, cleared: bool, home: bool) -> Theme {
+    let at_home = matches!(screen, Screen::InGame | Screen::Station | Screen::Paused)
+        || (matches!(screen, Screen::Settings | Screen::Saves) && origin != Screen::MainMenu);
+    if home && at_home {
+        return Theme::Base;
+    }
     match screen {
         Screen::MainMenu => Theme::Menu,
         Screen::Intro => Theme::Intro,
@@ -403,8 +438,8 @@ fn theme_for(screen: Screen, origin: Screen, cleared: bool) -> Theme {
         Screen::InGame => Theme::Battle,
         Screen::Debrief => Theme::Cleared,
         Screen::Paused | Screen::Station => Theme::Paused,
-        Screen::Settings if origin == Screen::MainMenu => Theme::Menu,
-        Screen::Settings => Theme::Paused,
+        Screen::Settings | Screen::Saves if origin == Screen::MainMenu => Theme::Menu,
+        Screen::Settings | Screen::Saves => Theme::Paused,
         Screen::GameOver => Theme::Death,
     }
 }
@@ -419,11 +454,17 @@ fn direct(
     player: Res<Player>,
     enemies: Query<(&Enemy, &Body)>,
     link: Res<Link>,
+    base: Option<Res<Base>>,
+    film: Res<crate::intro::IntroClock>,
     mut told: Local<Option<(Theme, Intensity, i32)>>,
     mut refresh: Local<f32>,
 ) {
     *refresh -= time.delta_secs();
-    let theme = theme_for(*state.get(), origin.0, director.cleared);
+    let mut theme = theme_for(*state.get(), origin.0, director.cleared, base.is_some());
+    // The film turns to battle music once its fighting starts.
+    if theme == Theme::Intro && (35.0..82.0).contains(&film.t) {
+        theme = Theme::Battle;
+    }
     let intensity = if theme != Theme::Battle {
         Intensity::Calm
     } else {
@@ -431,7 +472,7 @@ fn direct(
         let mut close = 0;
         let mut anchor = false;
         for (enemy, body) in &enemies {
-            if enemy.dead {
+            if enemy.dead || enemy.nap.is_some() {
                 continue;
             }
             alive += 1;
@@ -454,6 +495,9 @@ fn direct(
         Some(Region::Pumpworks) => -3,
         Some(Region::ColdStore) => 5,
         Some(Region::Undercroft) => -5,
+        Some(Region::Cathedral) => -7,
+        Some(Region::AshFields) => 2,
+        Some(Region::Hospital) => -3,
         None => [0, -2, 3, -4][(director.sector.max(1) as usize - 1) % 4],
     };
     if (*told != Some((theme, intensity, key)) || *refresh <= 0.0)

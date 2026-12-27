@@ -3,13 +3,18 @@
 
 mod fire;
 pub mod gun;
+mod items;
+mod kit;
 pub mod resolve;
 pub mod shots;
 
 pub use fire::{Rack, arsenal};
 pub use gun::{
-    Action, Barrel, CRUCIBLE_CHARGE, Core, Delivery, Frame, FrameSpec, Gun, NAMED, Quality, Twist,
+    Action, Barrel, CRUCIBLE_CHARGE, Core, Delivery, Frame, FrameSpec, Gun, NAMED, Twist, UNIQUES,
+    unique_name,
 };
+pub use items::{Piece, Rarity, Sight, Slot, Stat, Stock};
+pub use kit::{COMBO_TIME, Melee, MeleeSpec, Nade};
 pub use resolve::{Blows, Patch, PatchKind};
 pub use shots::{Shot, ShotKind};
 
@@ -64,6 +69,19 @@ pub struct Arsenal {
     pub laden: bool,
     /// Seconds between grenades.
     pub grenade_wait: f32,
+    /// The melee weapon carried.
+    pub blade: Melee,
+    /// The grenade carried, if any.
+    pub nade: Option<Nade>,
+    /// Blows landed in a row, and how long the row lasts.
+    pub combo: u32,
+    pub combo_left: f32,
+    /// 0 to 1: how hot the rotary guns have run.
+    pub heat: f32,
+    /// Chunks waiting in the Gib Hopper.
+    pub chunks: u32,
+    /// The second trigger is steering a rocket.
+    pub guiding: bool,
 }
 
 impl Arsenal {
@@ -93,6 +111,13 @@ impl Arsenal {
             holstered: false,
             laden: false,
             grenade_wait: crate::tuning::grenade::COOLDOWN,
+            blade: Melee::Fists,
+            nade: Some(Nade::Frag),
+            combo: 0,
+            combo_left: 0.0,
+            heat: 0.0,
+            chunks: 0,
+            guiding: false,
         }
     }
 

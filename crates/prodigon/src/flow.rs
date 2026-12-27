@@ -9,7 +9,7 @@ use prodigon_sim::{events::SimEvent, player::Player, start_run};
 use crate::{
     campaign::{self, Campaign},
     controls::Look,
-    settings::{SAVE_FILE, SaveData, Store},
+    saves::Saves,
 };
 
 /// The screen the game is showing.
@@ -26,9 +26,11 @@ pub enum Screen {
     Station,
     /// The report after coming back from a mission.
     Debrief,
+    /// The list of saved games.
+    Saves,
 }
 
-/// The screen Settings was opened from, and returns to.
+/// The screen Settings or Saves was opened from, and returns to.
 #[derive(Resource, Clone, Copy)]
 pub struct SettingsOrigin(pub Screen);
 
@@ -37,6 +39,8 @@ pub struct SettingsOrigin(pub Screen);
 pub enum Intent {
     Play,
     IntroDone,
+    /// The newcomer has held the gate.
+    Arrived,
     Pause,
     Resume,
     Restart,
@@ -52,6 +56,11 @@ pub enum Intent {
     /// Drop into the pit.
     Practice,
     Extracted,
+    OpenSaves,
+    /// Start a war of its own.
+    NewWar,
+    /// A slot was taken up from the list.
+    Loaded,
 }
 
 /// The outcome of an accepted request.
@@ -80,15 +89,22 @@ pub fn transition(
         (S::MainMenu, I::Play) if !intro_seen => Home(S::Intro),
         (S::MainMenu, I::Play) => Home(S::InGame),
         (S::MainMenu, I::Quit) => Transition::Quit,
+        (S::MainMenu, I::NewWar) => Home(S::Intro),
+        (S::MainMenu | S::Paused, I::OpenSaves) => To(S::Saves),
+        (S::Saves, I::Back) => To(origin),
+        (S::Saves, I::Loaded) if !intro_seen => Home(S::Intro),
+        (S::Saves, I::Loaded) => Home(S::InGame),
         (S::MainMenu | S::Paused, I::OpenSettings) => To(S::Settings),
         (S::Settings, I::Back) => To(origin),
-        (S::Intro, I::IntroDone) => Home(S::InGame),
+        // The newcomer carries on from the cradle, or skips the whole arrival.
+        (S::Intro, I::IntroDone) => To(S::InGame),
+        (S::Intro, I::Arrived) => Home(S::InGame),
         (S::InGame, I::Pause) => To(S::Paused),
         (S::InGame, I::Died) => To(S::GameOver),
         (S::InGame, I::UseStation) => To(S::Station),
         (S::InGame, I::Extracted) => To(S::Debrief),
         (S::Station, I::Back) => To(S::InGame),
-        (S::Station, I::Deploy) => Transition::Deploy,
+        (S::Station | S::InGame, I::Deploy) => Transition::Deploy,
         (S::Station, I::Practice) => Transition::Practice,
         (S::Paused, I::Resume) => To(S::InGame),
         // Abandoning a mission, or getting up after a death.
@@ -104,7 +120,7 @@ pub fn transition(
 pub fn world_moving(state: Res<State<Screen>>, origin: Res<SettingsOrigin>) -> bool {
     match state.get() {
         Screen::InGame | Screen::Intro | Screen::MainMenu => true,
-        Screen::Settings => origin.0 == Screen::MainMenu,
+        Screen::Settings | Screen::Saves => origin.0 == Screen::MainMenu,
         Screen::Paused | Screen::GameOver | Screen::Station | Screen::Debrief => false,
     }
 }
@@ -181,7 +197,7 @@ fn accelerators(
         Screen::GameOver if escape => Some(Intent::MainMenu),
         Screen::GameOver => (enter || keys.any_just_pressed([KeyCode::KeyR, KeyCode::Space]))
             .then_some(Intent::Restart),
-        Screen::Station | Screen::Debrief => escape.then_some(Intent::Back),
+        Screen::Station | Screen::Debrief | Screen::Saves => escape.then_some(Intent::Back),
         Screen::Intro => None,
     };
     if let Some(intent) = intent {
@@ -209,6 +225,12 @@ fn watch_world(
                 campaign.station = Some(station);
                 intents.write(Intent::UseStation);
             }
+            SimEvent::Arrived => {
+                intents.write(Intent::Arrived);
+            }
+            SimEvent::GateEntered => {
+                intents.write(Intent::Deploy);
+            }
             SimEvent::Extracted => {
                 intents.write(Intent::Extracted);
             }
@@ -223,13 +245,27 @@ fn apply_intents(world: &mut World) {
     // One transition per frame; later intents would act on a stale screen.
     let from = *world.resource::<State<Screen>>().get();
     let origin = world.resource::<SettingsOrigin>().0;
-    let intro_seen = world.resource::<SaveData>().intro_seen;
-    let Some(next) = intents
+    let intro_seen = world.resource::<Saves>().intro_seen;
+    if from == Screen::InGame && intents.contains(&Intent::Arrived) {
+        world.resource_mut::<Saves>().intro_seen = true;
+        campaign::save(world);
+        return;
+    }
+    let Some((intent, next)) = intents
         .into_iter()
-        .find_map(|i| transition(from, i, origin, intro_seen))
+        .find_map(|i| Some((i, transition(from, i, origin, intro_seen)?)))
     else {
         return;
     };
+    // The arrival is over: it is never played again on this save.
+    if intent == Intent::Arrived {
+        world.resource_mut::<Saves>().intro_seen = true;
+    }
+    let intents_new_war = intent == Intent::NewWar;
+    if intents_new_war {
+        let profile = world.resource_mut::<Saves>().begin();
+        world.insert_resource(Campaign::new(profile));
+    }
     let target = match next {
         Transition::Quit => {
             world.write_message(AppExit::Success);
@@ -239,11 +275,23 @@ fn apply_intents(world: &mut World) {
         Transition::Home(screen) => {
             // Walking out of a fight forfeits what was found, not what was
             // brought.
+            // Leaving for the title keeps what was done at home.
+            if screen == Screen::MainMenu && world.resource::<Saves>().current.is_some() {
+                campaign::save(world);
+            }
             if from == Screen::Debrief {
                 let mut campaign = world.resource_mut::<Campaign>();
                 campaign::claim(&mut campaign, None);
             }
-            campaign::go_home(world);
+            let back = screen == Screen::InGame && from != Screen::Paused;
+            if !(back && campaign::resume(world)) {
+                // Giving up from the pause menu lets the checkpoint go.
+                if screen == Screen::InGame && from == Screen::Paused {
+                    world.resource_mut::<Campaign>().profile.checkpoint = None;
+                    campaign::save(world);
+                }
+                campaign::go_home(world);
+            }
             screen
         }
         Transition::Deploy => {
@@ -262,13 +310,8 @@ fn apply_intents(world: &mut World) {
         Screen::InGame if from == Screen::Station => campaign::save(world),
         _ => {}
     }
-    if target == Screen::Settings {
+    if matches!(target, Screen::Settings | Screen::Saves) && from != target {
         world.resource_mut::<SettingsOrigin>().0 = from;
-    }
-    if from == Screen::Intro {
-        world.resource_mut::<SaveData>().intro_seen = true;
-        let save = world.resource::<SaveData>().clone();
-        world.resource::<Store>().save(SAVE_FILE, &save);
     }
     world.resource_mut::<NextState<Screen>>().set(target);
 }

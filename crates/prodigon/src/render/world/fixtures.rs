@@ -1,10 +1,13 @@
 //! The things in a mission that move or change: doors, generators and the lift.
 
 use bevy::prelude::*;
+use prodigon_sim::arena::{BlockKind, Lift};
 use prodigon_sim::{
     arena::Arena,
     base::{Base, Station},
     mission::Mission,
+    side::SideKind,
+    surprise::SurpriseKind,
 };
 
 use super::ArenaRoot;
@@ -12,10 +15,31 @@ use crate::{
     palette,
     render::{
         RetroMaterial, RetroParams,
-        geometry::{MeshBuilder, ring, unit_cube},
+        geometry::{MeshBuilder, unit_cube},
         textures::{Tex, Textures},
     },
 };
+
+/// Something one of the optional jobs is done at.
+#[derive(Component)]
+pub struct SideThing {
+    row: usize,
+    spot: Vec3,
+}
+
+/// A dead Vanguard's cache.
+#[derive(Component)]
+pub struct CacheThing;
+
+/// The moving plate of one of the arena's lifts.
+#[derive(Component)]
+pub struct LiftPlate(usize);
+
+/// The centre of a lift's plate, which sits just under what is stood on.
+fn lift_at(lift: &Lift) -> Vec3 {
+    let c = (lift.block.min + lift.block.max) / 2.0;
+    Vec3::new(c.x, lift.block.max.y - 0.15, c.z)
+}
 
 #[derive(Component)]
 pub struct DoorSlab(usize);
@@ -28,8 +52,12 @@ pub struct DoorLamp(usize);
 #[derive(Component)]
 pub struct Core(usize);
 
+/// The sheet of light in a slipgate at a spot.
 #[derive(Component)]
-pub struct LiftRing;
+pub struct Portal(Vec3);
+
+const PORTAL_WIDTH: f32 = 3.5;
+const PORTAL_HEIGHT: f32 = 4.0;
 
 /// The key to the locked way, until it is taken.
 #[derive(Component)]
@@ -67,6 +95,16 @@ pub fn furnish(
         },
         texture: textures.get(Tex::Flat),
     });
+    // The slipgate's sheet: molten light that will not hold still.
+    let portal = materials.add(RetroMaterial {
+        params: RetroParams {
+            tint: Vec4::new(1.2, 0.9, 0.55, 1.0),
+            warp: 2.5,
+            glow: glow(palette::SULFUR, 0.35),
+            ..default()
+        },
+        texture: textures.get(Tex::Slag),
+    });
     // Gold, lit from within so it reads in a dark room.
     let brass = materials.add(RetroMaterial {
         params: RetroParams {
@@ -101,6 +139,19 @@ pub fn furnish(
             let half = (thin / 2.0 + Vec3::splat(0.06)).with_y(0.16);
             bands.cuboid(Vec3::Y * y - half, Vec3::Y * y + half, 1.0, 1.0, shade);
         }
+        // A closet's front passes for wall until it moves.
+        if door.closet.is_some() {
+            commands.spawn((
+                DoorSlab(index),
+                Mesh3d(meshes.add(slab.build())),
+                MeshMaterial3d(material(
+                    super::theme::of(arena.name).texture(BlockKind::Wall),
+                )),
+                Transform::from_translation(centre),
+                ChildOf(root),
+            ));
+            continue;
+        }
         let tall = door.block.max.y - door.block.min.y;
         let sunk = tall * door.lift;
         let entity = commands
@@ -132,6 +183,70 @@ pub fn furnish(
         ));
     }
 
+    for (index, lift) in arena.lifts.iter().enumerate() {
+        let size = lift.block.max - lift.block.min;
+        let mut plate = MeshBuilder::default();
+        let half = Vec3::new(size.x / 2.0, 0.15, size.z / 2.0);
+        plate.cuboid(-half, half, 1.0, 1.0, shade);
+        commands.spawn((
+            LiftPlate(index),
+            Mesh3d(meshes.add(plate.build())),
+            MeshMaterial3d(material(Tex::Grate)),
+            Transform::from_translation(lift_at(lift)),
+            ChildOf(root),
+        ));
+    }
+    for &pad in &arena.pads {
+        for (tex, size, high) in [(Tex::Rust, 1.9, 0.08), (Tex::Slag, 1.1, 0.12)] {
+            let mut plate = MeshBuilder::default();
+            let half = Vec3::new(size / 2.0, high / 2.0, size / 2.0);
+            plate.cuboid(-half, half, 1.0, 1.0, shade);
+            commands.spawn((
+                Mesh3d(meshes.add(plate.build())),
+                MeshMaterial3d(material(tex)),
+                Transform::from_translation(pad + Vec3::Y * high / 2.0),
+                ChildOf(root),
+            ));
+        }
+    }
+
+    // The things the optional work is done at, kept in step with what is left.
+    for (row, side) in mission.iter().flat_map(|m| m.sides.iter().enumerate()) {
+        for &spot in &side.spots {
+            let (size, tex) = match side.kind {
+                SideKind::Rescue => (Vec3::new(1.2, 2.0, 1.2), Tex::Grate),
+                SideKind::Relay => (Vec3::new(0.5, 2.6, 0.5), Tex::Console),
+                SideKind::Vault => (Vec3::new(1.4, 1.6, 0.8), Tex::Plate),
+                SideKind::LostGear => (Vec3::new(0.8, 0.45, 0.6), Tex::Crate),
+                _ => (Vec3::new(0.3, 0.1, 0.45), Tex::Hazard),
+            };
+            let mut thing = MeshBuilder::default();
+            thing.cuboid(-size / 2.0, size / 2.0, 1.0, 1.0, shade);
+            commands.spawn((
+                SideThing { row, spot },
+                Mesh3d(meshes.add(thing.build())),
+                MeshMaterial3d(material(tex)),
+                Transform::from_translation(spot + Vec3::Y * size.y / 2.0),
+                ChildOf(root),
+            ));
+        }
+    }
+
+    // A cache is gone once it is picked up.
+    let cache = mission.as_ref().and_then(|m| m.surprise);
+    if let Some(cache) = cache.filter(|s| s.kind == SurpriseKind::Cache) {
+        let size = Vec3::new(0.9, 0.6, 0.7);
+        let mut thing = MeshBuilder::default();
+        thing.cuboid(-size / 2.0, size / 2.0, 1.0, 1.0, shade);
+        commands.spawn((
+            CacheThing,
+            Mesh3d(meshes.add(thing.build())),
+            MeshMaterial3d(material(Tex::Hazard)),
+            Transform::from_translation(cache.spot + Vec3::Y * size.y / 2.0),
+            ChildOf(root),
+        ));
+    }
+
     if base.is_some() {
         for station in Station::ALL {
             let at = station.pos();
@@ -145,14 +260,16 @@ pub fn furnish(
                     ChildOf(root),
                 ));
             }
-            // A lamp over each, so that they can be found across the hall.
+        }
+        for (mesh, texture) in gate_frame() {
             commands.spawn((
-                Mesh3d(cube.clone()),
-                MeshMaterial3d(lamp.clone()),
-                Transform::from_translation(at + Vec3::Y * 3.3).with_scale(Vec3::splat(0.22)),
+                Mesh3d(meshes.add(mesh)),
+                MeshMaterial3d(material(texture)),
+                Transform::from_translation(Station::Gate.pos()),
                 ChildOf(root),
             ));
         }
+        spawn_portal(&mut commands, root, &cube, portal, Station::Gate.pos());
         return;
     }
 
@@ -259,38 +376,69 @@ pub fn furnish(
         ));
     }
 
-    // The way out: an iron plate with a ring that wakes when the work is done.
-    let lift = arena.terminal;
-    let mut plate = MeshBuilder::default();
-    plate.cuboid(
-        Vec3::new(-2.0, 0.0, -2.0),
-        Vec3::new(2.0, 0.08, 2.0),
-        1.0,
-        2.0,
-        shade,
-    );
-    for x in [-2.0, 2.0] {
-        for z in [-2.0, 2.0] {
-            plate.cuboid(
-                Vec3::new(x - 0.12, 0.0, z - 0.12),
-                Vec3::new(x + 0.12, 3.2, z + 0.12),
-                0.5,
-                1.0,
-                shade,
-            );
-        }
+    for (mesh, texture) in gate_frame() {
+        commands.spawn((
+            Mesh3d(meshes.add(mesh)),
+            MeshMaterial3d(material(texture)),
+            Transform::from_translation(arena.terminal),
+            ChildOf(root),
+        ));
     }
+    spawn_portal(&mut commands, root, &cube, portal, arena.terminal);
+}
+
+/// The arch of a slipgate, facing along Z: stone steps, two iron-shod
+/// pillars, a heavy lintel and a pair of horns.
+fn gate_frame() -> [(Mesh, Tex); 3] {
+    let build = |boxes: &[(Vec3, Vec3)]| {
+        let mut mesh = MeshBuilder::default();
+        for &(centre, size) in boxes {
+            mesh.cuboid(centre - size / 2.0, centre + size / 2.0, 1.0, 1.4, shade);
+        }
+        mesh.build()
+    };
+    let v = Vec3::new;
+    let mut stone = vec![
+        (v(0.0, 0.04, 0.0), v(4.4, 0.08, 2.6)),
+        (v(0.0, 4.65, 0.0), v(5.8, 0.9, 1.3)),
+    ];
+    let mut iron = vec![(v(0.0, 5.25, 0.0), v(2.2, 0.3, 1.5))];
+    let mut glow = vec![(v(0.0, 4.65, 0.0), v(0.5, 0.5, 1.36))];
+    for side in [-1.0f32, 1.0] {
+        stone.push((v(side * 2.35, 2.1, 0.0), v(1.0, 4.2, 1.1)));
+        iron.push((v(side * 2.35, 0.3, 0.0), v(1.25, 0.6, 1.35)));
+        iron.push((v(side * 2.35, 3.9, 0.0), v(1.2, 0.3, 1.3)));
+        iron.push((v(side * 1.8, 2.1, 0.0), v(0.14, 4.0, 0.5)));
+        iron.push((v(side * 2.9, 5.4, 0.0), v(0.35, 0.8, 0.35)));
+        iron.push((v(side * 3.1, 5.95, 0.0), v(0.22, 0.5, 0.22)));
+        glow.push((v(side * 2.35, 2.6, 0.58), v(0.2, 0.2, 0.06)));
+        glow.push((v(side * 2.35, 2.6, -0.58), v(0.2, 0.2, 0.06)));
+    }
+    [
+        (build(&stone), Tex::Grime),
+        (build(&iron), Tex::Plate),
+        (build(&glow), Tex::Slag),
+    ]
+}
+
+/// The sheet of light in a gate, shown only while it is open.
+fn spawn_portal(
+    commands: &mut Commands,
+    root: Entity,
+    cube: &Handle<Mesh>,
+    material: Handle<RetroMaterial>,
+    at: Vec3,
+) {
     commands.spawn((
-        Mesh3d(meshes.add(plate.build())),
-        MeshMaterial3d(material(Tex::Grate)),
-        Transform::from_translation(lift),
-        ChildOf(root),
-    ));
-    commands.spawn((
-        LiftRing,
-        Mesh3d(meshes.add(ring(0.78))),
-        MeshMaterial3d(material(Tex::Flat)),
-        Transform::from_translation(lift + Vec3::Y * 0.1).with_scale(Vec3::splat(1.8)),
+        Portal(at),
+        Mesh3d(cube.clone()),
+        MeshMaterial3d(material),
+        Transform::from_translation(at + Vec3::Y * PORTAL_HEIGHT / 2.0).with_scale(Vec3::new(
+            PORTAL_WIDTH,
+            PORTAL_HEIGHT,
+            0.08,
+        )),
+        Visibility::Hidden,
         ChildOf(root),
     ));
 }
@@ -323,10 +471,10 @@ fn station_parts(station: Station) -> Vec<(Tex, Vec3, Vec3)> {
             part(Grime, -1.3, 1.15, 0.6, 0.2, 0.2, 0.7),
         ],
         Station::Quartermaster => vec![
-            part(Crate, 0.0, 0.55, 1.4, 3.2, 1.1, 0.8),
-            part(Crate, -1.9, 0.6, 1.8, 0.9, 1.2, 0.9),
-            part(Crate, 1.9, 0.45, 1.8, 0.9, 0.9, 0.9),
-            part(Plate, 0.0, 1.14, 1.4, 3.4, 0.08, 1.0),
+            part(Crate, 0.0, 0.55, 0.4, 3.2, 1.1, 0.8),
+            part(Crate, -1.9, 0.6, 0.8, 0.9, 1.2, 0.9),
+            part(Crate, 1.9, 0.45, 0.8, 0.9, 0.9, 0.9),
+            part(Plate, 0.0, 1.14, 0.4, 3.4, 0.08, 1.0),
         ],
         Station::Range => vec![
             part(Rust, -2.0, 0.55, -3.0, 0.2, 1.1, 0.2),
@@ -342,14 +490,8 @@ fn station_parts(station: Station) -> Vec<(Tex, Vec3, Vec3)> {
             part(Rust, 0.0, 0.25, -1.6, 3.4, 0.5, 0.2),
             part(Rust, 0.0, 0.25, 1.6, 3.4, 0.5, 0.2),
         ],
-        Station::Lift => vec![
-            part(Grate, 0.0, 0.04, 0.0, 4.0, 0.08, 4.0),
-            part(Rust, -2.0, 1.6, -2.0, 0.24, 3.2, 0.24),
-            part(Rust, 2.0, 1.6, -2.0, 0.24, 3.2, 0.24),
-            part(Rust, -2.0, 1.6, 2.0, 0.24, 3.2, 0.24),
-            part(Rust, 2.0, 1.6, 2.0, 0.24, 3.2, 0.24),
-            part(Plate, 0.0, 3.3, -2.0, 4.3, 0.2, 0.24),
-        ],
+        // The slipgate is built by [`gate`].
+        Station::Gate => Vec::new(),
         Station::Trophies => vec![
             part(Plate, -1.4, 0.6, -0.8, 0.9, 1.2, 0.9),
             part(Plate, 0.0, 0.8, -0.8, 0.9, 1.6, 0.9),
@@ -374,7 +516,44 @@ pub fn animate(
     mut doors: Query<(&DoorSlab, &mut Transform)>,
     lamps: Query<(&DoorLamp, &MeshMaterial3d<RetroMaterial>)>,
     cores: Query<(&Core, &MeshMaterial3d<RetroMaterial>)>,
-    lifts: Query<&MeshMaterial3d<RetroMaterial>, With<LiftRing>>,
+    base: Option<Res<Base>>,
+    mut portals: Query<
+        (&Portal, &mut Transform, &mut Visibility),
+        (
+            Without<DoorSlab>,
+            Without<Prize>,
+            Without<Bit>,
+            Without<IronKey>,
+        ),
+    >,
+    mut things: Query<
+        (&SideThing, &mut Visibility),
+        (
+            Without<CacheThing>,
+            Without<Portal>,
+            Without<Prize>,
+            Without<IronKey>,
+        ),
+    >,
+    mut caches: Query<
+        &mut Visibility,
+        (
+            With<CacheThing>,
+            Without<SideThing>,
+            Without<Portal>,
+            Without<Prize>,
+            Without<IronKey>,
+        ),
+    >,
+    mut plates: Query<
+        (&LiftPlate, &mut Transform),
+        (
+            Without<DoorSlab>,
+            Without<Prize>,
+            Without<Bit>,
+            Without<Portal>,
+        ),
+    >,
     mut materials: ResMut<Assets<RetroMaterial>>,
     mut prizes: Query<(&mut Transform, &mut Visibility), (With<Prize>, Without<DoorSlab>)>,
     mut bits: Query<&mut Transform, (With<Bit>, Without<DoorSlab>, Without<Prize>)>,
@@ -382,12 +561,39 @@ pub fn animate(
         (&mut Transform, &mut Visibility),
         (
             With<IronKey>,
+            Without<LiftPlate>,
             Without<DoorSlab>,
             Without<Prize>,
             Without<Bit>,
         ),
     >,
 ) {
+    for (plate, mut transform) in &mut plates {
+        if let Some(lift) = arena.lifts.get(plate.0) {
+            transform.translation = lift_at(lift);
+        }
+    }
+    let taken = mission
+        .as_ref()
+        .is_some_and(|m| m.surprise.is_some_and(|s| s.done));
+    for mut visibility in &mut caches {
+        if taken {
+            *visibility = Visibility::Hidden;
+        }
+    }
+    // What has been used or picked up is gone.
+    for (thing, mut visibility) in &mut things {
+        let left = mission.as_ref().is_some_and(|m| {
+            m.sides
+                .get(thing.row)
+                .is_some_and(|s| s.spots.contains(&thing.spot))
+        });
+        *visibility = if left {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
     for (slab, mut transform) in &mut doors {
         let Some(door) = arena.doors.get(slab.0) else {
             continue;
@@ -397,6 +603,18 @@ pub fn animate(
         transform.translation.y = door.block.min.y + tall * (0.5 - door.lift);
     }
     let t = time.elapsed_secs();
+    let open = base.is_some_and(|b| b.gate_open) || mission.as_ref().is_some_and(|m| m.complete);
+    for (portal, mut transform, mut visibility) in &mut portals {
+        // It shudders while it stands open.
+        let swell = 1.0 + 0.02 * (t * 9.0).sin();
+        transform.translation = portal.0 + Vec3::Y * PORTAL_HEIGHT / 2.0;
+        transform.scale = Vec3::new(PORTAL_WIDTH * swell, PORTAL_HEIGHT, 0.08);
+        *visibility = if open {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
     let mut set = |handle: &Handle<RetroMaterial>, tint: f32, value: Vec4| {
         let changed = materials
             .get(handle)
@@ -449,13 +667,6 @@ pub fn animate(
             Some(g) if g.lit => set(&material.0, 1.3, glow(palette::SULFUR, 0.8)),
             Some(_) => set(&material.0, 0.3, glow(palette::COPPER, 0.35 * blink)),
             None => {}
-        }
-    }
-    for material in &lifts {
-        if mission.complete {
-            set(&material.0, 1.2, glow(palette::SULFUR, 0.7 * blink));
-        } else {
-            set(&material.0, 0.25, Vec4::ZERO);
         }
     }
 }

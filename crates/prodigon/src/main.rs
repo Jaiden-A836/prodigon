@@ -6,11 +6,13 @@ mod capture;
 mod controls;
 mod drive;
 mod flow;
+mod heft;
 #[cfg(target_os = "macos")]
 mod icon;
 mod intro;
 mod palette;
 mod render;
+mod saves;
 mod settings;
 mod ui;
 
@@ -20,11 +22,13 @@ use bevy::{app::ScheduleRunnerPlugin, prelude::*, window::ExitCondition, winit::
 use bevy_egui::EguiPlugin;
 use prodigon_sim::{SimPlugin, tuning::TICK_HZ};
 
-const USAGE: &str = "usage: prodigon [--reset-save] [--capture <directory>] [--render-audio <directory>] [--drive <directory>]";
+const USAGE: &str = "usage: prodigon [--reset-save] [--data <directory>] [--capture <directory>] [--render-audio <directory>] [--drive <directory>]";
 
 #[derive(Default)]
 struct Options {
     reset_save: bool,
+    /// A folder to keep saves and settings in, instead of the usual one.
+    data: Option<PathBuf>,
     capture: Option<PathBuf>,
     render_audio: Option<PathBuf>,
     drive: Option<PathBuf>,
@@ -36,6 +40,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--reset-save" => options.reset_save = true,
+            "--data" => options.data = Some(args.next().ok_or(USAGE)?.into()),
             "--capture" => {
                 let directory = args.next().ok_or("--capture needs a directory")?;
                 options.capture = Some(directory.into());
@@ -104,10 +109,12 @@ fn main() -> AppExit {
         .add_plugins((
             settings::SettingsPlugin {
                 persist: !offscreen,
+                data: options.data,
                 reset_save: options.reset_save,
             },
             controls::ControlsPlugin,
             campaign::CampaignPlugin,
+            saves::SavesPlugin,
             flow::FlowPlugin,
             audio::SoundPlugin {
                 enabled: !offscreen,

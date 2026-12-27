@@ -2,7 +2,14 @@
 
 use bevy::prelude::*;
 
-use crate::{events::SimEvent, mission::Mission, player::Player, props::PropKind};
+use crate::{
+    Stats,
+    enemy::{Role, Species},
+    events::SimEvent,
+    mission::Mission,
+    player::Player,
+    props::PropKind,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Contract {
@@ -107,11 +114,24 @@ impl Mission {
     }
 }
 
-/// Keeps the running mission's tally.
+/// The Black Iron in a body.
+fn bounty(species: Species) -> u32 {
+    if species.is_boss() {
+        return 40;
+    }
+    match species.spec().role {
+        Role::Fodder => 1,
+        Role::Duelist => 2,
+        _ => 5,
+    }
+}
+
+/// Keeps the running mission's tally and takes the iron from the fallen.
 pub fn run(
     mut events: MessageReader<SimEvent>,
     player: Res<Player>,
     mission: Option<ResMut<Mission>>,
+    mut stats: ResMut<Stats>,
 ) {
     let Some(mut mission) = mission else {
         events.clear();
@@ -119,6 +139,9 @@ pub fn run(
     };
     for &event in events.read() {
         mission.tally.note(event);
+        if let SimEvent::EnemyKilled { species, .. } = event {
+            stats.iron += bounty(species);
+        }
     }
     mission.tally.low |= player.vitals.health < 50.0;
 }

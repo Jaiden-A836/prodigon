@@ -5,7 +5,7 @@ use bevy_egui::{
     EguiContexts, EguiPrimaryContextPass,
     egui::{self, Align2, Color32, Order, Pos2, Rect, Vec2},
 };
-use prodigon_sim::{Stats, director::Director, player::Player};
+use prodigon_sim::{Stats, base::Base, director::Director, player::Player};
 
 use super::{UiSet, UiSounds, logo, showing, widgets};
 use crate::{
@@ -83,9 +83,11 @@ fn main_menu(
             concat!("[v", env!("CARGO_PKG_VERSION"), "]"),
         );
         let entries = [
-            ("START / PLAY", Intent::Play),
+            ("PLAY", Intent::Play),
+            ("SAVES", Intent::OpenSaves),
+            ("NEW WAR", Intent::NewWar),
             ("SETTINGS", Intent::OpenSettings),
-            ("EXIT / QUIT", Intent::Quit),
+            ("QUIT", Intent::Quit),
         ];
         for (i, (label, intent)) in entries.into_iter().enumerate() {
             let rect = Rect::from_min_size(
@@ -105,6 +107,7 @@ fn paused(
     mut contexts: EguiContexts,
     state: Res<State<Screen>>,
     origin: Res<SettingsOrigin>,
+    base: Option<Res<Base>>,
     mut sounds: ResMut<UiSounds>,
     mut intents: MessageWriter<Intent>,
 ) -> Result {
@@ -136,9 +139,15 @@ fn paused(
             Pos2::new(panel.left() + 24.0, panel.top() + 70.0),
             panel.width() - 48.0,
         );
+        // Slots are only written from home, between missions.
+        let third = if base.is_some() {
+            ("SAVES", Intent::OpenSaves)
+        } else {
+            ("ABANDON", Intent::Restart)
+        };
         let entries = [
             ("RESUME", Intent::Resume),
-            ("RESTART", Intent::Restart),
+            third,
             ("SETTINGS", Intent::OpenSettings),
             ("MAIN MENU", Intent::MainMenu),
         ];

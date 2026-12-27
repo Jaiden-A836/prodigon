@@ -6,6 +6,7 @@ use bevy::{
     prelude::*,
     render::view::screenshot::{Screenshot, save_to_disk},
 };
+use prodigon_sim::world;
 use prodigon_sim::{
     SimRng, SimTick,
     arena::Arena,
@@ -22,7 +23,7 @@ use prodigon_sim::{
     props::Prop,
     region::Region,
     start_mission,
-    weapons::{Arsenal, Frame, Gun, Quality},
+    weapons::{Arsenal, Frame, Gun, Rarity},
 };
 
 use crate::{
@@ -71,6 +72,8 @@ enum Shot {
     /// A station's panel.
     Panel(Station),
     Debrief,
+    /// The war table once two rulers have fallen.
+    Crossroads,
 }
 
 const SHOTS: &[(&str, Shot)] = &[
@@ -78,10 +81,14 @@ const SHOTS: &[(&str, Shot)] = &[
     ("02-settings-audio", Shot::Settings(Tab::Audio)),
     ("03-settings-quality", Shot::Settings(Tab::Quality)),
     ("04-settings-controls", Shot::Settings(Tab::Controls)),
-    ("05-intro-cold-boot", Shot::Intro(4.0)),
-    ("06-intro-reactivation", Shot::Intro(8.4)),
-    ("07-intro-awakening", Shot::Intro(14.2)),
-    ("08-intro-title", Shot::Intro(17.0)),
+    ("intro_0", Shot::Intro(7.0)),
+    ("intro_1", Shot::Intro(19.0)),
+    ("intro_2", Shot::Intro(31.0)),
+    ("intro_3", Shot::Intro(43.0)),
+    ("intro_4", Shot::Intro(55.0)),
+    ("intro_5", Shot::Intro(68.0)),
+    ("intro_6", Shot::Intro(78.0)),
+    ("intro_7", Shot::Intro(88.0)),
     ("09-combat", Shot::Combat),
     ("10-roster", Shot::Roster),
     ("11-paused", Shot::Paused),
@@ -110,6 +117,21 @@ const SHOTS: &[(&str, Shot)] = &[
     ("34-toll", Shot::Arms(Frame::Toll, false)),
     ("35-choir", Shot::Arms(Frame::Choir, false)),
     ("36-crucible", Shot::Arms(Frame::Crucible, false)),
+    ("36n-twinspit", Shot::Arms(Frame::Twinspit, false)),
+    ("36n-flare", Shot::Arms(Frame::Flare, false)),
+    ("36n-coachlock", Shot::Arms(Frame::Coachlock, false)),
+    ("36n-punch", Shot::Arms(Frame::Punch, false)),
+    ("36n-thresher", Shot::Arms(Frame::Thresher, false)),
+    ("36n-drill", Shot::Arms(Frame::Drill, false)),
+    ("36n-doorknocker", Shot::Arms(Frame::Doorknocker, false)),
+    ("36n-fan", Shot::Arms(Frame::Fan, false)),
+    ("36n-bellows", Shot::Arms(Frame::Bellows, false)),
+    ("36n-hopper", Shot::Arms(Frame::Hopper, false)),
+    ("36n-longnail", Shot::Arms(Frame::Longnail, false)),
+    ("36n-arbalest", Shot::Arms(Frame::Arbalest, false)),
+    ("36n-prism", Shot::Arms(Frame::Prism, false)),
+    ("36n-stovepipe", Shot::Arms(Frame::Stovepipe, false)),
+    ("36n-anvil", Shot::Arms(Frame::Anvil, false)),
     ("37-rolled", Shot::Rolled(0)),
     ("38-rolled", Shot::Rolled(1)),
     ("39-rolled", Shot::Rolled(2)),
@@ -127,7 +149,7 @@ const SHOTS: &[(&str, Shot)] = &[
     ),
     ("49-panel-range", Shot::Panel(Station::Range)),
     ("50-panel-pit", Shot::Panel(Station::Pit)),
-    ("51-panel-lift", Shot::Panel(Station::Lift)),
+    ("51-panel-lift", Shot::Panel(Station::Gate)),
     ("52-panel-trophies", Shot::Panel(Station::Trophies)),
     ("53-debrief", Shot::Debrief),
     ("54-pumpworks", Shot::Region(Region::Pumpworks, 4, 2)),
@@ -138,9 +160,24 @@ const SHOTS: &[(&str, Shot)] = &[
     ("59-undercroft-hall", Shot::Region(Region::Undercroft, 9, 3)),
     ("60-props", Shot::Props(0)),
     ("61-props", Shot::Props(1)),
+    ("62-new-ground", Shot::Menagerie(3)),
+    ("63-new-ranged", Shot::Menagerie(4)),
+    ("64-flyers-parasites", Shot::Menagerie(5)),
+    ("65-helpers", Shot::Menagerie(6)),
+    ("66-more-helpers", Shot::Menagerie(7)),
+    ("67-parasites", Shot::Menagerie(8)),
+    ("68-crossroads", Shot::Crossroads),
+    ("69-rulers", Shot::Menagerie(9)),
+    ("70-cathedral", Shot::Region(Region::Cathedral, 4, 2)),
+    ("71-cathedral-hall", Shot::Region(Region::Cathedral, 9, 3)),
+    ("72-ash-fields", Shot::Region(Region::AshFields, 4, 2)),
+    ("73-ash-hall", Shot::Region(Region::AshFields, 9, 3)),
+    ("74-wards", Shot::Region(Region::Hospital, 4, 2)),
+    ("75-wards-hall", Shot::Region(Region::Hospital, 9, 3)),
+    ("76-natives", Shot::Menagerie(10)),
 ];
 
-const MENAGERIE: [&[(Species, f32, f32)]; 3] = [
+const MENAGERIE: [&[(Species, f32, f32)]; 11] = [
     &[
         (Species::Skitter, -2.4, -3.0),
         (Species::Bloater, -1.0, -4.0),
@@ -159,6 +196,56 @@ const MENAGERIE: [&[(Species, f32, f32)]; 3] = [
         (Species::DrownedEngine, -1.8, -11.0),
         (Species::MotherStitch, 2.2, -10.5),
         (Species::Bellkeeper, 5.8, -10.0),
+    ],
+    &[
+        (Species::Ramhound, -3.0, -3.5),
+        (Species::Leechling, -1.7, -3.0),
+        (Species::Carver, -0.3, -4.0),
+        (Species::Mimic, 1.3, -3.6),
+        (Species::Slab, 3.6, -5.5),
+    ],
+    &[
+        (Species::Smelter, -3.2, -4.8),
+        (Species::Drowner, -1.5, -4.6),
+        (Species::Frostjaw, 0.3, -4.8),
+        (Species::Wraith, 2.0, -4.4),
+        (Species::Kilnback, 4.8, -6.5),
+    ],
+    &[
+        (Species::Cinderwasp, -4.0, -9.0),
+        (Species::Gasbag, -1.6, -10.0),
+        (Species::Hookwing, 1.0, -9.0),
+        (Species::VultureEngine, 4.5, -11.0),
+    ],
+    &[
+        (Species::Censer, -3.0, -4.6),
+        (Species::Gravecaller, -1.4, -4.6),
+        (Species::ValvePriest, 0.2, -4.6),
+        (Species::Mender, 1.8, -4.6),
+        (Species::Drummer, 3.4, -4.6),
+    ],
+    &[
+        (Species::Shellbearer, -1.8, -5.0),
+        (Species::Lamplighter, 0.3, -4.6),
+        (Species::Puppeteer, 2.0, -4.6),
+    ],
+    &[
+        (Species::Skullcap, -1.4, -3.4),
+        (Species::Spinegraft, -0.5, -3.4),
+        (Species::Swellworm, 0.5, -3.4),
+        (Species::Splitlouse, 1.4, -3.4),
+    ],
+    &[
+        (Species::Stormkite, -5.0, -10.0),
+        (Species::Hivemind, -1.6, -9.5),
+        (Species::SlagSerpent, 2.0, -9.0),
+        (Species::Twins, 5.4, -10.0),
+        (Species::Keystone, 0.2, -5.0),
+    ],
+    &[
+        (Species::Chorister, -2.2, -5.0),
+        (Species::Ashwalker, 0.2, -6.0),
+        (Species::Surgeon, 2.4, -4.6),
     ],
 ];
 
@@ -212,6 +299,14 @@ fn prepare(world: &mut World, shot: Shot) {
             }
         }
         Shot::Roster => roster(world),
+        Shot::Crossroads => {
+            prepare(world, Shot::Panel(Station::Table));
+            let mut campaign = world.resource_mut::<Campaign>();
+            for (r, plan) in campaign.profile.regions().iter().enumerate().take(2) {
+                campaign.profile.cleared |= world::bit(r, plan.areas.len() - 1);
+            }
+            campaign.refresh();
+        }
         Shot::Arms(frame, _) => {
             stage(world, &[(Species::Gnasher, 1.6, -7.0)]);
             hold(world, Gun::plain(frame));
@@ -220,7 +315,7 @@ fn prepare(world: &mut World, shot: Shot) {
             stage(world, &[(Species::Gnasher, 1.6, -7.0)]);
             let frame = Frame::ALL[(index * 3 + 1) % Frame::ALL.len()];
             let mut rng = fastrand::Rng::with_seed(index as u64 + 4);
-            hold(world, Gun::roll(&mut rng, frame, Quality::Cursed, 3));
+            hold(world, Gun::roll(&mut rng, frame, Rarity::Epic, 3));
         }
         Shot::Lineup => stage(
             world,
@@ -266,7 +361,7 @@ fn prepare(world: &mut World, shot: Shot) {
             let mut campaign = world.resource_mut::<Campaign>();
             let offer = campaign.offers[0].clone();
             let carried = campaign.profile.arsenal().guns;
-            let report = campaign.profile.extracted(&offer, carried);
+            let report = campaign.profile.extracted(&offer, carried, &[]);
             campaign.debrief = Some(report);
             set_screen(world, Screen::Debrief);
         }
@@ -286,15 +381,23 @@ fn veteran(world: &mut World) {
     let mut profile = Profile {
         seed: 5,
         completed: 7,
-        scrap: 340,
+        iron: 340,
         kills: 612,
         deaths: 3,
         unlocked: Frame::ALL.to_vec(),
         slain: Species::ALL.to_vec(),
+        blade: prodigon_sim::weapons::Melee::Hammer,
+        blades: vec![prodigon_sim::weapons::Melee::Hammer],
+        nade: Some(prodigon_sim::weapons::Nade::Cold),
+        nades: vec![prodigon_sim::weapons::Nade::Cold],
+        parts: prodigon_sim::weapons::Piece::all()
+            .into_iter()
+            .step_by(3)
+            .collect(),
         ..default()
     };
     for i in 0..10 {
-        let quality = [Quality::Worked, Quality::Forged, Quality::Cursed][i % 3];
+        let quality = [Rarity::Uncommon, Rarity::Rare, Rarity::Epic][i % 3];
         profile
             .armory
             .push(Gun::roll(&mut rng, Frame::ALL[i + 1], quality, 2));
@@ -410,6 +513,7 @@ fn drive(world: &mut World) {
     if matches!(shot, Shot::Carnage) && step == 8 {
         let at = world.resource::<Player>().pos + Vec3::new(0.0, 0.6, -5.7);
         world.spawn(Grenade {
+            kind: prodigon_sim::weapons::Nade::Frag,
             pos: at,
             velocity: Vec3::ZERO,
             fuse: 0.01,
