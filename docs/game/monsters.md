@@ -21,7 +21,6 @@ Three roles run one shared state machine and differ only in data. The source is
 | Engage range (m) | 50 | 38 | 20 |
 | Cooldown after recovery | 0.5 s | 1.2 s | 1.4 s |
 | Health given on kill | 5 | 30 | 40 |
-| Score | 10 | 50 | 100 |
 
 ## State machine
 
@@ -105,8 +104,7 @@ recovery.
 
 ## Kill rewards
 
-A kill removes the enemy, [heals](combat.md#healing), extends the
-[chain](combat.md#chain-and-overdrive) and adds score. A large enough final blow
+A kill removes the enemy and [heals](combat.md#healing). A large enough final blow
 [gibs](combat.md#gibs) the body.
 
 ## The wider roster

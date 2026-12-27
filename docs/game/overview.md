@@ -25,8 +25,6 @@ Inside a fight:
 - There is no ammunition. Weapons are limited only by cooldowns.
 - There are no health pickups. Killing is the only way to [heal](combat.md#healing).
 - [Plating](combat.md#health-and-plating) refills after a short time without damage.
-- Kills in quick succession build a [chain](combat.md#chain-and-overdrive) that
-  multiplies score and speeds the weapons up.
 - Higher danger adds enemy kinds, elites, mutators and damage.
 
 ## Screens

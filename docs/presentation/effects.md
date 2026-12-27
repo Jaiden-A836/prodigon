@@ -51,8 +51,7 @@ The newest 240 are kept and they are cleared on a new sector.
 | Landed | dust | dip scaled by fall speed |
 | Hurt | | view kicks away from the source, shake |
 | Health / plating hit | | red wash (stronger for health) |
-| Heal burst, overdrive | | gold wash |
-| Chain | | chain counter for 2.5 s |
+| Heal burst | | gold wash |
 | Player died | | heavy red wash |
 
 ## Hit stop

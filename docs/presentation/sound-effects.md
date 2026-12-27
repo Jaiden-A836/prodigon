@@ -65,8 +65,6 @@ Each has four cries: Sight, Windup, Pain and Die.
 | PlatingHit, HealthHit | damage taken |
 | RegenStart, Chime | plating regeneration starts and completes |
 | Heal, Burst | healing, and burst healing |
-| Chain | kill chain; pitch rises with its length |
-| Overdrive | overdrive starts |
 | Swing, Bash | melee miss or hit |
 | Throw, Bounce, Explosion | grenade and barrels |
 | Shove | barrel shoved |

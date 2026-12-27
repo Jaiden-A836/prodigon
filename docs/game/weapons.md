@@ -107,7 +107,6 @@ Named weapons: Widow's Tax, The Long Silence, Sunday Roast, Old Reliable, Nail C
 ## Shared rules
 
 - Each slot keeps its own cooldown.
-- [Overdrive](combat.md#chain-and-overdrive) shortens cooldowns.
 - A [bash](combat.md#bash) briefly blocks firing.
 - While carrying a core, the secondary button drops it instead.
 

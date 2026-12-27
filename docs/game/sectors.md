@@ -88,7 +88,7 @@ Anchors spawn at a post at least 6 m from you when one is free.
 
 Once the sector is cleared, walk to the terminal on the far wall and press
 interact within 2.8 m. This moves you to the next sector's start, removes all
-projectiles and hazards, and sets out fresh barrels. Health, plating, score and
+projectiles and hazards, and sets out fresh barrels. Health, plating, kills and
 cooldowns carry over.
 
 ## Difficulty scaling

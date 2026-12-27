@@ -12,12 +12,11 @@ hard drop shadow, so it stays pixelated at any size.
 ## HUD
 
 ```text
-SECTOR 01                                                    000100
+SECTOR 01
 ARENA NAME                                                   KILLS 4
                            banner / objective     MUTATOR: ...
 
                                   -+-
-                               x4 CHAIN
 
 ┌──────────────────────────────────────────────────────────────────────┐
 │ PLATING ▮▮▮▮▮▮▮▮▮▮                   [1*] [2] [3]   GRENADE          │
@@ -34,7 +33,6 @@ ARENA NAME                                                   KILLS 4
 | Grenade | `READY` or seconds left |
 | Reticle | opens and turns sulfur when a melee execution is in reach |
 | Hit and kill marks | diagonal ticks; kills are red and heavier |
-| Chain counter | shown from x2, with the time left; becomes `OVERDRIVE` |
 | Damage edges | copper for plating, red for health |
 | Banner | sector and arena name for 3 s |
 | Objective | `CORE RELAY LIVE - REACH THE TERMINAL`, then `[E] OVERRIDE` in reach (shows the bound key) |
@@ -50,21 +48,23 @@ Two lamps behind the visor stand for the eyes.
 |---|---|
 | Health above 75 / 50 / 25% / lower | more visor cracks and blood |
 | Just hurt | lamps narrow and turn red |
-| Recent kill or chain of 3 or more | lamps widen |
-| Overdrive | wide sulfur lamps |
 | Otherwise | lamps drift from side to side |
 
 The health, plating and grenade readouts sit in bolted iron blocks.
 
-The rules behind health, plating and chains are in [combat](../game/combat.md).
+The rules behind health and plating are in [combat](../game/combat.md).
+
+The mission table fills the screen: a war map with the Bastion at its centre, a
+pin for every mission on offer marked by its objective (a skull for a boss), and
+a sheet giving the pick's danger, pay, mutator, bonus and weapon reward.
 
 On a mission the HUD adds:
 
 | Readout | Shows |
 | --- | --- |
-| Corner tags | Stone plates holding the mission name, score and kills |
+| Corner tags | Stone plates holding the mission name and kills |
 | Compass | A turning brass band of headings, with the objective's mark and distance |
-| Map | The floor around the player, turned to the view; rooms stay dark until found, doors show as bars (red when locked) |
+| Map | The floor around the player, turned to the view; rooms stay dark until found, doors show as bars (red when locked, gold when they need the key) |
 | Notices | Short lines at top left, such as a weapon taken or a room sealing |
 
 Panels and buttons are riveted stone with a bronze rim.

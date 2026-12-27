@@ -102,32 +102,6 @@ A body left lying can also be burst by a shot, a blast or a bash. It can then no
 longer be raised. A body is safe for the first 0.4 s, so the killing volley does
 not burst it.
 
-## Chain and overdrive
-
-```mermaid
-stateDiagram-v2
-    [*] --> Idle
-    Idle --> Chaining: kill
-    Chaining --> Chaining: kill within 4 s
-    Chaining --> Overdrive: 5th kill
-    Overdrive --> Overdrive: kill within 4 s
-    Chaining --> Idle: 4 s without a kill
-    Overdrive --> Idle: 4 s without a kill
-```
-
-During overdrive weapon and secondary cooldowns are multiplied by 0.7.
-
-## Score
-
-| Role | Base value |
-| --- | --- |
-| Fodder | 10 |
-| Duelist | 50 |
-| Anchor | 100 |
-
-A kill scores its base value times the current chain length, capped at 10. The
-run also records total kills and the best chain.
-
 ## See also
 
 [Weapons](weapons.md) · [Monsters](monsters.md) ·

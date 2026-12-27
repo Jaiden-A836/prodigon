@@ -59,14 +59,35 @@ Atmospheric Venting, Blackout, Low Gravity, Slag Tide, Hunted, Overpressure, Iro
 
 Each is offered after the fourth mission, more often at higher danger.
 
+## The table
+
+There is a mission in every region, each with its own objective, danger, pay,
+bonus and reward. The second table upgrade adds one more. Cold Store and the
+Undercroft run one danger higher.
+
+## Levels
+
+Each level is generated from the mission's seed: a main way with side rooms and
+loops, rooms of different shapes at different heights, joined by passages with
+stairs. Rooms may hold a dais, a raised gallery, a slag pit with a bridge or
+columns.
+
+A larger level has a locked door half way along. Its key lies in a room before
+it, and picking it up springs an ambush.
+
+Once the objective is done, some rooms already cleared fill again. Those fights
+can be run past.
+
 ## Campaign
 
-- Every fifth mission is a boss, which opens the next region.
-- The first three missions award the Riveter, Boiler and Lance.
+- A boss appears beside the other missions after every fourth mission, and stays
+  until beaten.
+- Weapons are only won by finishing a mission. The first three each promise the
+  Riveter, Boiler or Lance; after that, one of three is chosen.
 - Recent region and objective pairs, rooms and mutators are offered less often.
 
 ## Death and saving
 
 - Death loses everything carried. The armory, scrap, upgrades and unlocks stay. An insured weapon survives.
 - Progress is in `profile.json`, written by replacing the file and keeping one backup.
-- Quitting mid-mission returns what you brought, with no loot.
+- Quitting mid-mission returns what you brought, with no scrap found.

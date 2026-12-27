@@ -32,7 +32,6 @@ After changing one, run the tests and the pacing report
 | `grenade` | cooldown 5 s, fuse 1.4 s, speed 18, lift 4, radius 6.5, damage 150 |
 | `blast` | self damage 0.2, push 13 |
 | `barrel` | health 20, radius 0.45, height 1.2, blast 5, damage 110, shove 15, fuse 0.12 s |
-| `chain` | window 4 s, overdrive at 5, cooldown ×0.7 |
 | `slag` | 16 damage per second |
 | `heal` | Fodder 5, Duelist 30, Anchor 40 |
 
@@ -59,7 +58,6 @@ After changing one, run the tests and the pacing report
 | Duelist distance band, Anchor patience | `enemy.rs`, constants |
 | Projectile speeds, lunge speeds, barrage layout | `enemy.rs`, `execute` |
 | Wave composition, threat, wave count | `director.rs` |
-| Score values | `lib.rs`, `Stats::score_kill` |
 | Arena layouts, barrels, pools, spawn points | `arena.rs`, `Arena::for_sector` |
 
 ## See also
