@@ -13,6 +13,7 @@
 
 [Overview](game/overview.md) · [Combat](game/combat.md) ·
 [Weapons](game/weapons.md) · [Monsters](game/monsters.md) ·
+[Missions and campaign](game/missions.md) ·
 [Sectors](game/sectors.md) · [Tuning numbers](game/tuning.md)
 
 ## Presentation
