@@ -14,7 +14,7 @@ pub struct Buttons {
     pub sprint: bool,
     pub crouch: bool,
     pub interact: bool,
-    pub weapon: [bool; 3],
+    pub weapon: [bool; 4],
 }
 
 /// What the player is asking for on the current tick.

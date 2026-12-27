@@ -7,41 +7,24 @@ After any of these, run `cargo test`, then look with `--capture` or listen with
 
 ## Monster
 
-A new look or a new behavior can be added separately. The four monsters are
-`Kind` values chosen from a `Role` and whether the enemy is ranged
-([monsters](../game/monsters.md)).
+1. An entry in `prodigon-sim/src/enemy/species.rs`; a new attack goes in
+   `enemy/attacks.rs`.
+2. Its model and poses in `render/monsters/`, skin in `render/skins.rs`.
+3. Voice recipes in `audio/synth.rs`.
 
-1. Behavior, in `prodigon-sim/src/enemy.rs`: for a new role, extend `Role`,
-   `Role::spec`, `Role::name`, `stagger`, `react` and `choose_attack`; for a new
-   attack, extend `Attack`, `Attack::spec` and `execute`.
-2. Score: `Stats::score_kill` in `prodigon-sim/src/lib.rs`.
-3. Spawning: `composition` in `prodigon-sim/src/director.rs`.
-4. Look, in `render/monsters.rs`: add a `Kind`, list it in `Kind::ALL`, map it
-   in `Kind::of`, give it `standing` and `lying` heights, write its model
-   function and add it to `model`, then cover it in the pose functions (`idle`,
-   `walk`, `windup`, `strike`, `recover`, `pain`, `death`).
-5. Skin: `paint` in `render/skins.rs`.
-6. Sounds: `Sight`, `Windup`, `Pain` and `Die` recipes in `audio/synth.rs`.
-7. Gait: `gait` in `render/actors.rs`.
-8. Add its expected height to `models_match_their_hitboxes`.
+## Weapon type or part
 
-## Weapon
+1. A row in `frames!`, `parts!` or `twists!` in `prodigon-sim/src/weapons/gun.rs`.
+2. Behavior, if new, in `weapons/fire.rs`, `resolve.rs` or `shots.rs`.
+3. Model in `render/guns/`, sound in `audio/synth.rs`.
 
-See [weapons](../game/weapons.md). Three is assumed in several places.
+## Room, prop, objective, mutator, contract
 
-1. `prodigon-sim/src/weapons.rs`: extend `Weapon`, `Weapon::ALL`,
-   `Weapon::spec`, the `cooldowns` and `secondary` arrays of `Arsenal`, and the
-   secondary fire in `arsenal`.
-2. `Buttons::weapon` in `prodigon-sim/src/input.rs`.
-3. `controls.rs`: a new `Action`, its default binding, `held` and `latch`. Add
-   its row to the controls tab in `ui/settings_panel.rs`.
-4. Model: `render/guns.rs` (a model function listed in `guns`, painted by
-   `paint`).
-5. Animation: kick and stroke in `render/viewmodel.rs`.
-6. Tracer and impact: the `Shot` arm of `react` in `render/fx.rs`.
-7. Sound: a new `Sfx` and its arm in `from_events` in `audio.rs`.
-8. HUD slot: `arsenal` and `reticle` in `ui/hud.rs`.
-9. A `Shot::Arms` screenshot in `capture.rs`.
+- Room: a drawn template in `arena/rooms.rs`; the layout tests check it.
+- Prop: `PropKind` in `props.rs`, its shape in `render/props.rs`.
+- Objective: `Objective` in `mission.rs`, and teach the bot in `playtest.rs`.
+- Mutator: `Mutator` in `director.rs`, its effect where it acts.
+- Contract: `Contract` in `contract.rs`.
 
 ## Sound
 
@@ -58,11 +41,12 @@ See [sound effects](../presentation/sound-effects.md).
 
 ## Arena
 
-See [sectors](../game/sectors.md). All in `prodigon-sim/src/arena.rs`.
+See [sectors](../game/sectors.md).
 
-1. Raise `LAYOUTS`.
-2. Add a match arm in `Arena::for_sector` with its blocks, barrels, slag pools
-   and name.
+1. Draw the map in `prodigon-sim/src/arena/templates.rs`. Tiles are 2 m; the
+   marks are listed at the top of `arena/tiles.rs`. Keep a one tile wall ring.
+2. Raise `LAYOUTS` in `arena.rs` and add a match arm in `Arena::for_sector` with
+   the map, its barrels and its name.
 3. Gates, anchor posts, the terminal, vents and torches are shared by all
    layouts; keep them clear.
 

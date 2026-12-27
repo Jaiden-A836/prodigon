@@ -9,7 +9,7 @@ How the code is split and how a frame runs. See also
 
 | Crate | Purpose | Main dependencies |
 | --- | --- | --- |
-| `crates/prodigon-sim` | Headless, deterministic simulation at 60 ticks a second | `bevy` (no default features), `fastrand`, `pathfinding` |
+| `crates/prodigon-sim` | Headless, deterministic simulation at 60 ticks a second | `bevy` (no default features), `fastrand` |
 | `crates/prodigon` | Window, rendering, audio, input, intro, menus and HUD | `prodigon-sim`, `bevy`, `bevy_egui`, `leafwing-input-manager`, `fundsp`, `noise`, `font8x8`, `directories`, `serde` |
 
 The dependency goes one way: the app depends on the simulation, never the
@@ -23,11 +23,16 @@ reverse.
 | `input.rs` | `PlayerInput` and `Buttons` |
 | `player.rs` | `Player`, movement, damage and regeneration |
 | `vitals.rs` | Plating and health |
-| `weapons.rs` | `Weapon`, `WeaponSpec`, `Arsenal`, gun-bash, grenade throw |
+| `weapons.rs`, `weapons/` | `Arsenal`, gun-bash, grenade; guns, firing, hits and projectiles |
+| `mission.rs`, `contract.rs`, `loot.rs` | Encounters, objectives, bonus conditions, pickups |
+| `campaign.rs`, `region.rs`, `base.rs` | Saved profile, offers, regions, the base |
+| `props.rs` | Things standing about a room |
 | `enemy.rs` | `Role`, `Attack`, `AiState`, `Enemy`, `Body` and the one state machine |
 | `hazards.rs` | Projectiles, grenades, barrels, blasts, waves and area hazards |
 | `director.rs` | `Director`, waves, gates, mutators, sectors and the terminal |
-| `arena.rs` | `Arena` layouts, blocks, spawn points and ray casts |
+| `arena.rs` | `Arena`: layouts, blocks, doors, floor height, spawn points and ray casts |
+| `arena/` | `tiles`, `templates`, `grid`, `rooms` (48 templates) and `layout` (the generator) |
+| `seed.rs` | Separate random streams drawn from one seed |
 | `nav.rs`, `physics.rs` | Enemy routing and body collision |
 | `events.rs` | [`SimEvent`](simulation-events.md) |
 | `tuning.rs` | Balance constants, see [tuning](../game/tuning.md) |
@@ -41,6 +46,8 @@ reverse.
 | `controls.rs` | Bindings, mouse look, and the fixed step that runs `SimTick` |
 | `settings.rs` | Settings, save data and window settings |
 | `intro.rs` | Opening sequence clock, camera and sound cues |
+| `drive.rs` | `--drive` control from a file |
+| `icon.rs` | Dock icon |
 | `capture.rs` | `--capture` screenshots |
 | `palette.rs` | Shared colors |
 | `render.rs`, `render/` | [Rendering](../presentation/rendering.md), [models and animation](../presentation/models-and-animation.md), [effects](../presentation/effects.md) |
@@ -65,7 +72,7 @@ same run. The app, the tests and the playtest bot all drive it this way.
 
 1. `advance_time`
 2. `director::signals`, `director::run`
-3. `player::movement`
+3. `arena::open_doors`, `player::movement`
 4. `weapons::arsenal`
 5. `hazards::shove`, `grenades`, `barrels`, `blasts`
 6. `enemy::think`, `enemy::separate`

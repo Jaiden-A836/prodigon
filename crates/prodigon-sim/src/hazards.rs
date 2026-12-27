@@ -6,15 +6,17 @@ use bevy::{
     shape::{IntersectsVolume, RayCast3d},
 };
 
+use crate::props::Prop;
 use crate::{
     Stats,
-    arena::{Arena, HALF},
+    arena::Arena,
+    director::{Director, Mutator},
     enemy::{self, Attack, Body, Enemy, Hit, Spoils},
     events::SimEvent,
     input::PlayerInput,
-    physics::{body_aabb, collides},
+    physics::body_aabb,
     player::Player,
-    tuning::{DT, barrel, blast, grenade, player as pt, slag},
+    tuning::{DT, blast, grenade, player as pt, slag},
 };
 
 /// An enemy projectile in flight.
@@ -36,49 +38,6 @@ pub struct Grenade {
     pub fuse: f32,
 }
 
-/// An explosive canister that can be shot or shoved into a crowd.
-#[derive(Component, Clone, Debug)]
-pub struct Barrel {
-    pub pos: Vec3,
-    pub previous_pos: Vec3,
-    pub velocity: Vec3,
-    pub health: f32,
-    /// Seconds until it goes off, once it is going to.
-    pub fuse: Option<f32>,
-}
-
-impl Barrel {
-    /// A standing, intact barrel.
-    pub fn new(pos: Vec3) -> Self {
-        Self {
-            pos,
-            previous_pos: pos,
-            velocity: Vec3::ZERO,
-            health: barrel::HEALTH,
-            fuse: None,
-        }
-    }
-
-    /// Damages the barrel and lights its fuse once it is spent.
-    pub fn strike(&mut self, amount: f32) {
-        self.health -= amount;
-        if self.health <= 0.0 && self.fuse.is_none() {
-            self.fuse = Some(barrel::FUSE);
-        }
-    }
-
-    /// The middle of the drum.
-    pub fn center(&self) -> Vec3 {
-        self.pos + Vec3::Y * (barrel::HEIGHT / 2.0)
-    }
-
-    /// Sends the barrel rolling.
-    pub fn shove(&mut self, direction: Vec3) {
-        self.velocity =
-            Vec3::new(direction.x, 0.0, direction.z).normalize_or_zero() * barrel::SHOVE;
-    }
-}
-
 /// Where a ground hazard came from, which decides how it looks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HazardKind {
@@ -86,6 +45,10 @@ pub enum HazardKind {
     Sulfur,
     /// Atmospheric venting mutator.
     Vent,
+    /// A holed pipe.
+    Steam,
+    /// Whatever a mutator throws down.
+    Rain,
 }
 
 /// A patch of floor that hurts whoever stands in it.
@@ -117,6 +80,9 @@ pub struct Blast {
     pub at: Vec3,
     pub radius: f32,
     pub damage: f32,
+    /// What killed the player if a monster made it; the player's own blasts
+    /// only graze.
+    pub hurts: Option<&'static str>,
 }
 
 /// Explosions gathered from grenades and barrels.
@@ -129,11 +95,17 @@ pub fn bolts(
     arena: Res<Arena>,
     mut player: ResMut<Player>,
     mut bolts: Query<(Entity, &mut Bolt)>,
+    director: Res<Director>,
     mut events: MessageWriter<SimEvent>,
 ) {
     for (entity, mut bolt) in &mut bolts {
         bolt.previous_pos = bolt.pos;
         bolt.life -= DT;
+        if director.mutator == Some(Mutator::Magnetized) {
+            let speed = bolt.velocity.length();
+            let want = (player.center() - bolt.pos).normalize_or_zero() * speed;
+            bolt.velocity = bolt.velocity.lerp(want, 1.6 * DT).normalize_or_zero() * speed;
+        }
         let step = bolt.velocity * DT;
         let Ok((dir, length)) = Dir3::new_and_length(step) else {
             commands.entity(entity).despawn();
@@ -196,6 +168,7 @@ pub fn grenades(
             at: g.pos,
             radius: grenade::RADIUS,
             damage: grenade::DAMAGE,
+            hurts: None,
         });
     }
 }
@@ -204,7 +177,7 @@ pub fn grenades(
 pub fn shove(
     input: Res<PlayerInput>,
     player: Res<Player>,
-    mut barrels: Query<&mut Barrel>,
+    mut barrels: Query<&mut Prop>,
     mut events: MessageWriter<SimEvent>,
 ) {
     if !(input.pressed(|b| b.interact) || input.pressed(|b| b.melee)) {
@@ -221,69 +194,6 @@ pub fn shove(
     }
 }
 
-/// Rolls shoved barrels, keeps bodies out of them and sets off spent ones.
-pub fn barrels(
-    mut commands: Commands,
-    arena: Res<Arena>,
-    mut player: ResMut<Player>,
-    mut blasts: ResMut<Blasts>,
-    mut barrels: Query<(Entity, &mut Barrel)>,
-    mut enemies: Query<(&Enemy, &mut Body)>,
-) {
-    for (entity, mut drum) in &mut barrels {
-        drum.previous_pos = drum.pos;
-        let rolling = drum.velocity.length() > 3.0;
-        let next = drum.pos + drum.velocity * DT;
-        if drum.velocity != Vec3::ZERO {
-            let outside =
-                next.x.abs() > HALF - barrel::RADIUS || next.z.abs() > HALF - barrel::RADIUS;
-            if outside || collides(&arena, next, barrel::RADIUS, barrel::HEIGHT) {
-                drum.velocity = Vec3::ZERO;
-                if rolling {
-                    drum.fuse = Some(0.0);
-                }
-            } else {
-                drum.pos = next;
-            }
-            drum.velocity *= 1.0 - 0.9 * DT;
-            if drum.velocity.length() < 0.4 {
-                drum.velocity = Vec3::ZERO;
-            }
-        }
-
-        for (enemy, mut body) in &mut enemies {
-            let delta = (body.pos - drum.pos) * Vec3::new(1.0, 0.0, 1.0);
-            let overlap = body.radius + barrel::RADIUS - delta.length();
-            if enemy.dead || overlap <= 0.0 || body.pos.y > drum.pos.y + barrel::HEIGHT {
-                continue;
-            }
-            if rolling {
-                drum.fuse = Some(0.0);
-            } else {
-                body.pos += delta.normalize_or(Vec3::X) * overlap;
-            }
-        }
-        let delta = (player.pos - drum.pos) * Vec3::new(1.0, 0.0, 1.0);
-        let overlap = pt::RADIUS + barrel::RADIUS - delta.length();
-        if !rolling && overlap > 0.0 && player.pos.y < drum.pos.y + barrel::HEIGHT {
-            player.pos += delta.normalize_or(Vec3::X) * overlap;
-        }
-
-        if let Some(fuse) = drum.fuse {
-            if fuse <= 0.0 {
-                commands.entity(entity).despawn();
-                blasts.0.push(Blast {
-                    at: drum.center(),
-                    radius: barrel::BLAST,
-                    damage: barrel::DAMAGE,
-                });
-            } else {
-                drum.fuse = Some(fuse - DT);
-            }
-        }
-    }
-}
-
 /// Applies this tick's explosions to enemies, barrels and the player.
 pub fn blasts(
     mut commands: Commands,
@@ -292,11 +202,23 @@ pub fn blasts(
     mut player: ResMut<Player>,
     mut stats: ResMut<Stats>,
     mut enemies: Query<(Entity, &mut Enemy, &Body)>,
-    mut barrels: Query<&mut Barrel>,
+    mut barrels: Query<&mut Prop>,
     mut events: MessageWriter<SimEvent>,
+    director: Res<Director>,
 ) {
-    for Blast { at, radius, damage } in blasts.0.drain(..) {
+    let wide = match director.mutator {
+        Some(Mutator::Overpressure) => 1.5,
+        _ => 1.0,
+    };
+    for Blast {
+        at,
+        radius,
+        damage,
+        hurts,
+    } in blasts.0.drain(..)
+    {
         events.write(SimEvent::Explosion { pos: at });
+        let radius = radius * wide;
         // Lifted so that a blast on the floor is not hidden by the floor.
         let origin = at + Vec3::Y * 0.2;
         let falloff = |target: Vec3, size: f32| {
@@ -329,7 +251,7 @@ pub fn blasts(
             );
         }
         for mut drum in &mut barrels {
-            if let Some(share) = falloff(drum.center(), barrel::RADIUS) {
+            if let Some(share) = falloff(drum.center(), drum.kind.spec().radius) {
                 drum.strike(damage * share);
             }
         }
@@ -339,11 +261,11 @@ pub fn blasts(
             player.velocity.y += blast::PUSH * 0.45 * share;
             player.grounded = false;
             events.write(SimEvent::Hurt { from: at });
-            player.hurt(
-                damage * blast::SELF_DAMAGE * share,
-                "OWN BLAST",
-                &mut events,
-            );
+            let (amount, cause) = match hurts {
+                Some(cause) => (damage * 0.5 * share, cause),
+                None => (damage * blast::SELF_DAMAGE * share, "OWN BLAST"),
+            };
+            player.hurt(amount, cause, &mut events);
         }
     }
 }
@@ -378,6 +300,8 @@ pub fn areas(
             let cause = match hazard.kind {
                 HazardKind::Sulfur => Attack::Barrage.cause(),
                 HazardKind::Vent => "ATMOSPHERIC VENTING",
+                HazardKind::Steam => "LIVE STEAM",
+                HazardKind::Rain => "THE ROOM ITSELF",
             };
             worst = Some((hazard.dps, cause, hazard.pos));
         }
@@ -397,7 +321,9 @@ pub fn areas(
         // and only leaving the floor clears it.
         let reached =
             distance < wave.radius + 0.6 && (distance > wave.radius - 0.6 || wave.radius < 1.6);
-        let low = player.grounded || player.pos.y < wave.center.y + 0.35;
+        // The ring runs along its own floor, not under a ledge or balcony.
+        let rise = player.pos.y - wave.center.y;
+        let low = rise > -1.4 && (rise < 0.35 || (player.grounded && rise < 1.4));
         if !wave.hit && reached && low {
             wave.hit = true;
             events.write(SimEvent::Hurt { from: wave.center });

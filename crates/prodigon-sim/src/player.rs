@@ -21,6 +21,8 @@ pub struct Player {
     pub previous_pos: Vec3,
     pub velocity: Vec3,
     pub yaw: f32,
+    /// Share of normal gravity.
+    pub gravity: f32,
     pub pitch: f32,
     pub height: f32,
     pub grounded: bool,
@@ -41,6 +43,7 @@ impl Player {
             previous_pos: pos,
             velocity: Vec3::ZERO,
             yaw: 0.0,
+            gravity: 1.0,
             pitch: 0.0,
             height: HEIGHT,
             grounded: true,
@@ -154,7 +157,7 @@ pub fn movement(
         player.slide = 0.0;
         events.write(SimEvent::Jumped);
     }
-    player.velocity.y -= GRAVITY * DT;
+    player.velocity.y -= GRAVITY * player.gravity * DT;
 
     let falling = -player.velocity.y;
     let was_grounded = player.grounded;

@@ -2,7 +2,10 @@
 
 use bevy::{prelude::*, shape::Aabb3d};
 
-use crate::{arena::Arena, tuning::player::STEP_HEIGHT};
+use crate::{
+    arena::{Arena, Block},
+    tuning::player::STEP_HEIGHT,
+};
 
 /// The box of a body standing with its feet at `pos`.
 pub fn body_aabb(pos: Vec3, radius: f32, height: f32) -> Aabb3d {
@@ -40,11 +43,7 @@ pub fn move_body(
             continue;
         }
         pos[axis] += delta;
-        while let Some(block) = arena
-            .blocks
-            .iter()
-            .find(|b| overlaps(*pos, radius, height, b.min, b.max))
-        {
+        while let Some(block) = hit(arena, *pos, radius, height) {
             let rise = block.max.y - pos.y;
             let top = *pos + Vec3::Y * (rise + SKIN);
             if rise <= STEP_HEIGHT && !collides(arena, top, radius, height) {
@@ -62,7 +61,7 @@ pub fn move_body(
     }
 
     pos.y += velocity.y * dt;
-    for block in &arena.blocks {
+    for block in around(arena, *pos, radius) {
         if !overlaps(*pos, radius, height, block.min, block.max) {
             continue;
         }
@@ -85,8 +84,10 @@ pub fn move_body(
 /// Puts a body that was shoved into a block back out by the shortest way, so
 /// that the sweep below never mistakes it for a head-on hit and snaps it to the
 /// far end of a wall.
-fn depenetrate(arena: &Arena, pos: &mut Vec3, radius: f32, height: f32) {
-    for block in &arena.blocks {
+pub(crate) fn depenetrate(arena: &Arena, pos: &mut Vec3, radius: f32, height: f32) {
+    // Collected first, since each push changes where the body is.
+    let near: Vec<&Block> = around(arena, *pos, radius).collect();
+    for block in near {
         if !overlaps(*pos, radius, height, block.min, block.max) {
             continue;
         }
@@ -111,10 +112,17 @@ fn depenetrate(arena: &Arena, pos: &mut Vec3, radius: f32, height: f32) {
 
 /// Whether a body at this spot would overlap any block.
 pub fn collides(arena: &Arena, pos: Vec3, radius: f32, height: f32) -> bool {
-    arena
-        .blocks
-        .iter()
-        .any(|b| overlaps(pos, radius, height, b.min, b.max))
+    hit(arena, pos, radius, height).is_some()
+}
+
+/// Solids that could touch a body standing at `pos`.
+fn around(arena: &Arena, pos: Vec3, radius: f32) -> impl Iterator<Item = &Block> {
+    arena.solids(pos.xz() - radius, pos.xz() + radius)
+}
+
+/// A solid the body overlaps.
+fn hit(arena: &Arena, pos: Vec3, radius: f32, height: f32) -> Option<&Block> {
+    around(arena, pos, radius).find(|b| overlaps(pos, radius, height, b.min, b.max))
 }
 
 fn overlaps(pos: Vec3, radius: f32, height: f32, min: Vec3, max: Vec3) -> bool {

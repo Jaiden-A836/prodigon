@@ -1,13 +1,26 @@
-//! Arena modules: solid blocks and the points the director uses.
+//! Arena modules: solid blocks, doors and the points the director uses.
+
+pub mod grid;
+pub mod layout;
+pub mod rooms;
+pub mod templates;
+pub mod tiles;
 
 use bevy::{
     prelude::*,
     shape::{Aabb3d, RayCast3d},
 };
 
-/// Half extent of the square arena floor.
-pub const HALF: f32 = 20.0;
+use crate::{
+    enemy::Body, events::SimEvent, nav::NavField, player::Player, tuning::player::STEP_HEIGHT,
+};
+
+use self::grid::Grid;
+pub use self::layout::Placed;
+
 const WALL_HEIGHT: f32 = 7.0;
+/// How close the player comes before an unlocked door opens.
+const DOOR_REACH: f32 = 3.0;
 
 /// What a solid block is, which decides how it looks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,11 +58,47 @@ impl Block {
     }
 }
 
+/// A block that can get out of the way.
+#[derive(Clone, Copy, Debug)]
+pub struct Door {
+    pub block: Block,
+    /// Whether it is opening or open, as opposed to closing or shut.
+    pub open: bool,
+    /// How far it has sunk into the floor, from 0 shut to 1 clear.
+    pub lift: f32,
+    /// Stays shut when the player walks up to it.
+    pub locked: bool,
+    /// The room it closes off.
+    pub room: usize,
+}
+
+/// A lamp baked into the level.
+#[derive(Clone, Copy, Debug)]
+pub struct Light {
+    pub pos: Vec3,
+    pub warm: bool,
+}
+
+/// A torch on a wall, facing into the room.
+#[derive(Clone, Copy, Debug)]
+pub struct Torch {
+    pub pos: Vec3,
+    pub normal: Vec3,
+}
+
 /// The layout of the module being fought in.
 #[derive(Resource, Clone, Debug)]
 pub struct Arena {
     pub name: &'static str,
+    /// Tells one layout from another, so that it is only built once.
+    pub id: u64,
+    /// Ground corners of the floor inside the outer walls.
+    pub min: Vec2,
+    pub max: Vec2,
+    /// Fixed geometry; [`Arena::new`] indexes it, so it is not edited later.
     pub blocks: Vec<Block>,
+    pub doors: Vec<Door>,
+    grid: Grid,
     pub player_start: Vec3,
     /// Spawn points of each wave; the last set is an ambush from behind.
     pub gates: [Vec<Vec3>; 3],
@@ -61,32 +110,140 @@ pub struct Arena {
     pub barrels: Vec<Vec3>,
     /// Slag pools as centre and half extents on the ground plane.
     pub pools: Vec<(Vec3, Vec2)>,
-    /// Wall torches.
-    pub torches: Vec<Vec3>,
+    pub torches: Vec<Torch>,
+    pub lights: Vec<Light>,
+    /// The tile marks the level was drawn from.
+    pub map: Vec<Vec<u8>>,
+    /// Rooms of a generated level; the hand-made arenas have none.
+    pub rooms: Vec<Placed>,
+}
+
+/// Seconds a door takes to open or close.
+pub const DOOR_SECONDS: f32 = 0.8;
+
+impl Door {
+    /// Solid until it is all the way down.
+    pub fn solid(&self) -> bool {
+        self.lift < 1.0
+    }
+}
+
+/// Slides doors toward where they are wanted. One will not start to close on
+/// someone standing in it.
+fn slide_doors(
+    player: &Player,
+    enemies: &Query<&Body>,
+    doors: &mut [Door],
+    events: &mut MessageWriter<SimEvent>,
+) -> bool {
+    let mut changed = false;
+    for door in doors {
+        let goal = f32::from(u8::from(door.open));
+        if door.lift == goal {
+            continue;
+        }
+        let (min, max) = (door.block.min.xz(), door.block.max.xz());
+        let inside = |at: Vec3, radius: f32| {
+            at.xz().cmpgt(min - radius).all() && at.xz().cmplt(max + radius).all()
+        };
+        if !door.open
+            && door.lift >= 1.0
+            && (inside(player.pos, crate::tuning::player::RADIUS)
+                || enemies.iter().any(|b| inside(b.pos, b.radius)))
+        {
+            continue;
+        }
+        let centre = (door.block.min + door.block.max) / 2.0;
+        if door.lift >= 1.0 || door.lift <= 0.0 {
+            events.write(SimEvent::DoorMoved { pos: centre });
+        }
+        let was = door.solid();
+        let step = crate::tuning::DT / DOOR_SECONDS;
+        door.lift = if door.open {
+            (door.lift + step).min(1.0)
+        } else {
+            (door.lift - step).max(0.0)
+        };
+        if door.lift == goal {
+            events.write(SimEvent::DoorStopped { pos: centre });
+        }
+        changed |= was != door.solid();
+    }
+    changed
+}
+
+/// Opens unlocked doors for whoever walks up to them; they stay open.
+pub fn open_doors(
+    player: Res<Player>,
+    enemies: Query<&Body>,
+    mut arena: ResMut<Arena>,
+    mut nav: ResMut<NavField>,
+    mut events: MessageWriter<SimEvent>,
+) {
+    let near = |door: &Door| {
+        let centre = ((door.block.min + door.block.max) / 2.0).xz();
+        !door.open
+            && !door.locked
+            && (centre.distance(player.pos.xz()) < DOOR_REACH
+                || enemies
+                    .iter()
+                    .any(|b| centre.distance(b.pos.xz()) < DOOR_REACH))
+    };
+    // Read first, so that the level is only marked changed when a door moves.
+    let moving = |d: &Door| d.lift != f32::from(u8::from(d.open));
+    if !arena.doors.iter().any(|d| near(d) || moving(d)) {
+        return;
+    }
+    for door in &mut arena.doors {
+        if near(door) {
+            door.open = true;
+        }
+    }
+    if slide_doors(&player, &enemies, &mut arena.doors, &mut events) {
+        nav.refresh(&arena);
+    }
 }
 
 pub const LAYOUTS: u32 = 3;
 
 impl Arena {
+    /// A bare level drawn from a tile map, with no spawn points or props.
+    pub fn new(name: &'static str, id: u64, map: &[&str]) -> Self {
+        let blocks = tiles::blocks(map);
+        let size = Vec2::new(
+            map.first().map_or(0, |row| row.len()) as f32,
+            map.len() as f32,
+        );
+        // The outermost ring of tiles is wall.
+        let half = (size / 2.0 - Vec2::ONE) * tiles::TILE;
+        Self {
+            name,
+            id,
+            min: -half,
+            max: half,
+            grid: Grid::new(&blocks),
+            blocks,
+            doors: Vec::new(),
+            player_start: Vec3::ZERO,
+            gates: default(),
+            anchor_posts: Vec::new(),
+            terminal: Vec3::ZERO,
+            vents: Vec::new(),
+            barrels: Vec::new(),
+            pools: tiles::pools(map),
+            torches: Vec::new(),
+            lights: Vec::new(),
+            map: map.iter().map(|row| row.as_bytes().to_vec()).collect(),
+            rooms: Vec::new(),
+        }
+    }
+
     /// The module used by a sector (sectors start at 1).
     pub fn for_sector(sector: u32) -> Self {
-        use BlockKind::{Crate, Pillar, Platform};
-
-        let mut blocks = walls();
-        let mut add = |kind, x, z, w, h, d| blocks.push(Block::new(kind, x, z, w, h, d));
+        let layout = sector.saturating_sub(1) % LAYOUTS;
         let barrels: &[(f32, f32)];
-        let pools: &[(f32, f32, f32, f32)];
-        let name = match (sector.saturating_sub(1)) % LAYOUTS {
+        let (name, map) = match layout {
             0 => {
-                for x in [-8.0, 8.0] {
-                    for z in [-7.0, 7.0] {
-                        add(Pillar, x, z, 2.0, WALL_HEIGHT, 2.0);
-                    }
-                }
-                add(Crate, -3.0, -3.0, 2.0, 1.2, 2.0);
-                add(Crate, 14.0, 4.0, 2.4, 2.4, 2.4);
-                add(Crate, -14.0, -9.0, 2.4, 1.2, 4.0);
-                add(Platform, -15.0, 14.0, 8.0, 0.4, 8.0);
                 barrels = &[
                     (-5.0, -10.0),
                     (5.5, -10.5),
@@ -94,19 +251,9 @@ impl Arena {
                     (-11.5, 1.5),
                     (3.0, 3.5),
                 ];
-                pools = &[(15.5, -15.0, 6.0, 6.0)];
-                "RELAY HALL"
+                ("RELAY HALL", templates::RELAY_HALL)
             }
             1 => {
-                for x in [-7.0, 7.0] {
-                    add(Pillar, x, -8.0, 1.5, 3.5, 7.0);
-                    add(Pillar, x, 6.0, 1.5, 3.5, 7.0);
-                }
-                add(Crate, 0.0, -1.0, 3.0, 1.2, 1.5);
-                add(Crate, -15.0, 2.0, 2.0, 2.0, 2.0);
-                add(Crate, 15.0, -3.0, 2.0, 2.0, 2.0);
-                add(Platform, -16.0, -14.0, 6.0, 0.4, 6.0);
-                add(Platform, 16.0, -14.0, 6.0, 0.4, 6.0);
                 barrels = &[
                     (-3.5, -6.0),
                     (3.5, -6.0),
@@ -114,73 +261,100 @@ impl Arena {
                     (12.0, 9.0),
                     (0.0, -10.0),
                 ];
-                pools = &[
-                    (-12.0, -3.0, 4.0, 9.0),
-                    (12.0, -3.0, 4.0, 9.0),
-                    (0.0, 8.0, 5.0, 3.0),
-                ];
-                "FURNACE LANES"
+                ("FURNACE LANES", templates::FURNACE_LANES)
             }
             _ => {
-                add(Platform, 0.0, -2.0, 10.0, 0.4, 10.0);
-                add(Platform, 0.0, -2.0, 6.0, 0.8, 6.0);
-                for (x, z) in [(-12.0, -12.0), (12.0, -12.0), (-12.0, 8.0), (12.0, 8.0)] {
-                    add(Pillar, x, z, 3.0, WALL_HEIGHT, 3.0);
-                }
-                add(Crate, -6.0, 11.0, 4.0, 1.2, 1.5);
-                add(Crate, 6.0, 11.0, 4.0, 1.2, 1.5);
                 barrels = &[(-8.0, -9.0), (8.0, -9.0), (-9.0, 4.0), (9.0, 4.0)];
-                pools = &[(-16.0, -2.0, 4.0, 10.0), (16.0, -2.0, 4.0, 10.0)];
-                "GANTRY CORE"
+                ("GANTRY CORE", templates::GANTRY_CORE)
             }
         };
 
         let at = |x: f32, z: f32| Vec3::new(x, 0.0, z);
-        Self {
-            name,
-            blocks,
-            player_start: at(0.0, 16.0),
-            gates: [
-                vec![
-                    at(-10.0, -17.0),
-                    at(10.0, -17.0),
-                    at(-4.0, -13.0),
-                    at(4.0, -13.0),
-                ],
-                vec![
-                    at(-17.0, -4.0),
-                    at(17.0, -6.0),
-                    at(-17.0, 6.0),
-                    at(17.0, 8.0),
-                ],
-                vec![
-                    at(-10.0, 17.0),
-                    at(10.0, 17.0),
-                    at(-17.5, -17.0),
-                    at(17.5, -17.0),
-                ],
+        let mut arena = Self::new(name, u64::from(layout), map);
+        arena.player_start = at(0.0, 16.0);
+        arena.gates = [
+            vec![
+                at(-10.0, -17.0),
+                at(10.0, -17.0),
+                at(-4.0, -13.0),
+                at(4.0, -13.0),
             ],
-            anchor_posts: vec![at(0.0, -11.0), at(12.0, 0.0), at(-12.0, 0.0)],
-            terminal: at(0.0, -18.8),
-            vents: vec![at(-4.0, 4.0), at(10.0, -4.0), at(-10.0, -15.0)],
-            barrels: barrels.iter().map(|&(x, z)| at(x, z)).collect(),
-            pools: pools
-                .iter()
-                .map(|&(x, z, w, d)| (at(x, z), Vec2::new(w, d) / 2.0))
-                .collect(),
-            torches: [-13.0, -5.0, 5.0, 13.0]
-                .iter()
-                .flat_map(|&v| {
-                    let edge = HALF - 0.25;
-                    [
-                        Vec3::new(v, 3.0, -edge),
-                        Vec3::new(v, 3.0, edge),
-                        Vec3::new(-edge, 3.0, v),
-                        Vec3::new(edge, 3.0, v),
-                    ]
-                })
-                .collect(),
-        }
+            vec![
+                at(-17.0, -4.0),
+                at(17.0, -6.0),
+                at(-17.0, 6.0),
+                at(17.0, 8.0),
+            ],
+            vec![
+                at(-10.0, 17.0),
+                at(10.0, 17.0),
+                at(-17.5, -17.0),
+                at(17.5, -17.0),
+            ],
+        ];
+        arena.anchor_posts = vec![at(0.0, -11.0), at(12.0, 0.0), at(-12.0, 0.0)];
+        arena.terminal = at(0.0, -18.8);
+        arena.vents = vec![at(-4.0, 4.0), at(10.0, -4.0), at(-10.0, -15.0)];
+        arena.barrels = barrels.iter().map(|&(x, z)| at(x, z)).collect();
+        arena.torches = [-13.0, -5.0, 5.0, 13.0]
+            .iter()
+            .flat_map(|&v| {
+                let (low, high) = (arena.min + 0.25, arena.max - 0.25);
+                [
+                    (Vec3::new(v, 3.0, low.y), Vec3::Z),
+                    (Vec3::new(v, 3.0, high.y), Vec3::NEG_Z),
+                    (Vec3::new(low.x, 3.0, v), Vec3::X),
+                    (Vec3::new(high.x, 3.0, v), Vec3::NEG_X),
+                ]
+            })
+            .map(|(pos, normal)| Torch { pos, normal })
+            .collect();
+        arena.lights = [
+            (-12.0, -12.0, true),
+            (11.0, -10.0, false),
+            (-11.0, 7.0, false),
+            (12.0, 9.0, true),
+            (0.0, 0.0, true),
+            (0.0, 15.0, false),
+        ]
+        .into_iter()
+        .map(|(x, z, warm)| Light {
+            pos: Vec3::new(x, 5.8, z),
+            warm,
+        })
+        .collect();
+        arena
+    }
+
+    /// Everything solid that may touch a rectangle of ground: fixed blocks and
+    /// shut doors. A block can be returned more than once.
+    pub fn solids(&self, min: Vec2, max: Vec2) -> impl Iterator<Item = &Block> {
+        self.fixed(min, max)
+            .chain(self.doors.iter().filter(|d| d.solid()).map(|d| &d.block))
+    }
+
+    /// The fixed blocks that may touch a rectangle of ground.
+    pub fn fixed(&self, min: Vec2, max: Vec2) -> impl Iterator<Item = &Block> {
+        self.grid.near(min, max).map(|index| &self.blocks[index])
+    }
+
+    /// Height of the fixed geometry over a point, walls included.
+    pub fn height_at(&self, at: Vec2) -> f32 {
+        self.grid
+            .near(at, at)
+            .map(|index| &self.blocks[index])
+            .filter(|b| at.cmpge(b.min.xz()).all() && at.cmple(b.max.xz()).all())
+            .fold(0.0, |top, b| top.max(b.max.y))
+    }
+
+    /// The surface a body at `pos` stands on or would fall to.
+    pub fn floor_at(&self, pos: Vec3) -> f32 {
+        let at = pos.xz();
+        self.solids(at, at)
+            .filter(|b| at.cmpge(b.min.xz()).all() && at.cmple(b.max.xz()).all())
+            .map(|b| b.max.y)
+            .filter(|&top| top <= pos.y + STEP_HEIGHT)
+            .fold(0.0, f32::max)
     }
 
     /// Distance to the first block or the floor along a ray.
@@ -189,8 +363,8 @@ impl Arena {
         let floor = (dir.y < 0.0)
             .then(|| -origin.y / dir.y)
             .filter(|d| (0.0..=max).contains(d));
-        self.blocks
-            .iter()
+        let end = (origin + *dir * max).xz();
+        self.solids(origin.xz().min(end), origin.xz().max(end))
             .filter_map(|b| ray.aabb_intersection_at(&b.aabb()))
             .chain(floor)
             .min_by(f32::total_cmp)
@@ -201,7 +375,7 @@ impl Arena {
         let distance = self.raycast(origin, dir, max)?;
         let point = origin + *dir * distance;
         let mut best = (point.y.abs(), Vec3::Y);
-        for block in &self.blocks {
+        for block in self.solids(point.xz() - 0.01, point.xz() + 0.01) {
             let grown = |v: Vec3, lo: Vec3, hi: Vec3| {
                 v.cmpge(lo - Vec3::splat(0.01)).all() && v.cmple(hi + Vec3::splat(0.01)).all()
             };
@@ -225,10 +399,11 @@ impl Arena {
 
     /// Whether a point on the ground lies in a slag pool.
     pub fn in_slag(&self, at: Vec3) -> bool {
-        at.y < 0.15
-            && self.pools.iter().any(|(centre, half)| {
-                (at.x - centre.x).abs() < half.x && (at.z - centre.z).abs() < half.y
-            })
+        self.pools.iter().any(|(centre, half)| {
+            (at.y - centre.y).abs() < 0.15
+                && (at.x - centre.x).abs() < half.x
+                && (at.z - centre.z).abs() < half.y
+        })
     }
 
     /// Whether nothing solid lies between two points.
@@ -239,20 +414,6 @@ impl Arena {
         };
         self.raycast(from, dir, length).is_none()
     }
-}
-
-/// The four outer walls shared by every layout.
-fn walls() -> Vec<Block> {
-    let span = HALF * 2.0 + 2.0;
-    [
-        (0.0, -HALF - 0.5, span, 1.0),
-        (0.0, HALF + 0.5, span, 1.0),
-        (-HALF - 0.5, 0.0, 1.0, span),
-        (HALF + 0.5, 0.0, 1.0, span),
-    ]
-    .into_iter()
-    .map(|(x, z, w, d)| Block::new(BlockKind::Wall, x, z, w, WALL_HEIGHT, d))
-    .collect()
 }
 
 #[cfg(test)]
@@ -282,5 +443,35 @@ mod tests {
                 assert!(!inside, "{} blocks {p}", arena.name);
             }
         }
+    }
+
+    /// The floor spans 40 m between the walls, as the shared points assume.
+    #[test]
+    fn arenas_keep_their_size() {
+        for sector in 1..=LAYOUTS {
+            let arena = Arena::for_sector(sector);
+            assert_eq!(
+                (arena.min, arena.max),
+                (Vec2::splat(-20.0), Vec2::splat(20.0))
+            );
+        }
+    }
+
+    /// A shut door stops rays and an open one does not.
+    #[test]
+    fn a_shut_door_blocks_sight() {
+        let mut arena = Arena::new("TEST", 0, &["#####", "#...#", "#####"]);
+        arena.doors.push(Door {
+            block: Block::new(BlockKind::Wall, 0.0, 0.0, 2.0, WALL_HEIGHT, 2.0),
+            open: false,
+            lift: 0.0,
+            locked: false,
+            room: 0,
+        });
+        let (from, to) = (Vec3::new(-2.0, 1.0, 0.0), Vec3::new(2.0, 1.0, 0.0));
+        assert!(!arena.line_of_sight(from, to));
+        arena.doors[0].open = true;
+        arena.doors[0].lift = 1.0;
+        assert!(arena.line_of_sight(from, to));
     }
 }

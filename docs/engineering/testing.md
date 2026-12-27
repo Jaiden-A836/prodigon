@@ -13,8 +13,8 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 ```
 
-There are 26 tests and one ignored report. The newest cover a body shoved into a
-wall, every screen's music, and the fight's level across pause and death.
+There are 31 tests and one ignored report. The newest cover tile maps, doors,
+routing over stairs and the seeded random streams.
 
 ## Simulation tests
 
@@ -34,6 +34,11 @@ These run the real schedule with no window.
 | `any_hit_resets_the_regen_delay` | `vitals.rs` | Even a tiny hit restarts the delay |
 | `heals_never_refill_plating` | `vitals.rs` | Healing affects health only |
 | `spawn_points_are_clear_of_blocks` | `arena.rs` | No layout spawns inside geometry |
+| `arenas_keep_their_size` | `arena.rs` | Every arena floor is 40 m square |
+| `a_shut_door_blocks_sight` | `arena.rs` | A door stops rays only while shut |
+| `equal_tiles_merge` | `arena/tiles.rs` | Equal tiles join into one block |
+| `routes_climb_stairs_only` | `nav.rs` | Routes use stairs, not high ledges |
+| `streams_repeat_and_stay_apart` | `seed.rs` | Seeded streams repeat and differ by label |
 | `a_bot_can_clear_every_arena` | `playtest.rs` | See below |
 
 ## App tests

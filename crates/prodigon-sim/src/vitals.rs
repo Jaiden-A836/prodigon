@@ -7,6 +7,8 @@ use crate::tuning::player::{HEALTH, PLATING, REGEN_DELAY, REGEN_FILL};
 pub struct Vitals {
     pub health: f32,
     pub plating: f32,
+    /// Most plating it can hold.
+    pub capacity: f32,
     /// Seconds since the last damage of any size.
     pub undamaged: f32,
     pub regenerating: bool,
@@ -17,6 +19,7 @@ impl Default for Vitals {
         Self {
             health: HEALTH,
             plating: PLATING,
+            capacity: PLATING,
             undamaged: 0.0,
             regenerating: false,
         }
@@ -67,13 +70,13 @@ impl Vitals {
     /// Advances plating regeneration and reports when it starts or finishes.
     pub fn tick(&mut self, dt: f32) -> Option<Regen> {
         self.undamaged += dt;
-        if self.undamaged < REGEN_DELAY || self.plating >= PLATING || self.is_dead() {
+        if self.undamaged < REGEN_DELAY || self.plating >= self.capacity || self.is_dead() {
             return None;
         }
         let started = !self.regenerating;
         self.regenerating = true;
-        self.plating = (self.plating + PLATING / REGEN_FILL * dt).min(PLATING);
-        if self.plating >= PLATING {
+        self.plating = (self.plating + self.capacity / REGEN_FILL * dt).min(self.capacity);
+        if self.plating >= self.capacity {
             self.regenerating = false;
             return Some(Regen::Completed);
         }
