@@ -2,7 +2,7 @@
 
 <!-- Rendered from task.json. Change it with `dotfiles ai task`, not by editing this file. -->
 
-Status: active · started 2026-12-27 13:31 · updated 2026-12-27 16:55
+Status: active · started 2026-12-27 13:31 · updated 2026-12-27 17:48
 
 ## Goal
 
@@ -95,6 +95,7 @@ ALL SYTNAXX IS 100% CONSISTENT AND MAKE SENSE! there isnt a symbol that is used 
 - Done: 0 of 7 steps.
 - Next: step 1, Cahnge `import` syntax so it uses `::` instead of `.`. for example: `import thing::thing;` instead of `import thing.thing`
 - Steps marked draft were split from the prompt; replace them with `dotfiles ai task plan ...`.
+- Files touched: `docs/presentation/ui-and-hud.md`
 
 ## Log
 
@@ -112,3 +113,6 @@ ALL SYTNAXX IS 100% CONSISTENT AND MAKE SENSE! there isnt a symbol that is used 
 - 2026-12-27 15:45 prompt: <task-notification> <task-id>bczbhudsj</task-id> <tool-use-id>toolu_01A6zWX7xXmV4ofRnmc4ecZX</tool-use-id> <output-file>/private/tmp/claude-
 - 2026-12-27 16:16 prompt: <task-notification> <task-id>bj8rwca4g</task-id> <tool-use-id>toolu_01MHxxYM1iRWYnsSSUxR7FAc</tool-use-id> <output-file>/private/tmp/claude-
 - 2026-12-27 16:55 prompt: Commit the working tree changes with a sensible message.
+- 2026-12-27 16:58 prompt: lets tweak some things: I want you play throuhg the intro, tniced there's lots of issues with it (intro story is good, but there's camera is
+- 2026-12-27 17:19 edited 1: docs/presentation/ui-and-hud.md
+- 2026-12-27 17:48 prompt: Could you watch it in real time and hear the audio? (please open the actual game and test the acutal intro, make sure oyu put it behind all 
