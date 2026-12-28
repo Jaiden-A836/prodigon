@@ -273,6 +273,12 @@ impl Particles {
         self.gout(at, drift, Ramp::Blood, 30, 2.6, 0.11);
     }
 
+    /// Stone and sparks flying where a pick lands.
+    pub fn chips(&mut self, at: Vec3) {
+        self.gout(at, Vec3::Y * 1.6, Ramp::Dust, 14, 2.2, 0.08);
+        self.gout(at, Vec3::Y * 2.0, Ramp::Spark, 6, 3.0, 0.04);
+    }
+
     /// A staged explosion.
     pub fn blast(&mut self, flashes: &mut Flashes, at: Vec3) {
         flashes.add(at, Vec3::new(2.2, 1.2, 0.4), 14.0, 0.35);

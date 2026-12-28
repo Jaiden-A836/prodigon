@@ -8,7 +8,7 @@ use bevy_egui::{
 };
 use prodigon_sim::{
     arena::{Arena, RoomKind, tiles::TILE},
-    base::{self, Base},
+    base::{self, Base, Station},
     campaign::Upgrade,
     enemy::Enemy,
     events::SimEvent,
@@ -38,6 +38,29 @@ const BAND: f32 = 420.0;
 const LIST: f32 = 104.0;
 /// Height of one line of the optional work.
 const LINE: f32 = 16.0;
+
+/// The way to a station: its name and how far, set along the top of the view
+/// toward where it lies, with an arrow to turn by when it is out of sight.
+fn signpost(painter: &Painter, full: Rect, player: &Player, station: Station) {
+    let to = (station.pos() - player.pos).xz();
+    let (sin, cos) = player.yaw.sin_cos();
+    let bearing = to
+        .dot(bevy::math::Vec2::new(cos, -sin))
+        .atan2(to.dot(bevy::math::Vec2::new(-sin, -cos)));
+    let across = (bearing / 0.8).clamp(-1.0, 1.0);
+    let at = Pos2::new(
+        full.center().x + across * full.width() * 0.3,
+        full.top() + 58.0,
+    );
+    let mark = if across <= -1.0 {
+        format!("<  {}  {:.0}M", station.name(), to.length())
+    } else if across >= 1.0 {
+        format!("{}  {:.0}M  >", station.name(), to.length())
+    } else {
+        format!("v  {}  {:.0}M  v", station.name(), to.length())
+    };
+    text(painter, at, 15.0, palette::SULFUR, mark);
+}
 
 fn text(painter: &Painter, at: Pos2, size: f32, tint: palette::Rgb, content: impl ToString) {
     widgets::text(
@@ -387,6 +410,15 @@ fn draw(
             let arriving = base.as_ref().is_some_and(|base| base.arrival.is_some());
             if !arriving {
                 text(painter, head, 15.0, palette::BRONZE, goal);
+                // Where to go next, so that a newcomer is never at a loss.
+                let next = if base.as_ref().is_some_and(|b| b.gate_open) {
+                    Station::Gate
+                } else {
+                    Station::Table
+                };
+                if base::in_reach(player.pos) != Some(next) {
+                    signpost(painter, full, &player, next);
+                }
                 if let Some(station) = base::in_reach(player.pos) {
                     prompt = Some(format!("[{key}] {}", station.name()));
                 } else if let Some(vanguard) = vanguards

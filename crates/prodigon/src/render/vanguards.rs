@@ -18,7 +18,7 @@ use super::{
 use Bone::*;
 
 /// Cells of the people's atlas.
-mod cell {
+pub(super) mod cell {
     pub const SKIN: u8 = 0;
     pub const FACE: u8 = 1;
     pub const HAIR: u8 = 2;
@@ -395,6 +395,20 @@ pub fn figure(kit: &Kit) -> Model {
         // Hung below the hand, so that raising the arm levels it.
         match kit.speaker {
             Speaker::Marshal => {}
+            // A civilian's tool is a pickaxe.
+            Speaker::Survivor => {
+                m.block(LEATHER, ForeR, v(0.335, 0.6, -0.015), v(0.05, 0.66, 0.05));
+                m.block(METAL, ForeR, v(0.335, 0.28, -0.015), v(0.07, 0.08, 0.11));
+                for side in [-1.0, 1.0] {
+                    m.spike(
+                        METAL,
+                        ForeR,
+                        v(0.335, 0.28, -0.015 + side * 0.04),
+                        v(0.335, 0.33, -0.015 + side * 0.34),
+                        0.045,
+                    );
+                }
+            }
             _ => {
                 m.block(METAL, ForeR, v(0.34, 0.66, -0.02), v(0.06, 0.42, 0.075));
                 m.block(LEATHER, ForeR, v(0.34, 0.86, 0.06), v(0.05, 0.16, 0.08));
@@ -403,6 +417,41 @@ pub fn figure(kit: &Kit) -> Model {
         }
     }
     m
+}
+
+/// Seconds one swing of a pickaxe takes.
+pub const DIG_SECONDS: f32 = 1.2;
+/// How far into a swing the pick lands.
+pub const DIG_STRIKE: f32 = 0.85;
+
+/// Someone swinging a pickaxe: a slow heave overhead, a fast blow, and a
+/// moment bent over it before the next.
+pub fn dig(t: f32) -> Pose {
+    let beat = t.rem_euclid(DIG_SECONDS);
+    // How high the pick is, from 0 buried to 1 overhead.
+    let raised = if beat < DIG_STRIKE - 0.2 {
+        (beat / (DIG_STRIKE - 0.2)).min(1.0)
+    } else if beat < DIG_STRIKE {
+        (DIG_STRIKE - beat) / 0.2
+    } else {
+        0.0
+    };
+    let arm = 0.75 + raised * 2.1;
+    let elbow = 0.25 + raised * 0.7;
+    let mut p = Pose::default();
+    p.turn(ArmR, arm, 0.0, -0.3)
+        .turn(ForeR, elbow, 0.0, 0.0)
+        .turn(ArmL, arm - 0.1, 0.0, 0.5)
+        .turn(ForeL, elbow + 0.15, 0.0, 0.0)
+        // Arched back to heave, bent over the blow.
+        .turn(Chest, -0.5 + raised * 0.65, 0.0, 0.0)
+        .turn(Head, 0.25 - raised * 0.2, 0.0, 0.0)
+        .turn(LegL, 0.45, 0.0, -0.06)
+        .turn(ShinL, -0.55, 0.0, 0.0)
+        .turn(LegR, -0.35, 0.0, 0.06)
+        .turn(ShinR, -0.2, 0.0, 0.0);
+    p.offset.y = -0.12 + raised * 0.08;
+    p
 }
 
 /// The pose of someone about their duty at a moment.

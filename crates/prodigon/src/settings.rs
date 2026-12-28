@@ -5,7 +5,7 @@ use std::{fs, io::Write as _, path::PathBuf};
 use crate::{campaign::Campaign, saves::Saves};
 use bevy::{
     prelude::*,
-    window::{MonitorSelection, PresentMode, PrimaryWindow, VideoModeSelection, WindowMode},
+    window::{MonitorSelection, PresentMode, PrimaryWindow, WindowMode},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
@@ -15,19 +15,20 @@ use crate::controls::Bindings;
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DisplayMode {
     Windowed,
+    /// A borderless window over the whole screen. Exclusive fullscreen is not
+    /// offered: it captures the display and traps the player in the game.
+    #[serde(alias = "Fullscreen")]
     Borderless,
-    Fullscreen,
 }
 
 impl DisplayMode {
-    pub const ALL: [Self; 3] = [Self::Windowed, Self::Borderless, Self::Fullscreen];
+    pub const ALL: [Self; 2] = [Self::Windowed, Self::Borderless];
 
     /// The mode's label in the settings panel.
     pub fn name(self) -> &'static str {
         match self {
             Self::Windowed => "WINDOWED",
-            Self::Borderless => "BORDERLESS",
-            Self::Fullscreen => "FULLSCREEN",
+            Self::Borderless => "FULLSCREEN",
         }
     }
 }
@@ -286,9 +287,6 @@ fn apply_window(
         window.mode = match settings.display {
             DisplayMode::Windowed => WindowMode::Windowed,
             DisplayMode::Borderless => WindowMode::BorderlessFullscreen(MonitorSelection::Current),
-            DisplayMode::Fullscreen => {
-                WindowMode::Fullscreen(MonitorSelection::Current, VideoModeSelection::Current)
-            }
         };
         if settings.display == DisplayMode::Windowed {
             let (width, height) = settings.resolution;

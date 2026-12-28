@@ -137,19 +137,22 @@ impl MeshBuilder {
 pub fn unit_cube() -> Mesh {
     let mut mesh = MeshBuilder::default();
     let half = Vec3::splat(0.5);
-    mesh.cuboid(-half, half, 1.0, 1.0, |_, n| {
-        let k = if n.y > 0.5 {
-            1.0
-        } else if n.y < -0.5 {
-            0.3
-        } else if n.z.abs() > 0.5 {
-            0.7
-        } else {
-            0.5
-        };
-        [k, k, k, 1.0]
-    });
+    mesh.cuboid(-half, half, 1.0, 1.0, |_, n| cube_shade(n));
     mesh.build()
+}
+
+/// How the faces of a small fitting are shaded, lit flat from above.
+pub fn cube_shade(n: Vec3) -> [f32; 4] {
+    let k = if n.y > 0.5 {
+        1.0
+    } else if n.y < -0.5 {
+        0.3
+    } else if n.z.abs() > 0.5 {
+        0.7
+    } else {
+        0.5
+    };
+    [k, k, k, 1.0]
 }
 
 /// A flat annulus of outer radius 1 lying on the ground. `inner` 0 is a disc.

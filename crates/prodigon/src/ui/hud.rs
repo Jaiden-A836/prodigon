@@ -740,8 +740,8 @@ fn portrait(
         },
         hurt: feedback.health > 0.0 || feedback.plating > 0.1,
         grinning: feel.kill > 0.0,
-        // The eyes wander while nothing is happening.
-        gaze: [0, 0, -1, 0, 1, 0][(time / 0.9) as usize % 6],
+        firing: feel.punch > 0.004,
+        time,
     };
     face::draw(painter, frame.shrink(4.0), mood);
     widgets::bevel(

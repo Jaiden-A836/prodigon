@@ -2,6 +2,7 @@
 
 pub mod actors;
 pub mod arms;
+pub mod dummies;
 pub mod fx;
 pub mod geometry;
 pub mod guns;
@@ -194,6 +195,7 @@ impl Plugin for RenderPlugin {
             .add_systems(PostUpdate, apply_mood)
             .add_plugins((
                 vanguards::VanguardPlugin,
+                dummies::DummyPlugin,
                 world::WorldPlugin,
                 actors::ActorPlugin,
                 fx::FxPlugin,
@@ -367,19 +369,27 @@ fn apply_mood(
     mut materials: ResMut<Assets<RetroMaterial>>,
 ) {
     let jitter = if settings.jitter { 1.0 } else { 0.0 };
+    // Stepped, as the look is: a material is only uploaded again when what it
+    // shows has visibly changed, not on every frame a flame wavers.
+    let step = |v: Vec4| (v * 32.0).round() / 32.0;
+    let lights = mood.lights.map(step);
+    let torch = step(mood.torch.extend(1.0));
+    let brightness = (mood.brightness * 64.0).round() / 64.0;
+    let desaturate = (mood.desaturate * 32.0).round() / 32.0;
+    let ripple = 1.0 + (time.elapsed_secs() * 15.0).floor() / 15.0;
     let apply = |current: RetroParams| {
         let mut next = RetroParams {
             jitter,
-            brightness: mood.brightness,
-            desaturate: mood.desaturate,
-            lights: mood.lights,
+            brightness,
+            desaturate,
+            lights,
             ..current
         };
         if next.torch.w > 0.0 {
-            next.torch = mood.torch.extend(1.0);
+            next.torch = torch;
         }
         if next.warp > 0.0 {
-            next.warp = 1.0 + time.elapsed_secs();
+            next.warp = ripple;
         }
         next
     };

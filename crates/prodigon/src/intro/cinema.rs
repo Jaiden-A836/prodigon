@@ -160,6 +160,16 @@ struct Actor {
     drawn: Option<u32>,
 }
 
+/// How far into their own swing a digger is at a moment of the shot.
+fn swing(home: Vec3, local: f32) -> f32 {
+    local + home.x.rem_euclid(1.0) * vanguards::DIG_SECONDS
+}
+
+/// Where a digger's pick lands: the face of the rock ahead of them.
+fn face(home: Vec3, yaw: f32) -> Vec3 {
+    home + Quat::from_rotation_y(yaw) * v(0.25, 0.45, -0.95)
+}
+
 /// Where someone stands a while into their shot.
 fn spot(act: Act, home: Vec3, local: f32) -> Vec3 {
     let mut at = home;
@@ -611,7 +621,9 @@ pub fn build(
     // People face -Z as built; turned by PI they face the camera.
     let toward = std::f32::consts::PI;
     for (i, x) in [-3.2f32, -1.0, 1.4, 3.4].into_iter().enumerate() {
-        let model = person(Speaker::Survivor, false, i % 2 == 0);
+        let model = person(Speaker::Survivor, true, i % 2 == 0);
+        // Side on to the camera, so that the swing reads.
+        let yaw = if x < 0.0 { 1.15 } else { -1.15 };
         let home = v(x, 0.0, -2.5 - (i % 2) as f32 * 1.2);
         cast(
             &mut commands,
@@ -622,7 +634,30 @@ pub fn build(
             None,
             looks[i].clone(),
             home,
-            0.15 * x,
+            yaw,
+        );
+        // The rock being worked, and what has come off it.
+        let rock = face(home, yaw);
+        let ahead = Quat::from_rotation_y(yaw) * v(0.0, 0.0, -1.0);
+        let side = Quat::from_rotation_y(yaw) * v(1.0, 0.0, 0.0);
+        boxed(
+            &mut commands,
+            &mut meshes,
+            0,
+            &ground,
+            v(0.0, 1.0, -5.0),
+            &[
+                ((rock + ahead * 0.35).with_y(0.3), v(0.75, 0.6, 0.75)),
+                (
+                    (rock + ahead * 0.6 + side * 0.3).with_y(0.55),
+                    v(0.5, 1.1, 0.5),
+                ),
+                ((rock - side * 0.65).with_y(0.11), v(0.3, 0.22, 0.26)),
+                (
+                    (rock + side * 0.55 - ahead * 0.2).with_y(0.07),
+                    v(0.2, 0.14, 0.2),
+                ),
+            ],
         );
     }
     use Species as S;
@@ -895,9 +930,11 @@ fn perform(
                 };
                 monsters::pose(kind, anim, frame)
             }
+            None if matches!(actor.act, Act::Dig) => {
+                vanguards::dig(swing(actor.home, clock_now - scene.from))
+            }
             None => {
                 let duty = match actor.act {
-                    Act::Dig => Duty::Spar,
                     Act::Flee(_) => Duty::Walk,
                     // Aims at what is there, and lowers the gun when nothing is.
                     Act::Fire(_) => match nearest(&targets, at) {
@@ -929,9 +966,6 @@ fn perform(
 /// Sounds that belong to moments of the film.
 const CUES: &[(f32, Sfx)] = &[
     (0.2, Sfx::Drip),
-    (2.0, Sfx::Clunk),
-    (3.3, Sfx::Clunk),
-    (5.0, Sfx::Clunk),
     (7.6, Sfx::Impact),
     (9.0, Sfx::Groan),
     (11.2, Sfx::Gate),
@@ -1005,6 +1039,17 @@ fn effects(
         if scene == index && (local * 10.0) as u32 == (when * 10.0) as u32 {
             particles.blast(&mut flashes, origin + spot);
             play.write(Play(Sfx::Explosion));
+        }
+    }
+    // Picks land, a tenth of a second wide so that no beat misses one.
+    for (actor, _) in &actors {
+        if actor.scene != index || !matches!(actor.act, Act::Dig) {
+            continue;
+        }
+        let into = swing(actor.home, local).rem_euclid(vanguards::DIG_SECONDS);
+        if (vanguards::DIG_STRIKE..vanguards::DIG_STRIKE + 0.1).contains(&into) {
+            particles.chips(origin + face(actor.home, actor.yaw));
+            play.write(Play(Sfx::Clunk));
         }
     }
     let targets: Vec<Vec3> = marks(actors.iter().map(|(a, _)| a), index, local)

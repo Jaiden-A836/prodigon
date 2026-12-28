@@ -302,7 +302,7 @@ pub fn melee(kind: Melee) -> Model {
     let mut model = blank();
     part(
         &mut model,
-        tile::GLOVE,
+        tile::SKIN,
         [0.0, -0.06, 0.0],
         [0.08, 0.09, 0.09],
     );

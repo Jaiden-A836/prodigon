@@ -34,6 +34,7 @@ mod tile {
     pub const BLOOD: u8 = 12;
     pub const BILE: u8 = 13;
     pub const VIOLET: u8 = 14;
+    pub const SKIN: u8 = 15;
 }
 
 /// One weapon: what stays put, what recoils and where the barrel ends.
@@ -88,27 +89,23 @@ fn limb(model: &mut Model, tile: u8, joints: &[([f32; 3], f32)]) {
 fn right_arm(model: &mut Model) {
     limb(
         model,
+        tile::GLOVE,
+        &[([0.19, -0.42, 0.52], 0.11), ([0.11, -0.3, 0.34], 0.088)],
+    );
+    limb(
+        model,
         tile::SLEEVE,
-        &[
-            ([0.19, -0.42, 0.52], 0.11),
-            ([0.09, -0.27, 0.3], 0.08),
-            ([0.03, -0.17, 0.16], 0.052),
-        ],
+        &[([0.11, -0.3, 0.34], 0.092), ([0.03, -0.17, 0.16], 0.052)],
     );
     collar(model, tile::GLOVE, 0.028, -0.165, 0.155, 0.064, 0.035);
-    part(model, tile::GLOVE, [0.012, -0.13, 0.11], [0.11, 0.1, 0.09]);
+    part(model, tile::SKIN, [0.012, -0.13, 0.11], [0.11, 0.1, 0.09]);
     for i in 0..3 {
         let y = -0.095 - 0.038 * i as f32;
-        part(
-            model,
-            tile::GLOVE,
-            [-0.004, y, 0.038],
-            [0.115, 0.033, 0.055],
-        );
+        part(model, tile::SKIN, [-0.004, y, 0.038], [0.115, 0.033, 0.055]);
     }
     part(
         model,
-        tile::GLOVE,
+        tile::SKIN,
         [-0.058, -0.062, 0.085],
         [0.035, 0.038, 0.1],
     );
@@ -118,16 +115,23 @@ fn right_arm(model: &mut Model) {
 fn left_arm(model: &mut Model, y: f32, z: f32) {
     limb(
         model,
-        tile::SLEEVE,
+        tile::GLOVE,
         &[
             ([-0.5, y - 0.36, z + 0.46], 0.11),
-            ([-0.25, y - 0.18, z + 0.22], 0.075),
+            ([-0.29, y - 0.21, z + 0.26], 0.083),
+        ],
+    );
+    limb(
+        model,
+        tile::SLEEVE,
+        &[
+            ([-0.29, y - 0.21, z + 0.26], 0.087),
             ([-0.09, y - 0.045, z + 0.04], 0.048),
         ],
     );
     part(
         model,
-        tile::GLOVE,
+        tile::SKIN,
         [-0.035, y - 0.02, z],
         [0.13, 0.055, 0.12],
     );
@@ -135,7 +139,7 @@ fn left_arm(model: &mut Model, y: f32, z: f32) {
         let at = z - 0.042 + 0.042 * i as f32;
         part(
             model,
-            tile::GLOVE,
+            tile::SKIN,
             [0.042, y + 0.02, at],
             [0.034, 0.08, 0.034],
         );
@@ -407,7 +411,7 @@ pub fn model(gun: Gun) -> Rig {
 /// The weapon on its own, for the armory wall and the floor.
 pub fn display(gun: Gun) -> Rig {
     let mut rig = model(gun);
-    let arms = [tile::GLOVE, tile::SLEEVE];
+    let arms = [tile::GLOVE, tile::SLEEVE, tile::SKIN];
     rig.body.strip(&arms);
     rig.moving.strip(&arms);
     rig
@@ -454,14 +458,13 @@ fn texel(cell: u8, x: u32, y: u32, n: f32, m: f32) -> [u8; 4] {
         tile::STEEL => metal([104, 108, 106]),
         tile::RUST => metal([128, 66, 34]),
         tile::BRASS => metal([156, 116, 48]),
+        // Leather, riveted forearm plate and skin, as on the Vanguards.
         tile::GLOVE => {
             let seam = y.is_multiple_of(8) || x.is_multiple_of(16);
-            shade([82, 56, 40], base * if seam { 0.55 } else { 1.0 })
+            shade([92, 62, 40], base * if seam { 0.55 } else { 1.0 })
         }
-        tile::SLEEVE => {
-            let fold = 0.8 + 0.35 * ((y as f32 * 0.7 + m * 6.0).sin());
-            shade([74, 70, 46], base * fold)
-        }
+        tile::SLEEVE => metal([96, 92, 76]),
+        tile::SKIN => shade([188, 138, 104], 0.75 + n * 0.2 + speck * 0.5),
         tile::HAZARD => {
             if ((x + y) / 6).is_multiple_of(2) {
                 shade([190, 148, 30], base * bevel)

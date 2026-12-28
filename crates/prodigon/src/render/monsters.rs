@@ -812,11 +812,54 @@ const FALL: [f32; 9] = [0.0, 0.06, 0.16, 0.34, 0.6, 0.9, 1.08, 0.97, 1.0];
 /// Frames a death takes before the body stays put.
 pub const DEATH_FRAMES: u32 = FALL.len() as u32 - 1;
 
+/// Frames from one idle habit to the next, and how long each lasts.
+const HABIT_EVERY: u32 = 64;
+const HABIT: u32 = 18;
+
+/// What a waiting monster does now and then, taking three habits in turn: a
+/// look round, a roar with the arms thrown wide and a shake.
+fn fidget(kind: Kind, frame: u32, p: &mut Pose) {
+    let beat = frame % HABIT_EVERY;
+    if beat >= HABIT {
+        return;
+    }
+    let u = beat as f32 / HABIT as f32;
+    let hold = ((u * std::f32::consts::PI).sin() * 1.6).min(1.0);
+    // The big ones move less.
+    let size = if kind == Kind::Hulk { 0.6 } else { 1.0 };
+    match (frame / HABIT_EVERY) % 3 {
+        0 => {
+            let look = (u * std::f32::consts::TAU).sin();
+            p.turn(Bone::Head, 0.0, look * 0.9 * size, 0.0).turn(
+                Bone::Chest,
+                0.0,
+                look * 0.25 * size,
+                0.0,
+            );
+        }
+        1 => {
+            let by = hold * size;
+            p.turn(Bone::Head, 0.55 * by, 0.0, 0.0)
+                .turn(Bone::Chest, 0.25 * by, 0.0, 0.0)
+                .turn(Bone::ArmL, 0.3 * by, 0.0, -0.9 * by)
+                .turn(Bone::ArmR, 0.3 * by, 0.0, 0.9 * by);
+        }
+        _ => {
+            let shake = if beat.is_multiple_of(2) { 0.22 } else { -0.22 } * hold * size;
+            p.turn(Bone::Head, 0.0, 0.0, shake)
+                .turn(Bone::Chest, 0.0, -shake * 0.6, 0.0);
+        }
+    }
+}
+
 /// The pose of a monster on one tenth-of-a-second frame of an animation.
 pub fn pose(kind: Kind, anim: Anim, frame: u32) -> Pose {
     let mut p = Pose::default();
     match anim {
-        Anim::Idle => idle(kind, frame, &mut p),
+        Anim::Idle => {
+            idle(kind, frame, &mut p);
+            fidget(kind, frame, &mut p);
+        }
         Anim::Walk => walk(kind, frame, &mut p),
         Anim::Windup(attack, progress) => windup(kind, attack, progress, frame, &mut p),
         Anim::Strike(attack) => strike(kind, attack, &mut p),

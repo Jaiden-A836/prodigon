@@ -1,4 +1,6 @@
-//! The Vanguard's portrait in the status bar, which reacts to the fight.
+//! The Vanguard's portrait in the status bar: the player's own head and
+//! shoulders, in the skin, leather and riveted plate of the arms in view. It
+//! breathes, blinks, glares about and answers the fight.
 
 use bevy_egui::egui::{Color32, Painter, Rect, Vec2};
 
@@ -12,90 +14,107 @@ pub struct Mood {
     pub wounds: u8,
     pub hurt: bool,
     pub grinning: bool,
-    /// Where the eyes rest: -1, 0 or 1.
-    pub gaze: i8,
+    /// A weapon is going off.
+    pub firing: bool,
+    /// Seconds, which paces the breathing and the idle habits.
+    pub time: f32,
 }
 
-/// The Vanguard's sealed helmet and shoulders, one letter a pixel, in the
-/// steel, rust, leather and olive of the arms and weapons.
-const HEAD: [&str; 24] = [
-    "..........kkkk..........",
-    ".......kkkRRRRkkk.......",
-    ".....kkTTTRrrRTTTkk.....",
-    "....kTTTTTRrrRTTTTTk....",
-    "...kTTtttttrrtttttTTk...",
-    "...kTtttttttttttttttk...",
-    "..kRRRRRRRRRRRRRRRRRRk..",
-    "..kryyYYyyYYyyYYyyYYrk..",
-    "..kkkkkkkkkkkkkkkkkkkk..",
-    ".kTkVVVVVVVVVVVVVVVVkTk.",
-    ".kTkVVVVVVVVVVVVVVVVkTk.",
-    ".kRkVVVVVVVVVVVVVVVVkRk.",
-    ".kRkvvvvvvvvvvvvvvvvkRk.",
-    ".kTkkkkkkkkkkkkkkkkkkTk.",
-    "..ktTTTTTTkkkkTTTTTTtk..",
-    "..ktTTkkTTkttkTTkkTTtk..",
-    "...ktTkkTTkttkTTkkTtk...",
-    "....ktTTTTkkkkTTTTtk....",
-    "..GGGkkttttttttttkkGGG..",
-    ".GGgggGGkkkkkkkkGGgggGG.",
-    "GGgOOOgGRRRRRRRRGgOOOgGG",
-    "GgOOOOOgGrrrrrrGgOOOOOgG",
-    "GgOOooOOgGGGGGGgOOooOOgG",
-    "gOOooooOOggggggOOooooOOg",
+/// Side of the portrait in pixels.
+const SIDE: i32 = 32;
+
+/// The left half of the trunk and neck from row `TRUNK_TOP` down, mirrored for
+/// the right: a neck as wide as the jaw, heaped traps and plate pauldrons over
+/// bare arms.
+const TRUNK: [&str; 13] = [
+    "................",
+    "........kdssSSSS",
+    ".......ksSSSSSdS",
+    ".....kksSsSSSSdS",
+    "..kkksSSSssSSSdS",
+    "kkPPPPksSSSSSSdS",
+    "PPPPPPPPksSSSSdS",
+    "PPiPPPPPPkOOsSSd",
+    "PPPPPPPPPkOOOOsd",
+    "pPPPPPPipkOOOOOO",
+    "ppppppppkkoOOOOO",
+    "sLLSSSSppkkOOOOO",
+    "sSLSSSSskkooOOOO",
+];
+const TRUNK_TOP: i32 = SIDE - 13;
+
+/// The left half of the head: an open iron helm with its brim low, a heavy
+/// brow and a square jaw.
+const HEAD: [&str; 23] = [
+    "................",
+    "...........kkkkk",
+    ".........kkHHHRR",
+    "........kHHHHHRr",
+    ".......kHHHHHHRr",
+    ".......kHhhhhhRr",
+    "......kHhhhhhhRr",
+    "......kRRRRRRRRR",
+    "......kriiririri",
+    "......khBBBBSSsS",
+    "......khkBBBBBBs",
+    "......khSdddddsS",
+    "......khSsdddsSS",
+    "......khSSSSSSsS",
+    "......khLSSSSsLS",
+    "......khSSSSsssd",
+    "......kHsSSSSSSS",
+    ".......kSSSSSSSS",
+    ".......kdSSSSSSS",
+    ".......kdddSSSSS",
+    "........kdddddSS",
+    ".........kkddddd",
+    "...........kkkkk",
 ];
 
-/// Visor cracks, by the wound level that opens them.
-const CRACKS: [(u8, u8, u8); 14] = [
+/// Old scars, over the brow and down one cheek.
+const SCARS: [(i32, i32); 6] = [(19, 9), (20, 10), (20, 13), (21, 14), (21, 15), (22, 16)];
+
+/// Blood and bruising, by the wound level that opens them.
+const BLOOD: [(u8, i32, i32); 18] = [
+    (1, 11, 8),
     (1, 11, 9),
-    (1, 12, 10),
-    (1, 11, 11),
-    (2, 12, 11),
-    (2, 13, 12),
-    (2, 5, 11),
-    (2, 4, 12),
-    (3, 11, 12),
-    (3, 10, 9),
-    (3, 18, 9),
-    (3, 19, 10),
-    (3, 13, 9),
-    (3, 5, 12),
-    (3, 19, 12),
-];
-
-/// Pixels that bleed, by the wound level that opens them.
-const BLOOD: [(u8, u8, u8); 14] = [
-    (1, 6, 3),
-    (1, 6, 4),
-    (2, 17, 14),
-    (2, 17, 15),
+    (1, 18, 18),
+    (2, 11, 10),
+    (2, 10, 11),
     (2, 17, 16),
-    (2, 6, 5),
-    (3, 7, 16),
-    (3, 7, 17),
-    (3, 7, 18),
-    (3, 12, 17),
-    (3, 16, 4),
-    (3, 16, 5),
-    (3, 4, 20),
-    (3, 19, 21),
+    (2, 17, 19),
+    (2, 17, 20),
+    (2, 6, 26),
+    (3, 10, 12),
+    (3, 10, 13),
+    (3, 10, 14),
+    (3, 21, 9),
+    (3, 22, 10),
+    (3, 22, 11),
+    (3, 14, 20),
+    (3, 14, 21),
+    (3, 24, 27),
 ];
 
 fn ink(letter: char) -> Option<Color32> {
     let [r, g, b] = match letter {
         'k' => palette::BLACK,
-        'T' => [104, 108, 106],
-        't' => [66, 68, 68],
+        // Skin, the same as the hands, from lit to deep shadow.
+        'L' => [214, 162, 126],
+        'S' => [188, 138, 104],
+        's' => [146, 102, 76],
+        'd' => [106, 72, 54],
+        'B' => [52, 34, 22],
+        // Helm steel, plate and leather.
+        'H' => [112, 116, 114],
+        'h' => [72, 74, 74],
+        'P' => [96, 92, 76],
+        'p' => [62, 60, 48],
+        'i' => [176, 170, 150],
+        'O' => [92, 62, 40],
+        'o' => [58, 38, 26],
         'R' => [128, 66, 34],
         'r' => [78, 42, 26],
-        'Y' => [190, 148, 30],
-        'y' => [34, 28, 22],
-        'V' => [26, 34, 34],
-        'v' => [44, 58, 56],
-        'G' => [74, 70, 46],
-        'g' => [48, 46, 30],
-        'O' => [82, 56, 40],
-        'o' => [52, 36, 26],
         _ => return None,
     };
     Some(Color32::from_rgb(r, g, b))
@@ -104,57 +123,145 @@ fn ink(letter: char) -> Option<Color32> {
 /// Draws the portrait filling a square.
 pub fn draw(painter: &Painter, rect: Rect, mood: Mood) {
     painter.rect_filled(rect, 0.0, widgets::color(palette::BLACK));
-    let pixel = rect.width() / 24.0;
-    let dot = |x: u8, y: u8, tint: Color32| {
-        let min = rect.min + Vec2::new(f32::from(x), f32::from(y)) * pixel;
+    let pixel = rect.width() / SIDE as f32;
+    let dot = |x: i32, y: i32, tint: Color32| {
+        if !(0..SIDE).contains(&x) || !(0..SIDE).contains(&y) {
+            return;
+        }
+        let min = rect.min + Vec2::new(x as f32, y as f32) * pixel;
         painter.rect_filled(
             Rect::from_min_size(min, Vec2::splat(pixel + 0.5)),
             0.0,
             tint,
         );
     };
-    for (y, row) in (0u8..).zip(HEAD) {
-        for (x, letter) in (0u8..).zip(row.chars()) {
-            if let Some(tint) = ink(letter) {
-                dot(x, y, tint);
-            }
+    let letter = |x: i32, y: i32, c: char| {
+        if let Some(tint) = ink(c) {
+            dot(x, y, tint);
         }
-    }
-    // Cracks lie under the lamps, which keep their shape when badly hurt.
-    for (level, x, y) in CRACKS {
-        if level <= mood.wounds {
-            dot(x, y, widgets::color(palette::SLATE));
-        }
-    }
-    // The lamps behind the visor stand for the eyes: narrowed when hit, wide on
-    // a kill.
-    let lamp = widgets::color(if mood.hurt {
-        palette::BLOOD
-    } else {
-        [222, 150, 60]
-    });
-    let rows: &[u8] = if mood.hurt {
-        &[11]
-    } else if mood.grinning {
-        &[9, 10, 11]
-    } else {
-        &[10, 11]
     };
-    for left in [6u8, 14] {
-        let left = left.saturating_add_signed(mood.gaze);
-        for &y in rows {
-            for x in left..left + 4 {
-                dot(x, y, lamp);
+    let mirrored = |art: &[&str], dx: i32, dy: i32| {
+        for (y, row) in (0..).zip(art) {
+            for (x, c) in (0..).zip(row.chars()) {
+                letter(x + dx, y + dy, c);
+                letter(SIDE - 1 - x + dx, y + dy, c);
             }
         }
+    };
+
+    // Slow, deep breaths; quick and ragged when badly hurt.
+    let pace = if mood.wounds >= 2 { 4.5 } else { 1.8 };
+    let breath = i32::from((mood.time * pace).sin() > 0.3);
+    // A blow snaps the head aside; a shot drives it down behind the weapon.
+    let jolt = if mood.hurt {
+        if (mood.time * 14.0) as i32 % 2 == 0 {
+            2
+        } else {
+            1
+        }
+    } else {
+        0
+    };
+    let duck = i32::from(mood.firing);
+    let (dx, dy) = (-jolt, breath.max(duck));
+    mirrored(&TRUNK, 0, TRUNK_TOP + breath);
+    mirrored(&HEAD, dx, dy);
+    let face = |x: i32, y: i32, c: char| letter(x + dx, y + dy, c);
+    for (x, y) in SCARS {
+        face(x, y, 'L');
     }
-    // A glint across the glass.
-    for (x, y) in [(5, 9), (6, 9), (5, 10)] {
-        dot(x, y, Color32::from_rgb(120, 150, 146));
+
+    // The eyes: hard slits that sweep the room, shut against a blow, blazing
+    // over a kill.
+    let gaze = [0, 0, -1, 0, 1, 0][(mood.time / 0.9) as usize % 6];
+    let blink = mood.time % 3.7 < 0.12;
+    let white = Color32::from_rgb(222, 212, 196);
+    let iris = if mood.wounds >= 3 {
+        Color32::from_rgb(170, 40, 28)
+    } else {
+        Color32::from_rgb(40, 26, 20)
+    };
+    for left in [10, 18] {
+        if mood.hurt || blink {
+            for x in left..left + 4 {
+                face(x, 11, 'k');
+            }
+            continue;
+        }
+        for x in left..left + 4 {
+            dot(x + dx, 11 + dy, white);
+            if mood.grinning {
+                dot(x + dx, 12 + dy, white);
+            }
+        }
+        for x in [left + 1 + gaze, left + 2 + gaze] {
+            dot(x + dx, 11 + dy, iris);
+        }
     }
+
+    // Every few seconds the lip curls.
+    let sneer = !mood.hurt && !mood.firing && mood.time % 7.0 > 6.1;
+    let teeth = Color32::from_rgb(206, 196, 170);
+    if mood.hurt || mood.grinning || mood.firing {
+        // Bared: clenched against pain and recoil, open in a snarl.
+        let open = mood.grinning;
+        for x in 11..21 {
+            face(x, 16, 'k');
+            let gap = x % 3 == 0;
+            if !gap {
+                dot(x + dx, 17 + dy, teeth);
+            } else {
+                face(x, 17, 'd');
+            }
+            if open {
+                face(x, 18, 'k');
+                if !gap {
+                    dot(x + dx, 19 + dy, teeth);
+                }
+            } else {
+                face(x, 18, 'k');
+            }
+        }
+    } else {
+        // A set mouth with the corners drawn down.
+        for x in 12..20 {
+            face(x, 17, 'k');
+        }
+        face(11, 18, 'k');
+        face(20, if sneer { 16 } else { 18 }, 'k');
+        if sneer {
+            dot(18 + dx, 18 + dy, teeth);
+            dot(19 + dx, 17 + dy, teeth);
+        }
+    }
+
     for (level, x, y) in BLOOD {
         if level <= mood.wounds {
-            dot(x, y, widgets::color(palette::BLOOD));
+            let at = if y < 23 {
+                (x + dx, y + dy)
+            } else {
+                (x, y + breath)
+            };
+            dot(at.0, at.1, widgets::color(palette::BLOOD));
+        }
+    }
+    // The helm splits when the end is near.
+    if mood.wounds >= 3 {
+        for (x, y) in [(18, 2), (17, 3), (18, 4), (19, 5), (19, 6)] {
+            face(x, y, 'k');
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn art_is_whole_and_known() {
+        for row in TRUNK.iter().chain(&HEAD) {
+            assert_eq!(row.len(), SIDE as usize / 2, "{row}");
+            assert!(row.chars().all(|c| c == '.' || ink(c).is_some()), "{row}");
         }
     }
 }

@@ -306,7 +306,8 @@ fn spawn_monsters(
     bestiary: Res<Bestiary>,
     arena: Res<Arena>,
     level: Res<world::LevelLights>,
-    enemies: Query<(Entity, &Enemy, &Body)>,
+    // The range's dummies are drawn as straw figures, not as monsters.
+    enemies: Query<(Entity, &Enemy, &Body), Without<prodigon_sim::base::Dummy>>,
     dressed: Query<&Monster>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<RetroMaterial>>,
@@ -733,12 +734,12 @@ fn animate_monsters(
     // What light fell on each monster, and where it stood at the time.
     mut lit: Local<HashMap<Entity, (u64, Vec3, Vec3)>>,
     enemies: Query<(&Enemy, &Body)>,
-    mut monsters: Query<(Entity, &mut Monster, &mut Transform)>,
+    mut monsters: Query<(Entity, &mut Monster, &mut Transform, &ViewVisibility)>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<RetroMaterial>>,
 ) {
     let dt = time.delta_secs();
-    for (entity, mut monster, mut transform) in &mut monsters {
+    for (entity, mut monster, mut transform, seen) in &mut monsters {
         monster.flash = (monster.flash - dt).max(0.0);
         let mut speed = 0.0;
         let anim = match monster.source {
@@ -806,7 +807,9 @@ fn animate_monsters(
             _ => step,
         };
         let key = (std::mem::discriminant(&anim), frame);
-        if monster.drawn != Some(key) {
+        // A body nobody can see keeps its last pose, which saves rebuilding
+        // and uploading a mesh for every monster in the level.
+        if monster.drawn != Some(key) && (monster.drawn.is_none() || seen.get()) {
             monster.drawn = Some(key);
             let at = transform.translation;
             let mut light = match lit.get(&entity) {

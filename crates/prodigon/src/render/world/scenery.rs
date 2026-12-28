@@ -237,13 +237,20 @@ pub fn hang(
             let meshes_of = match made.iter().position(|m| m.0 == kind) {
                 Some(i) => i,
                 None => {
-                    let built = parts(kind)
+                    // One mesh to a texture: a thing moves as a whole, and
+                    // every entity more is another draw.
+                    let mut joined: Vec<(Tex, MeshBuilder)> = Vec::new();
+                    for (tex, centre, size) in parts(kind) {
+                        let i = joined.iter().position(|j| j.0 == tex).unwrap_or_else(|| {
+                            joined.push((tex, MeshBuilder::default()));
+                            joined.len() - 1
+                        });
+                        let (low, high) = (centre - size / 2.0, centre + size / 2.0);
+                        joined[i].1.cuboid(low, high, 1.0, 1.0, shade);
+                    }
+                    let built = joined
                         .into_iter()
-                        .map(|(tex, centre, size)| {
-                            let mut part = MeshBuilder::default();
-                            part.cuboid(centre - size / 2.0, centre + size / 2.0, 1.0, 1.0, shade);
-                            (tex, meshes.add(part.build()))
-                        })
+                        .map(|(tex, part)| (tex, meshes.add(part.build())))
                         .collect();
                     made.push((kind, built));
                     made.len() - 1
@@ -280,15 +287,28 @@ pub fn hang(
     }
 }
 
+/// How far off wall pieces are still drawn, in metres. Past this they are
+/// specks in the dark.
+const SIGHT: f32 = 55.0;
+
 /// Keeps the machine running, faster in a fight and not at all once it is won.
 pub fn work(
     time: Res<Time>,
     mission: Option<Res<Mission>>,
     player: Res<Player>,
-    mut things: Query<(&mut Scenery, &mut Transform)>,
+    mut things: Query<(&mut Scenery, &mut Transform, &mut Visibility)>,
 ) {
     let Some(mission) = mission else { return };
-    for (mut thing, mut transform) in &mut things {
+    for (mut thing, mut transform, mut visibility) in &mut things {
+        let near = thing.base.translation.distance_squared(player.pos) < SIGHT * SIGHT;
+        visibility.set_if_neq(if near {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+        if !near {
+            continue;
+        }
         let pace = match mission.fight_in(thing.room) {
             Some(i) => match mission.encounters[i].state {
                 FightState::Dormant => 1.0,

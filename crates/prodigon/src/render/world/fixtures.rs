@@ -4,7 +4,7 @@ use bevy::prelude::*;
 use prodigon_sim::arena::{BlockKind, Lift};
 use prodigon_sim::{
     arena::Arena,
-    base::{Base, Station},
+    base::{self, Base, Station},
     mission::Mission,
     side::SideKind,
     surprise::SurpriseKind,
@@ -164,13 +164,13 @@ pub fn furnish(
             continue;
         }
         let tall = door.block.max.y - door.block.min.y;
-        let sunk = tall * door.lift;
+        let raised = tall * door.lift;
         let entity = commands
             .spawn((
                 DoorSlab(index),
                 Mesh3d(meshes.add(slab.build())),
                 MeshMaterial3d(material(Tex::Plate, false)),
-                Transform::from_translation(centre - Vec3::Y * sunk),
+                Transform::from_translation(centre + Vec3::Y * raised),
                 ChildOf(root),
             ))
             .id();
@@ -180,16 +180,17 @@ pub fn furnish(
             Transform::default(),
             ChildOf(entity),
         ));
+        // Proud of the iron bands, so that no two faces share a plane.
         let lamp = if along_x {
-            Vec3::new(0.7, 0.18, 0.62)
+            Vec3::new(0.7, 0.18, 0.72)
         } else {
-            Vec3::new(0.62, 0.18, 0.7)
+            Vec3::new(0.72, 0.18, 0.7)
         };
         commands.spawn((
             DoorLamp(index),
             Mesh3d(cube.clone()),
             MeshMaterial3d(material(Tex::Flat, true)),
-            Transform::from_xyz(0.0, -1.6, 0.0).with_scale(lamp),
+            Transform::from_xyz(0.0, -1.35, 0.0).with_scale(lamp),
             ChildOf(entity),
         ));
     }
@@ -281,6 +282,60 @@ pub fn furnish(
             ));
         }
         spawn_portal(&mut commands, root, &cube, portal, Station::Gate.pos());
+        for (tex, centre, size) in vault_parts() {
+            let mut part = MeshBuilder::default();
+            part.cuboid(centre - size / 2.0, centre + size / 2.0, 1.0, 1.2, shade);
+            commands.spawn((
+                Mesh3d(meshes.add(part.build())),
+                MeshMaterial3d(material(tex, false)),
+                Transform::default(),
+                ChildOf(root),
+            ));
+        }
+        // What glows: the fluid in the tanks, the heart of the relay and the
+        // arrows that lead a newcomer from the vault to the war table.
+        let mut shine = |colour, strength| {
+            materials.add(RetroMaterial {
+                params: RetroParams {
+                    tint: Vec4::new(0.25, 0.25, 0.25, 1.0),
+                    glow: glow(colour, strength),
+                    ..default()
+                },
+                texture: textures.get(Tex::Flat),
+            })
+        };
+        let fluid = shine(palette::COPPER, 0.32);
+        let heart = shine(palette::SULFUR, 0.45);
+        let arrow = shine(palette::COPPER, 0.6);
+        for &(x, z) in &base::PODS {
+            commands.spawn((
+                Mesh3d(cube.clone()),
+                MeshMaterial3d(fluid.clone()),
+                Transform::from_xyz(x, 1.55, z).with_scale(Vec3::new(1.0, 1.9, 1.0)),
+                ChildOf(root),
+            ));
+        }
+        commands.spawn((
+            Mesh3d(cube.clone()),
+            MeshMaterial3d(heart),
+            Transform::from_xyz(base::RELAY.0, 2.4, base::RELAY.1)
+                .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_4))
+                .with_scale(Vec3::new(0.5, 0.8, 0.5)),
+            ChildOf(root),
+        ));
+        // Chevrons pointing south, up the hall.
+        for z in [-18.6, -16.8, -15.0, -13.2, -11.4, -6.6, -4.8, -3.0, -1.2] {
+            for side in [-1.0, 1.0] {
+                commands.spawn((
+                    Mesh3d(cube.clone()),
+                    MeshMaterial3d(arrow.clone()),
+                    Transform::from_xyz(side * 0.24, 0.015, z)
+                        .with_rotation(Quat::from_rotation_y(side * 0.65))
+                        .with_scale(Vec3::new(0.68, 0.02, 0.16)),
+                    ChildOf(root),
+                ));
+            }
+        }
         return;
     }
 
@@ -455,6 +510,48 @@ fn spawn_portal(
 }
 
 /// The boxes a station is built from, around its floor spot.
+/// The machines of the vault: the raising tanks, the relay and the cables
+/// between them, each as a material, a centre and a size.
+fn vault_parts() -> Vec<(Tex, Vec3, Vec3)> {
+    use Tex::{Console, Grate, Grime, Plate, Rust};
+    let mut parts = Vec::new();
+    let mut part = |tex, x: f32, y: f32, z: f32, w: f32, h: f32, d: f32| {
+        parts.push((tex, Vec3::new(x, y, z), Vec3::new(w, h, d)));
+    };
+    for &(x, z) in &base::PODS {
+        let inward = -x.signum();
+        // Foot, hood, four bars round the glass and a console beside it.
+        part(Plate, x, 0.3, z, 1.4, 0.6, 1.4);
+        part(Plate, x, 2.65, z, 1.4, 0.3, 1.4);
+        part(Rust, x, 2.95, z, 0.8, 0.3, 0.8);
+        for (dx, dz) in [(-0.6, -0.6), (-0.6, 0.6), (0.6, -0.6), (0.6, 0.6)] {
+            part(Rust, x + dx, 1.55, z + dz, 0.14, 1.9, 0.14);
+        }
+        part(Console, x + inward * 0.72, 0.85, z + 0.35, 0.06, 0.35, 0.45);
+        // The shape of someone half made, hanging in the fluid.
+        let front = x + inward * 0.51;
+        part(Grime, front, 2.14, z, 0.03, 0.26, 0.24);
+        part(Grime, front, 1.72, z, 0.03, 0.56, 0.46);
+        part(Grime, front, 1.74, z - 0.3, 0.03, 0.5, 0.12);
+        part(Grime, front, 1.74, z + 0.3, 0.03, 0.5, 0.12);
+        for leg in [-0.12, 0.12] {
+            part(Grime, front, 1.1, z + leg, 0.03, 0.7, 0.16);
+        }
+        // A feed overhead and one along the floor, both back to the relay.
+        part(Rust, x * 0.5, 3.2, z, x.abs(), 0.12, 0.12);
+        part(Grate, x * 0.5, 0.02, z, x.abs() - 1.4, 0.04, 0.3);
+    }
+    let (x, z) = base::RELAY;
+    part(Plate, x, 0.5, z, 1.6, 1.0, 1.2);
+    part(Console, x, 1.25, z + 0.55, 1.0, 0.45, 0.08);
+    for side in [-0.65, 0.65] {
+        part(Rust, x + side, 2.2, z, 0.22, 2.4, 0.22);
+    }
+    part(Plate, x, 3.45, z, 1.6, 0.3, 1.2);
+    part(Rust, 0.0, 3.25, -20.3, 0.18, 0.18, 5.8);
+    parts
+}
+
 fn station_parts(station: Station) -> Vec<(Tex, Vec3, Vec3)> {
     let part = |tex, x: f32, y: f32, z: f32, w: f32, h: f32, d: f32| {
         (tex, Vec3::new(x, y, z), Vec3::new(w, h, d))
@@ -611,7 +708,9 @@ pub fn animate(
         };
         // Drawn exactly where the simulation has it, so what looks solid is.
         let tall = door.block.max.y - door.block.min.y;
-        transform.translation.y = door.block.min.y + tall * (0.5 - door.lift);
+        // Doors rise into the rock above; a closet front drops into the floor.
+        let way = if door.closet.is_some() { -1.0 } else { 1.0 };
+        transform.translation.y = door.block.min.y + tall * (0.5 + way * door.lift);
     }
     let t = time.elapsed_secs();
     let open = base.is_some_and(|b| b.gate_open) || mission.as_ref().is_some_and(|m| m.complete);

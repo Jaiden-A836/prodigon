@@ -14,7 +14,7 @@ use crate::render::{
 };
 
 /// Tiles along one side of a chunk.
-const CHUNK: usize = 10;
+const CHUNK: usize = 20;
 
 /// One mesh and the texture it wears.
 pub struct Piece {

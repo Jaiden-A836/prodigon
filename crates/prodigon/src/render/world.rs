@@ -17,7 +17,7 @@ use prodigon_sim::{
 
 use super::{
     Mood, RetroMaterial, RetroParams,
-    geometry::{Color4, Face, MeshBuilder, ring, unit_cube},
+    geometry::{Color4, Face, MeshBuilder, cube_shade, ring, unit_cube},
     textures::{Tex, Textures},
 };
 use crate::{flow::Screen, palette};
@@ -174,6 +174,28 @@ fn bake(arena: &Arena, lights: &[Light], point: Vec3, normal: Vec3) -> Color4 {
         .count();
     total *= 1.0 - 0.13 * blocked as f32;
     [total.x, total.y, total.z, torchlight(arena, from, normal)]
+}
+
+/// Boxes placed by their transforms, built into one mesh for each material so
+/// that a level's lanterns are a couple of draws and not a thousand.
+fn joined(boxes: Vec<(Handle<RetroMaterial>, Transform)>) -> Vec<(Handle<RetroMaterial>, Mesh)> {
+    let mut built: Vec<(Handle<RetroMaterial>, MeshBuilder)> = Vec::new();
+    for (material, transform) in boxes {
+        let i = built
+            .iter()
+            .position(|b| b.0 == material)
+            .unwrap_or_else(|| {
+                built.push((material, MeshBuilder::default()));
+                built.len() - 1
+            });
+        let half = transform.scale / 2.0;
+        let (low, high) = (transform.translation - half, transform.translation + half);
+        built[i].1.cuboid(low, high, 1.0, 1.0, |_, n| cube_shade(n));
+    }
+    built
+        .into_iter()
+        .map(|(material, mesh)| (material, mesh.build()))
+        .collect()
 }
 
 /// Caged lanterns, each hung from the ceiling by an iron chain.
@@ -410,8 +432,8 @@ fn rebuild(
             add(&mut commands, piece.mesh, material, default());
         }
         let ceiling = |at| arena.tile(at).ceil;
-        for (material, transform) in lamps(&arena.lights, ceiling, &fittings) {
-            add(&mut commands, cube.clone(), material, transform);
+        for (material, mesh) in joined(lamps(&arena.lights, ceiling, &fittings)) {
+            add(&mut commands, mesh, material, default());
         }
         return;
     }
@@ -485,8 +507,8 @@ fn rebuild(
         surface(Tex::Rust, true),
         default(),
     );
-    for (material, transform) in lamps(&arena.lights, |_| CEILING, &fittings) {
-        add(&mut commands, cube.clone(), material, transform);
+    for (material, mesh) in joined(lamps(&arena.lights, |_| CEILING, &fittings)) {
+        add(&mut commands, mesh, material, default());
     }
 
     // Vent grates.

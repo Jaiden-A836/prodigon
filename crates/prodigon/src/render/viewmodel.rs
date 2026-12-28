@@ -1,5 +1,7 @@
 //! The held weapon, a child of the camera: recoil, pumping, sway and flash.
 
+mod motions;
+
 use crate::heft::Heft;
 use bevy::prelude::*;
 use prodigon_sim::weapons::Melee;
@@ -28,9 +30,9 @@ struct Hand;
 #[derive(Component)]
 struct Held(usize);
 
-/// The part of a weapon that recoils or pumps.
+/// The part of a weapon that recoils, pumps or turns, about its middle.
 #[derive(Component)]
-struct Action(Frame);
+struct Action(Frame, Vec3);
 
 /// The melee weapon, shown only while it swings.
 #[derive(Component)]
@@ -59,6 +61,16 @@ struct Motion {
     /// Seconds since the last shot.
     since: f32,
     flash: f32,
+    /// Seconds since anything was last done with the weapon.
+    idle: f32,
+    /// Turns built up in running gear, and how fast it still goes.
+    spun: f32,
+    spin: f32,
+    /// Blows struck, which picks the swing.
+    blows: u32,
+    /// How far the body's movement has been taken up.
+    run: f32,
+    strafe: f32,
     /// How far the weapon trails behind the view.
     drag: Vec2,
     looked: Vec2,
@@ -154,9 +166,24 @@ fn arm(
             MeshMaterial3d(rigs.atlas.clone()),
             ChildOf(model),
         ));
+        let mesh = moving.mesh(&rest, light);
+        let points = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .and_then(|a| a.as_float3())
+            .unwrap_or_default();
+        let (low, high) = points
+            .iter()
+            .fold((Vec3::MAX, Vec3::MIN), |(low, high), &p| {
+                (low.min(p.into()), high.max(p.into()))
+            });
+        let middle = if points.is_empty() {
+            Vec3::ZERO
+        } else {
+            (low + high) / 2.0
+        };
         commands.spawn((
-            Action(frame),
-            Mesh3d(meshes.add(moving.mesh(&rest, light))),
+            Action(frame, middle),
+            Mesh3d(meshes.add(mesh)),
             MeshMaterial3d(rigs.atlas.clone()),
             ChildOf(model),
         ));
@@ -252,10 +279,9 @@ fn animate(
         } else {
             Visibility::Hidden
         });
-        // A stepped chop from high on the left to low on the right.
-        let t = ((1.0 - motion.swing) * 6.0).floor() / 6.0;
-        part.translation = Vec3::new(-0.42 + 0.6 * t, 0.22 - 0.38 * t, -0.35);
-        part.rotation = Quat::from_rotation_z(0.9 - 2.1 * t) * Quat::from_rotation_x(-0.7 * t);
+        let (at, turned, _) = motions::swing(motion.blows, motion.swing);
+        part.translation = at;
+        part.rotation = turned;
     }
     let mut fired = false;
     for event in events.read() {
@@ -264,7 +290,11 @@ fn animate(
                 fired = true;
                 motion.kick = Heft::of(frame).kick() * player.arsenal.gun().kick_scale();
             }
-            SimEvent::Melee { .. } => motion.swing = 1.0,
+            SimEvent::Melee { .. } => {
+                motion.swing = 1.0;
+                motion.blows += 1;
+                motion.idle = 0.0;
+            }
             SimEvent::GrenadeThrown => motion.dip = 0.9,
             SimEvent::Landed { speed } => motion.dip = (speed / 16.0).min(1.0),
             SimEvent::WeaponSwitched => {
@@ -280,10 +310,15 @@ fn animate(
     let dt = time.delta_secs();
     motion.since += dt;
     motion.flash -= dt;
+    motion.idle += dt;
     if fired {
         motion.since = 0.0;
         motion.flash = FLASH;
+        motion.idle = 0.0;
+        motion.spin = 30.0;
     }
+    motion.spin *= (-2.5 * dt).exp();
+    motion.spun = (motion.spun + motion.spin * dt).rem_euclid(std::f32::consts::TAU);
     motion.kick *= (-11.0 * dt).exp();
     motion.dip *= (-7.0 * dt).exp();
     motion.swing = (motion.swing - dt * 4.0).max(0.0);
@@ -305,27 +340,52 @@ fn animate(
     ) * (speed / 7.0).min(1.3);
     let breath = Vec3::Y * (time.elapsed_secs() * 1.7).sin() * 0.0012;
     let drag = Vec3::new(motion.drag.x, -motion.drag.y, 0.0) * 0.06;
-    // The bash thrusts the whole weapon forward and across.
-    let bash = (motion.swing * std::f32::consts::PI).sin();
     let slide = if player.slide > 0.0 { 1.0 } else { 0.0 };
+    if speed > 0.5 || turned.length_squared() > 1e-5 || motion.raise > 0.0 {
+        motion.idle = 0.0;
+    }
+    // The player faces -Z at no yaw, so this is their right hand side.
+    let right = Vec2::new(player.yaw.cos(), -player.yaw.sin());
+    let eased = 1.0 - (-8.0 * dt).exp();
+    let run = if player.grounded {
+        (speed / 8.0).min(1.0)
+    } else {
+        0.0
+    };
+    motion.run += (run - motion.run) * eased;
+    let strafe = (player.velocity.xz().dot(right) / 8.0).clamp(-1.0, 1.0);
+    motion.strafe += (strafe - motion.strafe) * eased;
+    let heft = Heft::of(player.arsenal.gun().frame);
+    let rising = if player.grounded {
+        0.0
+    } else {
+        player.velocity.y
+    };
+    let mut extra = motions::carriage(motion.run, rising, motion.strafe)
+        .and(motions::draw(heft, motion.raise))
+        .and(motions::recoil(heft, motion.since))
+        .and(motions::fidget(heft, motion.idle));
+    if motion.swing > 0.0 {
+        extra = extra.and(motions::swing(motion.blows, motion.swing).2);
+    }
     transform.translation = REST
+        + extra.at
         + sway
         + breath
         + drag
-        + Vec3::new(
-            -0.1 * bash,
-            0.035 * bash - 0.14 * motion.raise - 0.03 * motion.dip,
-            0.042 * motion.kick - 0.13 * bash,
-        );
+        + Vec3::new(0.0, -0.03 * motion.dip, 0.042 * motion.kick);
     transform.rotation = Quat::from_euler(
         EulerRot::YXZ,
-        0.9 * bash + 0.13,
-        0.14 * motion.kick - 0.6 * motion.raise - 0.25 * motion.dip,
+        0.13 + extra.turn.y,
+        0.14 * motion.kick - 0.25 * motion.dip + extra.turn.x,
         // Heavy weapons twist in the grip as they go off.
-        -0.16 * slide + motion.drag.x * 0.3 - 0.05 * (motion.kick - 1.0).max(0.0),
+        -0.16 * slide + motion.drag.x * 0.3 - 0.05 * (motion.kick - 1.0).max(0.0) + extra.turn.z,
     );
     for (action, mut part) in &mut actions {
-        part.translation.z = stroke(action.0, motion.since);
+        let (roll, tip) = motions::turn(action.0, motion.since, motion.spun);
+        let turned = Quat::from_rotation_z(roll) * Quat::from_rotation_x(tip);
+        part.rotation = turned;
+        part.translation = action.1 - turned * action.1 + Vec3::Z * stroke(action.0, motion.since);
     }
     for (flash, mut part, mut visible) in &mut flashes {
         let lit = motion.flash > 0.0;
