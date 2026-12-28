@@ -29,7 +29,8 @@ These cannot be rebound.
 | --- | --- | --- |
 | Escape | In game | Pause |
 | Escape | Paused | Resume |
-| Escape | Settings, saves, station, debrief | Back |
+| Escape | Settings, saves, station | Back; while renaming a save, cancel the name |
+| Escape | Debrief with nothing to choose | Back |
 | Enter | Main menu | Play |
 | Enter, R, Space | Death screen | Return to base |
 | Escape | Death screen | Main menu |

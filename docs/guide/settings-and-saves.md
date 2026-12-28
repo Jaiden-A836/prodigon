@@ -38,6 +38,9 @@ Save here and Save as new appear only when the screen was opened from the pause
 menu. Delete, and overwriting another slot, ask for a second press. The slot in
 play cannot be deleted from the pause menu.
 
+A slot that cannot be read is not listed, and its file is never written over. The
+saves screen says when a write has failed.
+
 **New War** on the main menu starts a fresh war; existing slots are kept.
 
 ## When the game saves
@@ -49,6 +52,10 @@ play cannot be deleted from the pause menu.
 - When you give up a mission from the pause menu, and when you go to the main
   menu with a war that already has a slot.
 - When the arrival is finished.
+- When a mission reward is taken or turned down. Until then the save holds it, and
+  the report opens again on the next launch.
+- When the recall is used.
+- When the window is closed, for a war that already has a slot.
 
 At launch the game takes up the slot played last, or else the newest one. **Play**
 returns to the last checkpoint of an unfinished area.
@@ -66,10 +73,10 @@ returns to the last checkpoint of an unfinished area.
 | File | Holds |
 | --- | --- |
 | `settings.json` | The settings above |
-| `save.json` | Which slot was played last |
+| `save.json` | Which slot was played last, updated whenever a slot is taken up |
 | `saves/<id>.json` | One saved war |
 | `saves/<id>.json.bak` | The copy from before the last write |
-| `profile.json` | Progress from before slots; carried into the first slot if there is none |
+| `profile.json` | Progress from before slots; carried into the first slot if there is none, then renamed `profile.json.imported` |
 
-An unreadable settings file is ignored with a warning and defaults are used. An
-unreadable slot falls back to its `.bak` copy.
+An unreadable slot or settings file falls back to its `.bak` copy. Settings with
+no good copy are ignored with a warning and defaults are used.
