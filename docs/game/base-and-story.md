@@ -20,7 +20,10 @@ Walk up and press interact.
 | Trophy hall | Missions, rulers, deaths, kills, weapon types, monsters slain |
 
 - Weapons are holstered except on the range. You cannot be hurt at home.
-- The range has three dummies that heal themselves.
+- The range has three straw dummies that heal themselves.
+- The vault you wake in holds the tanks that raise the dead and the relay that
+  carries you back.
+- A line at the top of the screen names where to go next, with its distance.
 - The base starts half dark, and each finished mission lights another lamp.
 
 ## Arrival

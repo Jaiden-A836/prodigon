@@ -18,7 +18,7 @@ room names give the same level. Source: `crates/prodigon-sim/src/arena/layout.rs
 
 ## Features
 
-Halls have galleries at two heights, and one landmark from their region's three.
+Halls also have galleries along some walls, and one landmark from their region's three.
 
 | Place | Hall landmarks |
 | --- | --- |
@@ -33,13 +33,19 @@ Halls have galleries at two heights, and one landmark from their region's three.
 Other rooms may hold a dais, a gallery, a slag pit with a way over, a pool,
 columns, benches, mounds, partitions and crates.
 
-- Two halls in three try for a gantry: an overhead walkway with stairs at one
-  end, a lift at the other and a jump pad beside it.
 - Half of halls and middle-sized rooms try for a monster closet: a walled hut
   whose front slides away when you come within 7 m. Up to three small monsters
   of the room's fight wait inside, and it also opens once they are all that is
   left.
 - Every other hall is open to the sky.
+
+## Storeys
+
+Most halls and tall rooms, and many middle-sized ones, have a second floor
+2.8 m up: a three-tile terrace against one end or both, a stair to each, and
+walkways leading out from them that you can cross over and pass beneath. A third
+of halls try instead for a gantry: a walkway with stairs at one end, a lift at
+the other and a jump pad beside it. Ranged monsters take posts up high.
 
 ## Height and water
 
