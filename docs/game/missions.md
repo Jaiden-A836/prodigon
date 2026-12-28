@@ -74,6 +74,9 @@ weapon choices.
 | Swift | Leave within 12 minutes |
 | Unbroken | Leave without using the recall |
 
+Under the No Recall wager, Unbroken is not offered.
+The HUD shows Swift's time left and marks a job FAILED once it cannot be met.
+
 ## Mutators
 
 After five areas, a non-boss area may carry one mutator, with a chance of

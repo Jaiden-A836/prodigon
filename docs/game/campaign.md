@@ -110,6 +110,7 @@ answering an event there removes one.
 
 A siege is four waves through the slipgate into the great hall. Each wave holds
 `4 + danger + 2 × wave` monsters, and posted guards shoot at them.
+Lifting one over a ruler's area leaves the ruler still to fight.
 
 ## Wagers
 
@@ -192,7 +193,8 @@ A death after that loses the carried weapons (except an insured one) and the
 iron gathered since the last finished step. The armory, banked iron, parts,
 upgrades and unlocks stay. The pistol is always yours.
 
-- Finishing a step saves the area: progress, position, side jobs and iron.
+- Finishing a step saves the area: progress, position, time spent, side jobs,
+  iron, the hunted monster, and which props and relics are used up.
 - Quitting to the menu and playing again returns there.
 - Choosing Abandon in the pause menu drops the checkpoint and goes home. You
   keep what you set out with.

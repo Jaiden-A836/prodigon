@@ -68,8 +68,8 @@ the Lance, Harpoon, Longnail, Arbalest and Split Prism.
 The Lance and Longnail have no secondary attack; the button zooms. The Lodestone's
 catch has no cooldown.
 
-The Crucible fires only after 12 kills have filled it. The count is never raised
-by the current code, so it cannot fire in play.
+The Crucible fires only after 12 kills have filled it. Its own kills do not count,
+and the charge starts empty on each deployment.
 
 ## Parts
 
@@ -87,7 +87,7 @@ is built from them. Damage and time between shots are multipliers.
 | Vented | — | 0.88 | 0.85 | All |
 | Heavy | — | 1.28 | 1.24 | All |
 | Crooked | Shots bend toward enemies | 0.92 | 1 | Hitscan and projectile types |
-| Choked | Spread ×0.4 | 0.95 | 1 | Hitscan types |
+| Choked | Spread ×0.4 | 0.95 | 1 | Hitscan types with spread |
 
 "Hitscan" types fire instant lines; "cone" types (Ram, Furnace, Toll, Drill,
 Bellows) hit an area in front; the Arc Coil chains.
@@ -129,7 +129,7 @@ See [status effects](monsters/README.md#status-effects).
 | Final Word | Every fifth shot adds a 3 m explosion at 1.5× damage | |
 | Slag Wake | Kills leave slag for 4 s | |
 | Skyfall | Double damage in the air, and it kicks you back | |
-| Patience | +50% per trigger pull since the last hit, up to 5 pulls; the hitting pull counts | Not cone types |
+| Patience | +50% per missed trigger pull since the last hit, up to 5 misses | Not cone types |
 | Hammerhand | A melee hit readies the secondary | Secondary cooldown 1 s or more |
 | Executioner | Double against a recovering target | |
 | First Blood | ×1.6 against the unhurt | |
@@ -144,7 +144,7 @@ See [status effects](monsters/README.md#status-effects).
 | Greed | A kill cuts the secondary's wait to 40% | Secondary cooldown 1 s or more |
 | Magpie | Kills quicken fire for 2.5 s | |
 | Thunderclap | Kills stun everything within 4.5 m | |
-| Wardbreaker | Ignores wards and plate, counts as a blast | |
+| Wardbreaker | Ignores wards, shields and plate, counts as a blast | |
 | Gravedigger | Nothing it kills gets up | |
 | Shared Pain | Half of each hit also lands on every spiked enemy | |
 | Marked | The last one hit takes ×1.35 | |

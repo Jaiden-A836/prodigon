@@ -80,7 +80,7 @@ An aura stops while its owner sleeps or flinches.
 | Species | Role | Health | Speed (m/s) | Radius × height (m) | Engage (m) | Cooldown (s) | Kill heal | Cost | Attacks | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|
 | Censer | Support | 90 | 4 | 0.45 × 1.9 | 30 | 2 | 30 | 5 | Slam | Fouls the ground it walks: 1.6 m patches, 8 damage/s for 4 s |
-| Gravecaller | Support | 90 | 4 | 0.45 × 1.9 | 30 | 2 | 30 | 5 | Raise / Slam | Raises a corpse as a Gnasher |
+| Gravecaller | Support | 90 | 4 | 0.45 × 1.9 | 30 | 2 | 30 | 5 | Raise / Slam | Raises a corpse as a Gnasher; with none, strikes only what comes close |
 | Valve Priest | Support | 100 | 4 | 0.45 × 1.9 | 30 | 2 | 30 | 5 | Slam | Every 2 s restores shot-off parts within 9 m |
 | Mender | Support | 80 | 4 | 0.45 × 1.9 | 30 | 2 | 30 | 5 | Slam | Heals one in sight within 9 m at 25/s |
 | Shellbearer | Support | 160 | 3.2 | 0.6 × 1.9 | 30 | 2 | 30 | 5 | Slam | Halves damage to others within 7 m |

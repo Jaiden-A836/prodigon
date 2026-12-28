@@ -11,7 +11,7 @@ Walk up and press interact.
 | Station | Use |
 | --- | --- |
 | Mission table | Choose an area, wagers, the daily war, the Heart |
-| Armory | Fill the three weapon slots beside the pistol; break up weapons |
+| Armory | Fill the three weapon slots beside the pistol; break up weapons (two clicks) |
 | Workbench | Fit, remove and break parts; raise a weapon's grade |
 | Quartermaster | Weapons, parts, melee and grenades, suit modules, recruits, upgrades |
 | Firing range | Call up monsters you have killed, or clear them |

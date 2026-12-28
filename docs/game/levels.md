@@ -36,7 +36,9 @@ columns, benches, mounds, partitions and crates.
 - Two halls in three try for a gantry: an overhead walkway with stairs at one
   end, a lift at the other and a jump pad beside it.
 - Half of halls and middle-sized rooms try for a monster closet: a walled hut
-  whose front slides away when you come within 7 m.
+  whose front slides away when you come within 7 m. Up to three small monsters
+  of the room's fight wait inside, and it also opens once they are all that is
+  left.
 - Every other hall is open to the sky.
 
 ## Height and water

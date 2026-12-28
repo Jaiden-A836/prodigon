@@ -25,7 +25,8 @@ The cooldown drops to 70% below two thirds health and 40% below one third.
 
 Four of the 20 [attacks](README.md#attacks) (all but Burst). The ruler takes them
 in turn, skipping to the next that reaches you. A player who fought the last one
-mostly from more than 11 m meets one with Charge, Leap or Hook.
+mostly from more than 11 m meets one with Charge, Leap or Hook. A flying ruler
+comes down to charge.
 
 ## Tricks
 
@@ -40,7 +41,7 @@ mostly from more than 11 m meets one with Charge, Leap or Hook.
 | Walls | Takes 25% | Make its charge hit a wall: 5 s open |
 | Shield | Takes 20% for 8 s of every 14 s | Wait |
 
-"Open" means full damage.
+"Open" means full damage. An Echo ruler always has an attack that fires shots.
 
 ## Grounds
 
@@ -70,7 +71,7 @@ Patches arm after 0.9 s, last 3 s and do 14 damage a second. Rings do 14.
 | Call | Calls three Carvers |
 | Mend | Regains 15% health |
 | Frenzy | 25% faster, cooldown 40% |
-| Quake | A 20 m ring, and four new attacks |
+| Quake | A 20 m ring, and new attacks; the one its trick needs stays |
 
 ## Choosing a ruler
 

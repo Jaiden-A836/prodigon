@@ -82,7 +82,7 @@ stateDiagram-v2
 | Spit | 13 m | 0.3 s | 0.36 s | 0.5 s | 4 each | Three loose shots at 16 m/s |
 | Bolt | 18 m | 0.9 s | 0.15 s | 1.5 s | 24 | One shot at 30 m/s |
 | Lunge | 5.5 m | 0.7 s | 0.3 s | 1.4 s | 20 | Dash at 18 m/s |
-| Shockwave | 10 m | 1.7 s | 0.7 s | 2.4 s | 30 | Ring out to 11 m; jump it |
+| Shockwave | 10 m | 1.7 s | 0.7 s | 2.4 s | 30 | Ring out to 11 m; jump it, or get behind a wall |
 | Barrage | 17 m | 1.5 s | 0.5 s | 2.2 s | 14/s | Three 2 m patches across you; arm 0.6 s, last 3 s |
 | Burst | 2.6 m | 0.7 s | 0.1 s | 0.2 s | 60 blast | The body explodes (4 m); you take half |
 | Glob | 20 m | 0.7 s | 0.2 s | 0.8 s | 10 | Slow shot, 9 m/s |
@@ -116,7 +116,7 @@ kills.
 
 Monsters that walk can lose parts; flyers, rulers, parasites and the Nest cannot.
 A part comes off once it has taken 35% of full health (head 70%); blasts count
-double toward this.
+double toward this, and take a leg from underneath, else the arm on that side.
 
 | Lost | Result |
 |---|---|
