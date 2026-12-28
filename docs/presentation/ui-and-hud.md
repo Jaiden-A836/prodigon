@@ -128,6 +128,10 @@ Shift or the left mouse button for 0.6 s skips it. `intro/cinema.rs` stages it
 with the game's own monsters, people and effects on sets built far from the
 playing field; the shots, captions and sound cues are tables there.
 
+Vanguards turn to the nearest thing still standing, and lower their guns when
+nothing is. Chargers fall short of the line, the dead stop before they reach the
+camera, and survivors stay ahead of it until the shot ends.
+
 | Time (s) | Shot |
 |---|---|
 | 0..11 | the dig over a glowing crack |
