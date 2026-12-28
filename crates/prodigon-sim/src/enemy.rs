@@ -28,6 +28,7 @@ use crate::{
     physics::{body_aabb, depenetrate, move_body},
     player::Player,
     tuning::{DT, POLL_EVERY, player as pt},
+    weapons::CRUCIBLE_CHARGE,
     weapons::shots::Shot as Flying,
 };
 
@@ -63,9 +64,14 @@ pub struct Corpses(pub Vec<Corpse>);
 /// How long a body lies before it can be gibbed, so that the shot which killed
 /// does not also burst it.
 const SETTLE: f32 = 0.4;
+/// Reach of the blast a bursting body leaves.
+pub const BURST_RADIUS: f32 = 4.0;
+/// Seconds before firing that a sniper's aim stops following.
+pub const SNIPE_LOCK: f32 = 0.3;
 
 /// Bursts corpses that are shot, caught in a blast or bashed.
 pub fn gib_corpses(
+    arena: Res<Arena>,
     player: Res<Player>,
     shots: Query<&Flying>,
     mut corpses: ResMut<Corpses>,
@@ -74,6 +80,11 @@ pub fn gib_corpses(
 ) {
     for corpse in &mut corpses.0 {
         corpse.age += DT;
+        // One killed in the air comes down to whatever is under it.
+        let floor = arena.floor_at(corpse.pos);
+        if corpse.pos.y > floor {
+            corpse.pos.y = (corpse.pos.y - pt::GRAVITY * corpse.age * DT).max(floor);
+        }
     }
     // Everything that struck this tick, as line segments with a reach.
     let mut strikes: Vec<(Vec3, Vec3, f32)> =
@@ -122,6 +133,8 @@ pub enum Nap {
     Patrol,
     /// Called for, and on its way after this many seconds.
     Due(f32),
+    /// Waiting in a closet, deaf and blind until its panel slides away.
+    Closeted,
 }
 
 impl Nap {
@@ -131,6 +144,7 @@ impl Nap {
             Self::Asleep => (9.0, 14.0),
             Self::Idle | Self::Patrol => (22.0, 28.0),
             Self::Due(_) => (3.0, 0.0),
+            Self::Closeted => (0.0, 0.0),
         }
     }
 }
@@ -164,6 +178,10 @@ pub fn stir(
         if enemy.dead {
             continue;
         }
+        let sprung = nap == Nap::Closeted && arena.closet_open(body.pos);
+        if nap == Nap::Closeted && !sprung {
+            continue;
+        }
         let (sight, hearing) = nap.senses();
         let distance = (player.pos - body.pos).xz().length();
         let level = (player.pos.y - body.pos.y).abs() < 8.0;
@@ -180,7 +198,8 @@ pub fn stir(
             }
             _ => false,
         };
-        if due || seen || enemy.health < enemy.max_health || (noise && distance < hearing) {
+        if sprung || due || seen || enemy.health < enemy.max_health || (noise && distance < hearing)
+        {
             enemy.nap = None;
             enemy.roused = true;
             enemy.delay = 0.5;
@@ -268,13 +287,19 @@ pub struct Enemy {
     /// Seconds still alight, and what each bite of the flame takes.
     pub burn: f32,
     pub burn_damage: f32,
+    /// Seconds since the flame last bit.
+    pub burn_tick: f32,
     /// Seconds still slowed, and still taking extra damage.
     pub slow: f32,
     pub weak: f32,
+    /// Its plate is gone for good, so it takes extra damage from then on.
+    pub shed: bool,
     /// Spikes stuck in it.
     pub spikes: u32,
     /// Holes punched in it, waiting to be cashed.
     pub holes: u32,
+    /// Breaths of frost taken towards freezing solid.
+    pub chill: u32,
     /// Seconds it stays marked for a forking beam.
     pub marked: f32,
     /// Velocity from hits and blasts, decaying.
@@ -350,10 +375,13 @@ impl Enemy {
             flinch: 0.0,
             burn: 0.0,
             burn_damage: 0.0,
+            burn_tick: 0.0,
             slow: 0.0,
             weak: 0.0,
+            shed: false,
             spikes: 0,
             holes: 0,
+            chill: 0,
             marked: 0.0,
             knock: Vec3::ZERO,
             wounded: 0.0,
@@ -385,8 +413,10 @@ impl Enemy {
     pub fn elite(mut self, traits: Traits) -> Self {
         self.traits = traits;
         if traits.is_elite() {
-            self.max_health = self.species.spec().health * 1.5;
+            // On top of whatever has already scaled it.
+            self.max_health *= 1.5;
             self.health = self.max_health;
+            self.shell = self.max_health * self.strain.map_or(0.0, Strain::shell);
         }
         self
     }
@@ -473,7 +503,7 @@ impl Enemy {
         self.wounded += amount;
         if self.wounded >= spec.flinch_at {
             self.wounded = 0.0;
-            self.flinch = spec.flinch;
+            self.flinch = self.flinch.max(spec.flinch);
         }
     }
 
@@ -522,6 +552,14 @@ impl Enemy {
         }
     }
 
+    /// With nothing to raise, a gravecaller holds back rather than walking up
+    /// to strike.
+    fn holds_back(&self, attack: Attack, distance: f32) -> bool {
+        self.species == Species::Gravecaller
+            && attack != Attack::Raise
+            && distance > attack.spec().commit_range
+    }
+
     /// Picks the attack that suits the species at this distance.
     fn choose_attack(&self, distance: f32, corpses: bool) -> Attack {
         use Attack as A;
@@ -534,8 +572,11 @@ impl Enemy {
             // The next card that reaches, or failing that the next card.
             return (0..deck.len())
                 .map(|i| deck[(at + i) % deck.len()])
-                .find(|a| distance <= a.spec().commit_range)
-                .unwrap_or(deck[at]);
+                .find(|&a| (corpses || a != A::Raise) && distance <= a.spec().commit_range)
+                .unwrap_or_else(|| {
+                    let skip = usize::from(!corpses && deck[at] == A::Raise);
+                    deck[(at + skip) % deck.len()]
+                });
         }
         match self.species {
             Species::Gnasher | Species::Skitter | Species::Creeper => A::Bite,
@@ -568,7 +609,7 @@ impl Enemy {
             }
             other => {
                 let [far, near] = other.spec().moves;
-                if distance < near.spec().commit_range {
+                if distance < near.spec().commit_range || (far == A::Raise && !corpses) {
                     near
                 } else {
                     far
@@ -614,7 +655,7 @@ fn soak(enemy: &Enemy, body: &Body, hit: &Hit) -> f32 {
     if enemy.shielded > 0.0 {
         amount *= 0.5;
     }
-    if enemy.weak > 0.0 {
+    if enemy.weak > 0.0 || enemy.shed {
         amount *= 1.25;
     }
     if enemy.species == Species::Bulwark && !hit.explosive {
@@ -677,7 +718,13 @@ pub fn damage(
     });
     // Blasts rip at whatever they reach twice as hard.
     let tearing = amount * if hit.explosive { 2.0 } else { 1.0 };
-    if let Some(part) = limbs::struck(enemy.species, body, hit.at)
+    // An area blast reports the middle of the body, which names no part.
+    let part = if hit.explosive && hit.at.distance_squared(body.center()) < 1e-4 {
+        limbs::blasted(enemy.species, body, hit.dir)
+    } else {
+        limbs::struck(enemy.species, body, hit.at)
+    };
+    if let Some(part) = part
         && tearing > 0.0
         && enemy.limbs.wear(part, tearing, enemy.max_health)
     {
@@ -728,6 +775,7 @@ pub fn damage(
     });
     player.rush = crate::tuning::player::RUSH_TIME * Rules::factor(player.rules.rush);
     stats.kills += 1;
+    player.arsenal.crucible = (player.arsenal.crucible + 1).min(CRUCIBLE_CHARGE);
 }
 
 /// What a death leaves in the world: a corpse, and whatever a trait does.
@@ -755,34 +803,40 @@ fn leave_behind(commands: &mut Commands, enemy: &Enemy, body: &Body, gib: bool) 
         {
             blasts.0.push(Blast {
                 at: centre,
-                radius: 4.0,
+                radius: BURST_RADIUS,
                 damage: 60.0,
                 hurts: Some(Attack::Burst.cause()),
             });
         }
+        // What it leaves burning lies on the floor, even under a flier.
+        let ground = world
+            .get_resource::<Arena>()
+            .map_or(pos, |arena| pos.with_y(arena.floor_at(pos)));
         if traits.has(Trait::SlagBlooded) {
             world.spawn(Hazard {
-                pos,
+                pos: ground,
                 radius: 1.8,
                 arming: 0.5,
                 life: 5.0,
                 dps: 10.0,
                 kind: HazardKind::Sulfur,
+                cause: "BURNING BLOOD",
             });
         }
         let foul = match strain {
-            Some(Strain::Rotten) => Some((2.6, 5.0)),
-            Some(Strain::Scorched) => Some((1.6, 3.0)),
+            Some(Strain::Rotten) => Some((2.6, 5.0, "ROTTEN GAS")),
+            Some(Strain::Scorched) => Some((1.6, 3.0, "SCORCHED EARTH")),
             _ => None,
         };
-        if let Some((radius, life)) = foul {
+        if let Some((radius, life, cause)) = foul {
             world.spawn(Hazard {
-                pos,
+                pos: ground,
                 radius,
                 arming: 0.5,
                 life,
                 dps: 10.0,
                 kind: HazardKind::Sulfur,
+                cause,
             });
         }
         // The rider crawls off the body to find another.
@@ -859,7 +913,8 @@ pub fn think(
     mut events: MessageWriter<SimEvent>,
 ) {
     let poll = time.is_poll();
-    if poll {
+    // The routes are only worked out while something awake may follow them.
+    if poll && enemies.iter().any(|(_, e, _)| !e.dead && e.nap.is_none()) {
         nav.update(player.pos);
     }
 
@@ -1029,14 +1084,13 @@ pub fn think(
                     }
                     _ => {}
                 }
-                // With nothing in sight, a roused one goes to find it.
-                if enemy.roused
-                    && engaged
-                    && spec.movement == Movement::Walk
+                // With nothing in sight, an engaged one goes to find it.
+                if engaged
+                    && spec.movement != Movement::Rooted
                     && enemy.role != Role::Support
                     && !arena.line_of_sight(body.center(), goal_middle)
                 {
-                    wish = nav.direction(body.pos).unwrap_or(wish);
+                    wish = nav.direction_for(body.pos, body.radius).unwrap_or(wish);
                 }
                 if poll
                     && engaged
@@ -1051,7 +1105,9 @@ pub fn think(
                         distance,
                         corpse_near(&arena, &corpses, body.pos).is_some(),
                     ));
-                    enemy.enter(AiState::Approach);
+                    if !enemy.holds_back(enemy.attack, distance) {
+                        enemy.enter(AiState::Approach);
+                    }
                 }
             }
             AiState::Approach => {
@@ -1063,9 +1119,14 @@ pub fn think(
                     ));
                 }
                 let attack = enemy.attack.spec();
-                if !director.gate_open(enemy.gate) {
+                if !director.gate_open(enemy.gate)
+                    || (enemy.windup <= 0.0 && enemy.holds_back(enemy.attack, distance))
+                {
                     enemy.enter(AiState::Idle);
-                } else if distance <= attack.commit_range || enemy.windup > 0.0 {
+                } else if enemy.windup > 0.0
+                    || distance <= attack.commit_range
+                        && (!spec.needs_sight || arena.line_of_sight(body.center(), goal_middle))
+                {
                     if enemy.windup <= 0.0 {
                         events.write(SimEvent::EnemyWindup {
                             entity,
@@ -1083,7 +1144,7 @@ pub fn think(
                     }
                     // A sniper's aim stops following shortly before it fires.
                     let locked =
-                        enemy.attack == Attack::Snipe && enemy.windup > attack.windup - 0.3;
+                        enemy.attack == Attack::Snipe && enemy.windup > attack.windup - SNIPE_LOCK;
                     if enemy.attack == Attack::Snipe && !locked {
                         enemy.aim = (goal_middle - body.center()).normalize_or(Vec3::Z);
                     }
@@ -1114,7 +1175,7 @@ pub fn think(
                     } else {
                         // With no way round, wait rather than grind into a wall.
                         // The routes lead to the player alone.
-                        nav.direction(body.pos)
+                        nav.direction_for(body.pos, body.radius)
                             .filter(|_| foe.is_none())
                             .unwrap_or(if distance < 6.0 { toward } else { Vec3::ZERO })
                     };
@@ -1200,10 +1261,12 @@ pub fn think(
         body.velocity.x = wish.x * speed + enemy.knock.x;
         body.velocity.z = wish.z * speed + enemy.knock.z;
         enemy.knock *= 1.0 - 9.0 * DT;
-        if spec.movement == Movement::Hover || enemy.aloft {
+        // A leap is a real jump, even for what flies.
+        let leaping = enemy.state == AiState::Execution && enemy.attack == Attack::Leap;
+        if (spec.movement == Movement::Hover || enemy.aloft) && !leaping {
             // A swooping one comes down to where it can bite.
             let swoop = enemy.state == AiState::Execution
-                && matches!(enemy.attack, Attack::Bite | Attack::Lunge);
+                && matches!(enemy.attack, Attack::Bite | Attack::Lunge | Attack::Charge);
             let height = if swoop { 0.4 } else { HOVER };
             let target = arena.floor_at(body.pos) + height;
             body.velocity.y = (target - body.pos.y) * 4.0;
@@ -1406,7 +1469,7 @@ fn execute(
         Attack::Shockwave | Attack::Slam if first => {
             let range = spec.commit_range + 1.0;
             commands.spawn(Wave {
-                center: body.pos,
+                center: body.pos.with_y(arena.floor_at(body.pos)),
                 radius: body.radius,
                 max_radius: range,
                 speed: range / spec.execute,
@@ -1425,6 +1488,7 @@ fn execute(
                     life: 3.0,
                     dps: spec.damage,
                     kind: HazardKind::Sulfur,
+                    cause: attack.cause(),
                 });
             }
         }
@@ -1432,7 +1496,10 @@ fn execute(
             if let Some(index) = corpse_near(arena, corpses, body.pos) {
                 let at = corpses.0.swap_remove(index).pos;
                 let gate = enemy.gate;
-                events.write(SimEvent::Raised { pos: at });
+                events.write(SimEvent::Raised {
+                    pos: at,
+                    corpse: true,
+                });
                 commands.queue(move |world: &mut World| {
                     summon(world, Species::Gnasher, gate, at);
                 });
@@ -1503,6 +1570,7 @@ fn execute(
                     } else {
                         HazardKind::Sulfur
                     },
+                    cause: attack.cause(),
                 });
             }
         }
@@ -1517,7 +1585,7 @@ fn execute(
             if enemy.spent == 1 && enemy.timer >= spec.execute * 0.9 {
                 enemy.spent = 2;
                 commands.spawn(Wave {
-                    center: body.pos,
+                    center: body.pos.with_y(arena.floor_at(body.pos)),
                     radius: body.radius,
                     max_radius: 7.0,
                     speed: 14.0,
@@ -1559,10 +1627,27 @@ fn execute(
     }
 }
 
-/// Keeps a swarm from collapsing into one point.
-pub fn separate(arena: Res<Arena>, mut enemies: Query<(&Enemy, &mut Body)>) {
+/// Moves a body whose box reaches into the player's back out to touching.
+fn keep_off(player: &Player, body: &mut Body) {
+    let level =
+        body.pos.y < player.pos.y + player.height && player.pos.y < body.pos.y + body.height;
+    let delta = (body.pos - player.pos) * Vec3::new(1.0, 0.0, 1.0);
+    let overlap = body.radius + pt::RADIUS - delta.length();
+    if level && overlap > 0.0 {
+        body.pos += delta.normalize_or(Vec3::X) * overlap;
+    }
+}
+
+/// Keeps a swarm from collapsing into one point, and off the player.
+pub fn separate(arena: Res<Arena>, player: Res<Player>, mut enemies: Query<(&Enemy, &mut Body)>) {
     let mut pairs = enemies.iter_combinations_mut();
     while let Some([(a, mut body_a), (b, mut body_b)]) = pairs.fetch_next() {
+        // One overhead or on a ledge above is not in the way.
+        if body_a.pos.y >= body_b.pos.y + body_b.height
+            || body_b.pos.y >= body_a.pos.y + body_a.height
+        {
+            continue;
+        }
         let delta = (body_b.pos - body_a.pos) * Vec3::new(1.0, 0.0, 1.0);
         let overlap = body_a.radius + body_b.radius - delta.length();
         if overlap <= 0.0 {
@@ -1580,8 +1665,15 @@ pub fn separate(arena: Res<Arena>, mut enemies: Query<(&Enemy, &mut Body)>) {
         body_b.pos += push * (1.0 - share_a);
     }
     // Neither the crowd nor a sidestep may leave anyone inside a wall.
-    for (_, mut body) in &mut enemies {
+    for (enemy, mut body) in &mut enemies {
         let body = &mut *body;
+        // Nests and keystones stay put; the rest give ground to the player.
+        if !enemy.dead
+            && enemy.species != Species::Keystone
+            && enemy.species.spec().movement != Movement::Rooted
+        {
+            keep_off(&player, body);
+        }
         depenetrate(&arena, &mut body.pos, body.radius, body.height);
     }
 }

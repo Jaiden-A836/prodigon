@@ -783,7 +783,8 @@ pub fn fits_barrel(frame: Frame, barrel: Barrel) -> bool {
     match barrel {
         Barrel::Split => matches!(delivery, Ray | Shot) && frame != Frame::Crucible,
         Barrel::Crooked => delivery == Shot || delivery == Ray,
-        Barrel::Choked => delivery == Ray,
+        // There is no spread to tighten on a dead-true type.
+        Barrel::Choked => delivery == Ray && frame.spec().spread > 0.0,
         Barrel::Sawn => frame != Frame::Lance,
         _ => true,
     }

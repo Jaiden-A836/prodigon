@@ -179,7 +179,7 @@ pub fn daily(day: u64) -> (Offer, [Option<Gun>; CARRIED]) {
 }
 
 /// What coming back alive brought.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Debrief {
     pub iron: u32,
     /// Choose one.
@@ -228,15 +228,18 @@ pub struct Profile {
     /// Curses chosen for the next area.
     #[serde(deserialize_with = "known")]
     pub wagers: Vec<Wager>,
+    #[serde(deserialize_with = "lenient")]
     pub nemesis: Option<Nemesis>,
     /// Suit modules owned, and those worn.
     #[serde(deserialize_with = "known")]
     pub modules: Vec<Module>,
+    #[serde(deserialize_with = "slots")]
     pub worn: [Option<Module>; MODULE_SLOTS],
     /// The day last won and the best time on it, in seconds.
     pub daily_best: Option<(u64, u32)>,
     /// The Heart has been beaten, and how the player then ended it.
     pub heart: bool,
+    #[serde(deserialize_with = "lenient")]
     pub ending: Option<Ending>,
     /// The last rulers fought, so that the next differs from them.
     #[serde(deserialize_with = "known")]
@@ -246,11 +249,14 @@ pub struct Profile {
     /// People brought home to the Bastion.
     pub survivors: u32,
     pub deployments: u32,
+    /// The last report, while its reward is still to be chosen.
+    #[serde(deserialize_with = "lenient")]
+    pub pending: Option<Debrief>,
     /// The area left unfinished, if the game was quit inside one.
     pub checkpoint: Option<crate::checkpoint::Checkpoint>,
     #[serde(deserialize_with = "known")]
     pub armory: Vec<Gun>,
-    #[serde(deserialize_with = "carried")]
+    #[serde(deserialize_with = "slots")]
     pub loadout: [Option<Gun>; CARRIED],
     /// Black Iron, which buys and forges everything.
     #[serde(alias = "scrap")]
@@ -265,20 +271,23 @@ pub struct Profile {
     /// Which of the armorer's parts are already bought, one bit each.
     pub sold: u32,
     /// The melee weapon carried, and those owned.
+    #[serde(deserialize_with = "lenient")]
     pub blade: Melee,
     #[serde(deserialize_with = "known")]
     pub blades: Vec<Melee>,
     /// The grenade carried, and the kinds owned. None to begin with.
+    #[serde(deserialize_with = "lenient")]
     pub nade: Option<Nade>,
     #[serde(deserialize_with = "known")]
     pub nades: Vec<Nade>,
     /// Monsters ever killed, for the range and the trophy hall.
     #[serde(deserialize_with = "known")]
     pub slain: Vec<Species>,
-    #[serde(deserialize_with = "known")]
     /// Conditions and rooms met lately, which are offered less.
+    #[serde(deserialize_with = "known")]
     pub recent_mutators: Vec<Mutator>,
     pub recent_rooms: Vec<String>,
+    #[serde(deserialize_with = "known")]
     pub history: Vec<(Region, Objective)>,
     pub kills: u32,
     pub deaths: u32,
@@ -316,6 +325,7 @@ impl Profile {
             survivors: 0,
             deployments: 0,
             checkpoint: None,
+            pending: None,
             armory: Vec::new(),
             loadout: [None; CARRIED],
             iron: 0,
@@ -403,6 +413,10 @@ impl Profile {
         config.region = Region::Undercroft;
         config.ruler = Some(boss::roll(rng.u64(..), &[], self.kept_away));
         config.rules = self.rules(Condition::Quiet);
+        for module in self.worn.iter().flatten() {
+            module.apply(&mut config.rules);
+        }
+        config.modules = self.worn;
         Offer {
             config,
             iron: 1000,
@@ -472,12 +486,20 @@ impl Profile {
                     let mut kinds = SideKind::ALL.to_vec();
                     rng.shuffle(&mut kinds);
                     kinds.truncate(2 + usize::from(rng.bool()));
+                    // With no recall to spend, there is none to be saved.
+                    if self.wagers.contains(&Wager::NoRecall) {
+                        kinds.retain(|&k| k != SideKind::Unbroken);
+                    }
                     config.sides = kinds;
                 } else {
                     config.size = layout::Size { main: 7, side: 4 };
                 }
                 if self.completed > 4 && !ruler && rng.u32(..5) < danger {
-                    config.mutator = Some(Mutator::ALL[rng.usize(..Mutator::ALL.len())]);
+                    // One met lately gives way to the next that was not.
+                    let roll = rng.usize(..Mutator::ALL.len());
+                    config.mutator = (0..Mutator::ALL.len())
+                        .map(|i| Mutator::ALL[(roll + i) % Mutator::ALL.len()])
+                        .find(|m| !self.recent_mutators.contains(m));
                 }
                 if !ruler {
                     let here: Vec<usize> = (0..SITUATIONS.len())
@@ -713,9 +735,14 @@ impl Profile {
         let coffers = 25 * self.owned(Upgrade::Offers) as i32;
         let pay = offer.iron + done * (50 + 20 * offer.config.danger);
         let pay = (pay as f32 * Rules::factor(rules.iron + coffers)) as u32;
-        self.cleared |= world::bit(offer.area.0, offer.area.1);
+        // Lifting a siege off a ruler's ground is not beating the ruler.
+        let lifted = offer.config.event == Some(EventKind::Siege);
+        let ruler = offer.config.ruler.filter(|_| !lifted);
+        if !(lifted && offer.config.ruler.is_some()) {
+            self.cleared |= world::bit(offer.area.0, offer.area.1);
+        }
         self.settle(offer);
-        if let Some(ruler) = offer.config.ruler {
+        if let Some(ruler) = ruler {
             self.recent_rulers.push(ruler);
             let old = self.recent_rulers.len().saturating_sub(boss::REMEMBERED);
             self.recent_rulers.drain(..old);
@@ -733,7 +760,7 @@ impl Profile {
             self.nade = Some(Nade::Frag);
         }
         let config = &offer.config;
-        self.bosses += u32::from(config.objective == Objective::Boss);
+        self.bosses += u32::from(config.objective == Objective::Boss && !lifted);
         self.recent_mutators.extend(config.mutator);
         let old = self.recent_mutators.len().saturating_sub(3);
         self.recent_mutators.drain(..old);
@@ -1027,13 +1054,27 @@ fn known<'de, D: Deserializer<'de>, T: Deserialize<'de>>(input: D) -> Result<Vec
     Ok(all.into_iter().filter_map(Maybe::known).collect())
 }
 
-fn carried<'de, D: Deserializer<'de>>(input: D) -> Result<[Option<Gun>; CARRIED], D::Error> {
-    let all = Vec::<Maybe<Option<Gun>>>::deserialize(input)?;
-    let mut slots = [None; CARRIED];
-    for (slot, gun) in slots.iter_mut().zip(all) {
-        *slot = gun.known().flatten();
+/// Reads fixed slots, leaving empty whatever is not understood.
+fn slots<'de, D, T, const N: usize>(input: D) -> Result<[Option<T>; N], D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de> + Copy,
+{
+    let all = Vec::<Maybe<Option<T>>>::deserialize(input)?;
+    let mut slots = [None; N];
+    for (slot, entry) in slots.iter_mut().zip(all) {
+        *slot = entry.known().flatten();
     }
     Ok(slots)
+}
+
+/// Reads one value, falling back to none if it is not understood.
+fn lenient<'de, D, T>(input: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Maybe::<T>::deserialize(input)?.known().unwrap_or_default())
 }
 
 #[cfg(test)]

@@ -13,7 +13,7 @@ use crate::{
     mission::Mission,
     player::Player,
     seed::stream,
-    tuning::DT,
+    tuning::{DT, player as pt},
 };
 
 /// Fights remembered, so that the next one differs from each.
@@ -131,9 +131,32 @@ impl Ruler {
         let flies = self.body == Species::Stormkite;
         let walks_to_wall = self.attacks.contains(&Attack::Charge) && !flies;
         (self.trick != Trick::Walls || walks_to_wall)
+            && (self.trick != Trick::Echo || self.attacks.iter().any(|a| a.fires_bolts()))
             && (self.trick != Trick::Rear || !flies)
             && !(self.turn == Turn::Flight && flies)
             && !(self.turn == Turn::Split && self.body == Species::Twins)
+    }
+
+    /// The attacks after it changes its tune, keeping the one its trick needs.
+    fn second_deck(&self) -> [Attack; 4] {
+        let keep = match self.trick {
+            Trick::Walls => Some(Attack::Charge),
+            Trick::Echo => self.attacks.into_iter().find(|a| a.fires_bolts()),
+            _ => None,
+        };
+        self.attacks.map(|attack| {
+            if Some(attack) == keep {
+                return attack;
+            }
+            // The next card along in the whole set, stepping over the kept one.
+            let at = DECK.iter().position(|&a| a == attack).unwrap_or(0);
+            let next = DECK[(at + 7) % DECK.len()];
+            if Some(next) == keep {
+                DECK[(at + 14) % DECK.len()]
+            } else {
+                next
+            }
+        })
     }
 
     /// How many of the five parts another shares. Attacks count as one part,
@@ -264,6 +287,12 @@ fn minions(commands: &mut Commands, species: Species, gate: usize, at: &[Vec3], 
 }
 
 fn patch(commands: &mut Commands, arena: &Arena, at: Vec3, radius: f32, kind: HazardKind) {
+    let cause = match kind {
+        HazardKind::Sulfur => "SPAT SLAG",
+        HazardKind::Vent => "FOUL AIR",
+        HazardKind::Steam => "THE PRESSES",
+        HazardKind::Rain => "THE FALLING ROOF",
+    };
     commands.spawn(Hazard {
         pos: at.with_y(arena.floor_at(at)),
         radius,
@@ -271,6 +300,7 @@ fn patch(commands: &mut Commands, arena: &Arena, at: Vec3, radius: f32, kind: Ha
         life: 3.0,
         dps: 14.0,
         kind,
+        cause,
     });
 }
 
@@ -317,7 +347,12 @@ fn quake(
             }
         }
         Ground::Gas => patch(commands, arena, player, 3.4, HazardKind::Vent),
-        Ground::Frost => ring(commands, post + side * 7.0, 14.0),
+        Ground::Frost => {
+            // A ring born inside a wall would reach nobody.
+            let off = post + side * 7.0;
+            let inside = arena.line_of_sight(post + Vec3::Y, off + Vec3::Y);
+            ring(commands, if inside { off } else { post }, 14.0);
+        }
         Ground::Live => ring(commands, post, 18.0),
         Ground::Brood if young < 4 => {
             let at = [around(arena, post, beat, 5.0, 0.0)];
@@ -466,6 +501,8 @@ pub fn rulers(
                         &at,
                         Traits::default(),
                     );
+                    // So that a twin does not call for a second set.
+                    stones.extend(at);
                 }
             }
             Trick::Echo => {
@@ -492,8 +529,16 @@ pub fn rulers(
                 let charging = enemy.attack == Attack::Charge
                     && enemy.state == enemy::AiState::Execution
                     && enemy.timer > 0.15;
-                if charging && body.pos.distance(ruling.was) < 2.0 * DT && ruling.open <= 0.0 {
+                // Coming up against the player is not coming up against a wall.
+                let clear = (body.pos - player.pos).xz().length() > body.radius + pt::RADIUS + 0.5;
+                if charging
+                    && clear
+                    && body.pos.distance(ruling.was) < 2.0 * DT
+                    && ruling.open <= 0.0
+                {
                     open = 5.0;
+                    // Flinch only holds what has not committed, so drop the charge.
+                    enemy.enter(enemy::AiState::Idle);
                     enemy.flinch = 2.0;
                     events.write(SimEvent::Reaction {
                         pos: body.center(),
@@ -548,7 +593,7 @@ pub fn rulers(
                 Turn::Shed => {
                     enemy.traits = enemy.traits.without(Trait::Plated);
                     enemy.drive *= 1.6;
-                    enemy.weak = f32::MAX;
+                    enemy.shed = true;
                 }
                 Turn::Wake => {}
                 Turn::Call => {
@@ -561,14 +606,9 @@ pub fn rulers(
                     enemy.hurry = true;
                 }
                 Turn::Quake => {
-                    ring(&mut commands, body.pos, 20.0);
-                    let mut deck = ruler.attacks;
-                    for (i, attack) in deck.iter_mut().enumerate() {
-                        // The next card along in the whole set.
-                        let at = DECK.iter().position(|a| a == attack).unwrap_or(i);
-                        *attack = DECK[(at + 7) % DECK.len()];
-                    }
-                    enemy.deck = Some(deck);
+                    let at = body.pos.with_y(arena.floor_at(body.pos));
+                    ring(&mut commands, at, 20.0);
+                    enemy.deck = Some(ruler.second_deck());
                 }
             }
         }
@@ -587,12 +627,22 @@ mod tests {
             let closing = seed % 3 == 0;
             let ruler = roll(seed, &history, closing);
             assert!(ruler.fits() && ruler.fresh(&history), "{ruler:?}");
+            for deck in [ruler.attacks, ruler.second_deck()] {
+                if ruler.trick == Trick::Echo {
+                    assert!(deck.iter().any(|a| a.fires_bolts()), "{ruler:?}");
+                }
+                if ruler.trick == Trick::Walls {
+                    assert!(deck.contains(&Attack::Charge), "{ruler:?}");
+                }
+                assert!(
+                    (0..4).all(|i| !deck[i + 1..].contains(&deck[i])),
+                    "{ruler:?}"
+                );
+            }
             assert_eq!(ruler, roll(seed, &history, closing));
             if closing {
                 assert!(ruler.attacks.iter().any(|a| CLOSERS.contains(a)));
             }
-            let cards = ruler.attacks;
-            assert!((0..4).all(|i| !cards[i + 1..].contains(&cards[i])));
             history.push(ruler);
         }
     }

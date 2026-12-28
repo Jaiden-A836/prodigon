@@ -58,6 +58,8 @@ fn think(app: &mut App, routes: &mut NavField, trail: &mut Vec<Vec3>, tick: u32)
             });
             // It walks past sleepers it is not nearly treading on.
             !e.dead
+                // Nobody can know what waits behind a shut panel.
+                && e.nap != Some(crate::enemy::Nap::Closeted)
                 && (world.get_resource::<Mission>().is_none()
                     || fighting
                     || (e.nap.is_none() && distance < 25.0 || distance < 8.0)
@@ -176,6 +178,7 @@ pub fn play_mission(config: mission::Config, minutes: f32) -> (bool, Report) {
     let (mut was, mut wedged) = (Vec2::ZERO, false);
     let mut lull = 0u32;
     let mut progress = (0, 0, 0);
+    let mut ruler_health = f32::MAX;
     for tick in 0..(minutes * 60.0 * TICK_HZ as f32) as u32 {
         // Rooms seal and open as fights come and go.
         if tick % 30 == 0 {
@@ -205,6 +208,19 @@ pub fn play_mission(config: mission::Config, minutes: f32) -> (bool, Report) {
         let extracted = mission.extracted;
         lull = if now != progress { 0 } else { lull + 1 };
         progress = now;
+        // Wearing a ruler down is headway too, though nothing else happens.
+        let world = app.world_mut();
+        if let Some(health) = world
+            .query::<&Enemy>()
+            .iter(world)
+            .filter(|e| !e.dead && e.species.is_boss())
+            .map(|e| e.health)
+            .reduce(f32::min)
+            && health < ruler_health - 100.0
+        {
+            ruler_health = health;
+            lull = 0;
+        }
         report.longest_lull = report.longest_lull.max(lull as f32 / TICK_HZ as f32);
         report.seconds = tick as f32 / TICK_HZ as f32;
         report.kills = now.0;

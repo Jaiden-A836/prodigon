@@ -9,7 +9,6 @@ use bevy::prelude::*;
 
 use super::gun::{Core, Gun, Twist};
 use super::items::Sight;
-use crate::world::Rules;
 use crate::{
     SimRng, Stats,
     arena::Arena,
@@ -31,6 +30,8 @@ pub struct Blow {
     pub direct: bool,
     /// Stuns this long, whatever the core.
     pub stun: f32,
+    /// The head and lens bonus is already in the amount.
+    pub sighted: bool,
 }
 
 #[derive(Resource, Default)]
@@ -40,10 +41,28 @@ impl Blows {
     /// Adds a direct blow, merging with one already on the way to the same
     /// enemy so that a spread lands as a whole.
     pub fn add(&mut self, entity: Entity, hit: Hit, gun: Gun) {
+        self.merge(entity, hit, gun, false);
+    }
+
+    /// Adds one pellet or projectile, judging where it struck before it is
+    /// merged, so that each gets its own head bonus.
+    pub fn add_aimed(
+        &mut self,
+        entity: Entity,
+        mut hit: Hit,
+        gun: Gun,
+        enemy: &Enemy,
+        body: &Body,
+    ) {
+        hit.amount *= sighted(&gun, enemy, body, hit.at);
+        self.merge(entity, hit, gun, true);
+    }
+
+    fn merge(&mut self, entity: Entity, hit: Hit, gun: Gun, sighted: bool) {
         match self
             .0
             .iter_mut()
-            .find(|b| b.entity == entity && b.direct && b.gun == gun)
+            .find(|b| b.entity == entity && b.direct && b.gun == gun && b.sighted == sighted)
         {
             Some(blow) => {
                 blow.hit.amount += hit.amount;
@@ -55,6 +74,7 @@ impl Blows {
                 gun,
                 direct: true,
                 stun: 0.0,
+                sighted,
             }),
         }
     }
@@ -66,6 +86,7 @@ impl Blows {
             gun,
             direct: false,
             stun: 0.0,
+            sighted: false,
         });
     }
 }
@@ -93,6 +114,9 @@ pub enum PatchKind {
     Ward,
 }
 
+/// Seconds between the bites of a flame.
+const BURN_EVERY: f32 = 0.5;
+
 type Foes<'w, 's> = Query<'w, 's, (Entity, &'static mut Enemy, &'static Body)>;
 
 /// Burns, patches and rods queue their damage.
@@ -109,12 +133,14 @@ pub fn linger(
         enemy.marked = (enemy.marked - DT).max(0.0);
         enemy.weak = (enemy.weak - DT).max(0.0);
         if enemy.burn <= 0.0 {
+            enemy.burn_tick = 0.0;
             continue;
         }
-        let before = (enemy.burn * 2.0).ceil();
         enemy.burn -= DT;
-        // Twice a second while alight.
-        if (enemy.burn * 2.0).ceil() < before {
+        enemy.burn_tick += DT;
+        // Twice a second while alight, however often the flame is renewed.
+        if enemy.burn_tick >= BURN_EVERY - DT * 0.5 {
+            enemy.burn_tick -= BURN_EVERY;
             let hit = Hit {
                 amount: enemy.burn_damage,
                 at: body.center(),
@@ -198,6 +224,8 @@ pub fn resolve(
     mut events: MessageWriter<SimEvent>,
 ) {
     let player = &mut *player;
+    // Read once, so that everything landing together shares it.
+    let patience = player.arsenal.patience;
     let mut index = 0;
     // Effects add to the queue while it is worked through.
     while index < blows.0.len() {
@@ -212,9 +240,10 @@ pub fn resolve(
         let (at, center) = (body.pos, body.center());
         let gun = blow.gun;
         if blow.direct {
-            blow.hit.amount *= boost(&gun, enemy, center, player, &enemies);
-            blow.hit.amount *= sighted(&gun, enemy, body, blow.hit.at);
-            blow.hit.amount *= Rules::factor(player.rules.might);
+            blow.hit.amount *= boost(&gun, enemy, center, player, patience, &enemies);
+            if !blow.sighted {
+                blow.hit.amount *= sighted(&gun, enemy, body, blow.hit.at);
+            }
             let strike = Strike {
                 target: enemy.health / enemy.max_health,
                 big: enemy.species.is_boss() || enemy.role == Role::Anchor,
@@ -227,10 +256,7 @@ pub fn resolve(
             for power in gun.powers() {
                 blow.hit.amount *= power.edge(strike);
             }
-            blow.hit.amount *= gun.curse.map_or(1.0, Curse::might);
-            if player.holds(Relic::Wrath) {
-                blow.hit.amount *= 3.0;
-            }
+            blow.hit.amount *= player.potency(&gun);
             // Something frozen breaks under a heavy blow.
             if enemy.slow > 0.0 && blow.hit.amount >= 50.0 {
                 blow.hit.amount *= 1.75;
@@ -311,9 +337,12 @@ pub fn resolve(
             enemy.traits = enemy.traits.without(Trait::Warded).without(Trait::Plated);
             // Counts as a blast, which no shield or plate stops.
             blow.hit.explosive = true;
+            enemy.shielded = 0.0;
         }
         if gravedigger && blow.hit.amount >= enemy.health {
             blow.hit.amount += enemy.species.spec().gib_at;
+            // Not even a skullcap stands it up.
+            enemy.risen = true;
         }
         if blow.direct {
             enemy.spikes += u32::from(gun.frame == super::gun::Frame::Spiker);
@@ -323,9 +352,9 @@ pub fn resolve(
                 super::gun::Frame::Bellows => {
                     enemy.slow = 2.5;
                     // Frozen solid once it has breathed enough cold.
-                    enemy.holes += 1;
-                    if enemy.holes >= 12 && !enemy.species.is_boss() {
-                        enemy.holes = 0;
+                    enemy.chill += 1;
+                    if enemy.chill >= 12 && !enemy.species.is_boss() {
+                        enemy.chill = 0;
                         enemy.flinch = enemy.flinch.max(2.0);
                     }
                 }
@@ -336,6 +365,7 @@ pub fn resolve(
         if blow.stun > 0.0 && !enemy.species.is_boss() {
             enemy.flinch = enemy.flinch.max(blow.stun);
         }
+        let charge = player.arsenal.crucible;
         enemy::damage(
             &mut commands,
             entity,
@@ -348,6 +378,10 @@ pub fn resolve(
                 events: &mut events,
             },
         );
+        // The Crucible's own kills do not fill it again.
+        if gun.frame == super::gun::Frame::Crucible {
+            player.arsenal.crucible = charge;
+        }
         let killed = enemy.dead;
         let overkill = -enemy.health;
         if blow.direct {
@@ -490,7 +524,14 @@ fn sighted(gun: &Gun, enemy: &Enemy, body: &Body, at: Vec3) -> f32 {
 }
 
 /// The damage multiplier a twist gives this blow.
-fn boost(gun: &Gun, enemy: &Enemy, center: Vec3, player: &mut Player, all: &Foes) -> f32 {
+fn boost(
+    gun: &Gun,
+    enemy: &Enemy,
+    center: Vec3,
+    player: &Player,
+    patience: u32,
+    all: &Foes,
+) -> f32 {
     let Some(twist) = gun.twist else { return 1.0 };
     let pick = |yes: bool, scale: f32| if yes { scale } else { 1.0 };
     match twist {
@@ -514,7 +555,8 @@ fn boost(gun: &Gun, enemy: &Enemy, center: Vec3, player: &mut Player, all: &Foes
                 .count();
             1.0 + 0.1 * near.saturating_sub(1).min(6) as f32
         }
-        Twist::Patience => 1.0 + 0.5 * player.arsenal.patience as f32,
+        // Only the pulls that missed count, not the one that landed.
+        Twist::Patience => 1.0 + 0.5 * patience.saturating_sub(1) as f32,
         _ => 1.0,
     }
 }
@@ -576,7 +618,8 @@ fn on_kill(
     events: &mut MessageWriter<SimEvent>,
 ) {
     let slot = player.arsenal.current;
-    if gun.core == Some(Core::Blood) {
+    let mends = gun.curse != Some(Curse::Glutton);
+    if mends && gun.core == Some(Core::Blood) {
         let amount = player.vitals.heal(5.0);
         events.write(SimEvent::Healed {
             amount,
@@ -587,7 +630,7 @@ fn on_kill(
         player.arsenal.cooldowns[slot] = 0.0;
     }
     match gun.twist {
-        Some(Twist::Vampire) => {
+        Some(Twist::Vampire) if mends => {
             let amount = player.vitals.heal((overkill * 0.3).min(12.0));
             events.write(SimEvent::Healed {
                 amount,
@@ -601,7 +644,7 @@ fn on_kill(
                 pos: at,
                 radius: 1.8,
                 life: 4.0,
-                damage: 30.0,
+                damage: 30.0 * player.potency(gun),
                 kind: PatchKind::Slag,
                 gun: *gun,
                 tick: 0.0,
@@ -626,6 +669,7 @@ fn on_kill(
                     gun: *gun,
                     direct: false,
                     stun: if splinter { 0.0 } else { 0.8 },
+                    sighted: false,
                 });
                 if !splinter {
                     events.write(SimEvent::Arc {

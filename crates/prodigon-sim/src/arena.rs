@@ -238,6 +238,12 @@ pub fn open_doors(
     }
 }
 
+/// Whether a player standing this high calls a lift to one of its ends. The
+/// lower end is a lip above the floor it is called from.
+fn calls(height: f32, end: f32) -> bool {
+    (height - end).abs() < 0.35
+}
+
 /// Runs the lifts: one sets off when stepped on, and comes to meet a player
 /// waiting at its other end.
 pub fn work_lifts(
@@ -251,6 +257,7 @@ pub fn work_lifts(
     let step = LIFT_SPEED * crate::tuning::DT;
     for i in 0..arena.lifts.len() {
         let mut lift = arena.lifts[i];
+        let before = (lift.goal, lift.ridden, lift.block.max.y);
         let (min, max) = (lift.block.min.xz(), lift.block.max.xz());
         let at = player.pos.xz();
         let on = at.cmpge(min).all()
@@ -266,7 +273,7 @@ pub fn work_lifts(
         } else if !on && resting && at.distance((min + max) / 2.0) < 4.0 {
             // Called to whichever end the player stands at.
             for end in [lift.bottom, lift.top] {
-                if (player.pos.y - end).abs() < 0.3 {
+                if calls(player.pos.y, end) {
                     lift.goal = end;
                 }
             }
@@ -287,7 +294,10 @@ pub fn work_lifts(
                 events.write(SimEvent::DoorStopped { pos: centre });
             }
         }
-        arena.lifts[i] = lift;
+        // A lift at rest must not mark the level changed.
+        if (lift.goal, lift.ridden, lift.block.max.y) != before {
+            arena.lifts[i] = lift;
+        }
     }
 }
 
@@ -327,6 +337,22 @@ impl Arena {
             key_room: None,
             lifts: Vec::new(),
             pads: Vec::new(),
+        }
+    }
+
+    /// Whether the closet holding this spot has been opened.
+    pub fn closet_open(&self, at: Vec3) -> bool {
+        self.doors
+            .iter()
+            .any(|d| d.open && d.closet.is_some_and(|s| s.distance(at) < 3.0))
+    }
+
+    /// Slides away the panel guarding `spot`.
+    pub fn open_closet(&mut self, spot: Vec3) {
+        for door in &mut self.doors {
+            if door.closet == Some(spot) {
+                door.open = true;
+            }
         }
     }
 
@@ -572,6 +598,15 @@ mod tests {
                 (arena.min, arena.max),
                 (Vec2::splat(-20.0), Vec2::splat(20.0))
             );
+        }
+    }
+
+    /// A lift is called from the floor below it, however high the room lies.
+    #[test]
+    fn lifts_are_called_from_any_floor() {
+        for level in 0..=28 {
+            let floor = level as f32 * tiles::STEP;
+            assert!(calls(floor, floor + 0.3), "level {level}");
         }
     }
 

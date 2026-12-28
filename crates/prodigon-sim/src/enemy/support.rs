@@ -4,7 +4,7 @@
 use bevy::prelude::*;
 use fastrand::Rng;
 
-use super::{Body, Enemy, Movement, Species, summon};
+use super::{Body, Enemy, Movement, Nap, Species, summon};
 use crate::{
     SimTime,
     arena::Arena,
@@ -151,12 +151,13 @@ pub fn auras(
         if aura == Aura::Smoke {
             if time.tick.is_multiple_of(POLL_EVERY * 8) {
                 commands.spawn(Hazard {
-                    pos: feet,
+                    pos: feet.with_y(arena.floor_at(feet)),
                     radius: aura.reach(),
                     arming: 0.6,
                     life: 4.0,
                     dps: 8.0,
                     kind: HazardKind::Sulfur,
+                    cause: "FOUL SMOKE",
                 });
             }
             continue;
@@ -181,7 +182,7 @@ pub fn auras(
                 }
                 Aura::Shield => enemy.shielded = LINGER,
                 Aura::Drum | Aura::Link => enemy.haste = LINGER,
-                Aura::Wake if enemy.nap.is_some() => {
+                Aura::Wake if enemy.nap.is_some_and(|n| n != Nap::Closeted) => {
                     enemy.nap = None;
                     enemy.roused = true;
                 }
@@ -239,6 +240,8 @@ pub fn parasites(
             continue;
         };
         enemy.crawling = true;
+        // think() leaves a crawler alone, so its flinch and knockback run here.
+        enemy.flinch = (enemy.flinch - DT).max(0.0);
         let to = (pos - body.pos).with_y(0.0);
         if to.length() < radius + body.radius + 0.2 {
             taken.push((host, rider));
@@ -249,8 +252,14 @@ pub fn parasites(
         let dir = to.normalize_or_zero();
         body.previous_pos = body.pos;
         body.yaw = f32::atan2(-dir.x, -dir.z);
-        let speed = enemy.species.spec().speed;
-        body.velocity = Vec3::new(dir.x * speed, body.velocity.y - 20.0 * DT, dir.z * speed);
+        let speed = if enemy.flinch > 0.0 {
+            0.0
+        } else {
+            enemy.species.spec().speed
+        };
+        let run = dir * speed + enemy.knock;
+        enemy.knock *= 1.0 - 9.0 * DT;
+        body.velocity = Vec3::new(run.x, body.velocity.y - 20.0 * DT, run.z);
         let body = &mut *body;
         move_body(
             &arena,
@@ -296,7 +305,12 @@ pub fn parasites(
 }
 
 /// Scorched monsters leave fire where they walk.
-pub fn trails(mut commands: Commands, time: Res<SimTime>, enemies: Query<(&Enemy, &Body)>) {
+pub fn trails(
+    mut commands: Commands,
+    time: Res<SimTime>,
+    arena: Res<Arena>,
+    enemies: Query<(&Enemy, &Body)>,
+) {
     if !time.tick.is_multiple_of(POLL_EVERY * 6) {
         return;
     }
@@ -304,12 +318,13 @@ pub fn trails(mut commands: Commands, time: Res<SimTime>, enemies: Query<(&Enemy
         let moving = body.pos.distance_squared(body.previous_pos) > 1e-4;
         if enemy.strain == Some(Strain::Scorched) && !enemy.dead && moving {
             commands.spawn(Hazard {
-                pos: body.pos,
+                pos: body.pos.with_y(arena.floor_at(body.pos)),
                 radius: 0.8,
                 arming: 0.3,
                 life: 2.5,
                 dps: 8.0,
                 kind: HazardKind::Sulfur,
+                cause: "SCORCHED EARTH",
             });
         }
     }

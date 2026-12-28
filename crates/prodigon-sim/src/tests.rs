@@ -199,6 +199,8 @@ fn every_species_winds_up_before_it_acts() {
             Species::Creeper => 3.0,
             // Short of sight, or only roused by what comes close.
             Species::Mimic => 4.0,
+            // With nothing to raise it strikes only what comes close.
+            Species::Gravecaller => 2.0,
             other if other.spec().aura != crate::enemy::Aura::None => 3.5,
             _ => 8.0,
         };
@@ -518,8 +520,21 @@ fn a_quit_area_resumes_at_its_checkpoint() {
         let mut mission = first.world_mut().resource_mut::<mission::Mission>();
         mission.stage = 1;
         mission.encounters[0].state = mission::FightState::Done;
+        mission.seconds = 90.0;
+        mission.paid = 2;
+        mission.complete = true;
     }
     first.world_mut().resource_mut::<Player>().pos = spot;
+    // One barrel has been set off.
+    let spent = first
+        .world_mut()
+        .query::<(Entity, &crate::props::Prop)>()
+        .iter(first.world())
+        .next()
+        .map(|(entity, _)| entity);
+    if let Some(entity) = spent {
+        first.world_mut().despawn(entity);
+    }
     let checkpoint = Checkpoint::take(first.world(), 0).unwrap();
     let mut second = app();
     crate::start_mission(second.world_mut(), config);
@@ -527,6 +542,8 @@ fn a_quit_area_resumes_at_its_checkpoint() {
     let mission = second.world().resource::<mission::Mission>();
     assert_eq!(mission.stage, 1);
     assert_eq!(mission.encounters[0].state, mission::FightState::Done);
+    assert_eq!(mission.seconds, 90.0);
+    assert_eq!((mission.paid, mission.complete), (2, true));
     assert_eq!(second.world().resource::<Player>().pos, spot);
     assert_eq!(Checkpoint::take(second.world(), 0).unwrap(), checkpoint);
 }

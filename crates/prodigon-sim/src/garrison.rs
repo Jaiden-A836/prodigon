@@ -159,10 +159,10 @@ pub fn run(
     enemies: Query<&Enemy, Without<crate::base::Dummy>>,
     mut commands: Commands,
     mut events: MessageWriter<SimEvent>,
-    mut said_wake: Local<bool>,
+    // The load whose sleeper has been spoken to.
+    mut said_wake: Local<Option<u64>>,
 ) {
     let Some(mut base) = base else {
-        *said_wake = false;
         return;
     };
     for mut vanguard in &mut vanguards {
@@ -194,8 +194,7 @@ pub fn run(
     }
     match base.arrival {
         Some(Arrival::Wake) => {
-            if !*said_wake {
-                *said_wake = true;
+            if said_wake.replace(arena.id) != Some(arena.id) {
                 events.write(SimEvent::Said {
                     who: Speaker::Marshal,
                     line: story::arrival::WAKE,

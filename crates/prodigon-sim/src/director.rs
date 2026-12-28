@@ -9,13 +9,15 @@ use crate::props::Prop;
 use crate::{
     SimRng,
     arena::Arena,
-    enemy::{AiState, Body, Enemy, Role, Species, Traits},
+    enemy::{AiState, Body, Corpses, Enemy, Role, Species, Traits},
     events::SimEvent,
-    hazards::{Bolt, Grenade, Hazard, HazardKind, Wave},
+    hazards::{Blasts, Bolt, Grenade, Hazard, HazardKind, Wave},
     input::PlayerInput,
     nav::NavField,
     player::Player,
     tuning::{DT, director::*},
+    weapons::{self, Patch, Shot},
+    world::Rules,
 };
 
 /// Commands the director can impose on every entity. The state machine always yields.
@@ -108,6 +110,8 @@ pub struct Director {
     pub cleared: bool,
     /// Runs the three waves of an arena. A mission feeds the queue itself.
     pub waves: bool,
+    /// What the war asks of every monster that comes through.
+    pub rules: Rules,
     gates: Vec<bool>,
     queue: VecDeque<Spawn>,
     spawn_timer: f32,
@@ -116,6 +120,14 @@ pub struct Director {
 }
 
 impl Director {
+    /// How much wider every blast reaches.
+    pub fn blast_scale(&self) -> f32 {
+        match self.mutator {
+            Some(Mutator::Overpressure) => 1.5,
+            _ => 1.0,
+        }
+    }
+
     pub fn new(sector: u32, rng: &mut SimRng) -> Self {
         let mutator = (sector >= 2).then(|| {
             if rng.0.bool() {
@@ -129,6 +141,7 @@ impl Director {
             mutator,
             cleared: false,
             waves: true,
+            rules: Rules::default(),
             gates: vec![true, false, false],
             queue: composition(sector).into(),
             spawn_timer: 0.5,
@@ -145,6 +158,7 @@ impl Director {
             mutator,
             cleared: false,
             waves: false,
+            rules: Rules::default(),
             gates: vec![false; gates],
             queue: VecDeque::new(),
             spawn_timer: 0.0,
@@ -246,7 +260,7 @@ pub fn run(
     mut events: MessageWriter<SimEvent>,
 ) {
     let director = &mut *director;
-    let living = enemies
+    let mut living = enemies
         .iter()
         .filter(|e| !e.dead && e.nap.is_none())
         .count();
@@ -262,6 +276,8 @@ pub fn run(
     {
         director.spawn_timer = SPAWN_INTERVAL;
         director.spawned += 1;
+        // It counts at once, or the last one in would find the sector cleared.
+        living += 1;
         let role = spawn.species.role();
         let pos = if let Some(pos) = spawn.pos {
             pos
@@ -288,6 +304,10 @@ pub fn run(
         let delay = 0.6 + rng.0.f32() * 0.5;
         let mut enemy = Enemy::new(spawn.species, spawn.gate, pos, delay).elite(spawn.traits);
         prepare(&mut enemy, director.mutator);
+        let tough = director.rules.health_factor();
+        enemy.health *= tough;
+        enemy.max_health *= tough;
+        enemy.drive = Rules::factor(director.rules.pace);
         let entity = commands.spawn((enemy, Body::new(spawn.species, pos))).id();
         events.write(SimEvent::EnemySpawned {
             entity,
@@ -335,6 +355,7 @@ pub fn run(
                     life: VENT_ON,
                     dps: VENT_DPS,
                     kind: HazardKind::Vent,
+                    cause: "ATMOSPHERIC VENTING",
                 });
             }
         }
@@ -387,6 +408,7 @@ fn trouble(
             life,
             dps: VENT_DPS,
             kind: HazardKind::Rain,
+            cause: "THE ROOM ITSELF",
         });
     };
     match mutator {
@@ -462,6 +484,8 @@ pub fn interact(
             With<Hazard>,
             With<Wave>,
             With<Prop>,
+            With<Shot>,
+            With<Patch>,
         )>,
     >,
     mut events: MessageWriter<SimEvent>,
@@ -482,6 +506,15 @@ pub fn interact(
     player.pos = arena.player_start;
     player.previous_pos = player.pos;
     player.velocity = Vec3::ZERO;
+    player.hook = None;
+    player.slide = 0.0;
+    player.burst = 0.0;
+    player.arsenal.tethered = None;
+    player.arsenal.marked = None;
+    // Nor do the old sector's dead and their marks come along.
+    commands.insert_resource(Blasts::default());
+    commands.insert_resource(Corpses::default());
+    commands.insert_resource(weapons::Blows::default());
     player.threat = threat(sector);
     for entity in &leftovers {
         commands.entity(entity).despawn();
@@ -495,4 +528,26 @@ pub fn interact(
 /// Whether the player is close enough to use the terminal.
 pub fn terminal_in_reach(arena: &Arena, player: &Player) -> bool {
     (player.pos - arena.terminal).xz().length() < INTERACT_RANGE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{SimPlugin, SimTick};
+
+    /// The last enemy in still counts on the tick it arrives.
+    #[test]
+    fn a_sector_is_not_cleared_as_its_last_enemy_spawns() {
+        let mut app = App::new();
+        app.add_plugins(SimPlugin);
+        let world = app.world_mut();
+        let mut director = world.resource_mut::<Director>();
+        director.queue.truncate(1);
+        director.spawn_timer = 0.0;
+        director.spawned = 1;
+        world.run_schedule(SimTick);
+        let director = world.resource::<Director>();
+        assert!(director.queue.is_empty());
+        assert!(!director.cleared);
+    }
 }

@@ -10,7 +10,7 @@ use crate::boss::Ruler;
 use crate::world::{Condition, Rules};
 use crate::{
     Stats,
-    arena::{Arena, Placed, RoomKind, layout},
+    arena::{Arena, Placed, RoomKind, layout, tiles::TILE},
     director::{Director, Mutator, Spawn},
     enemy::{Body, Enemy, Movement, Nap, Species, Strain, Trait, Traits},
     events::SimEvent,
@@ -320,7 +320,11 @@ pub struct Mission {
     /// The work still to come and already done, in order.
     pub plan: Vec<Objective>,
     pub stage: usize,
-    quarry_down: bool,
+    pub(crate) quarry_down: bool,
+    /// How many steps have been paid for.
+    pub(crate) paid: usize,
+    /// Seconds towards the next feud between packs.
+    pub(crate) feud_clock: f32,
     /// Iron that is safe whatever happens next.
     pub banked: u32,
     /// Objective parts finished.
@@ -342,7 +346,16 @@ pub const REACH: f32 = 3.0;
 impl Mission {
     /// Draws the level and fills it.
     pub fn new(config: Config) -> (Self, Arena) {
-        let arena = layout::generate(config.seed, config.size, config.region, &config.stale);
+        let mut arena = layout::generate(config.seed, config.size, config.region, &config.stale);
+        // Only the practice hall is drawn with vents of its own.
+        if config.mutator == Some(Mutator::AtmosphericVenting) {
+            arena.vents = arena
+                .rooms
+                .iter()
+                .skip(1)
+                .flat_map(|room| room.spawns.iter().copied().take(2))
+                .collect();
+        }
         let mut rng = stream(config.seed, "spawns");
         let exit_room = arena
             .rooms
@@ -372,6 +385,8 @@ impl Mission {
             plan,
             stage: 0,
             quarry_down: false,
+            paid: 0,
+            feud_clock: 0.0,
             banked: 0,
             done: 0,
             complete: false,
@@ -618,6 +633,7 @@ impl Mission {
             waves.reverse();
             encounter.garrisoned = !waves.is_empty();
             let drill = encounter.fight == Fight::Drill;
+            let first = residents.len();
             let home = arena.rooms[encounter.room].center();
             let mut near: Vec<&Placed> = arena.rooms.iter().skip(1).collect();
             near.sort_by(|a, b| {
@@ -689,6 +705,29 @@ impl Mission {
                     body.previous_pos = body.pos;
                     body.yaw = rng.f32() * std::f32::consts::TAU;
                     residents.push((enemy, body));
+                }
+            }
+            // A few of the small ones lie in wait behind the room's panel.
+            if let Some(spot) = arena.rooms[encounter.room].closet {
+                let lurkers = residents[first..]
+                    .iter_mut()
+                    .filter(|(e, b)| {
+                        let spec = e.species.spec();
+                        // The drill's later waves wait elsewhere.
+                        arena.rooms[encounter.room].contains(b.pos, 0.0)
+                            && spec.movement == Movement::Walk
+                            && spec.cost <= 2
+                            && !e.species.is_boss()
+                            && e.species != Species::Nest
+                            && quarry != Some((gate, e.species))
+                    })
+                    .take(3);
+                for ((enemy, body), aside) in lurkers.zip([0.0, -1.0, 1.0]) {
+                    let post = spot + Vec3::X * aside * TILE;
+                    enemy.post = post;
+                    enemy.nap = Some(Nap::Closeted);
+                    body.pos = post;
+                    body.previous_pos = post;
                 }
             }
         }
@@ -828,8 +867,9 @@ impl Mission {
         })
     }
 
-    pub fn use_label(&self, arena: &Arena, player: Vec3) -> Option<&'static str> {
-        let near = |at: Vec3| (at - player).xz().length() < REACH;
+    pub fn use_label(&self, arena: &Arena, player: &Player) -> Option<&'static str> {
+        let from = player.pos;
+        let near = |at: Vec3| (at - from).xz().length() < REACH;
         let side = self
             .sides
             .iter()
@@ -839,12 +879,14 @@ impl Mission {
             return side;
         }
         let trader = self.surprise.filter(|s| s.kind == SurpriseKind::Trader);
-        if trader.is_some_and(|s| !s.done && near(s.spot)) {
+        if trader.is_some_and(|s| !s.done && near(s.spot))
+            && crate::surprise::wants_patching(player)
+        {
             return Some("PATCH UP FOR 60 IRON");
         }
-        if self.lift_in_reach(arena, player) {
+        if self.lift_in_reach(arena, from) {
             Some("RIDE OUT")
-        } else if self.generator_in_reach(player).is_some() {
+        } else if self.generator_in_reach(from).is_some() {
             Some(match self.step() {
                 Some(step) => step.verb,
                 None if self.config.objective == Objective::Sabotage => "PLANT THE CHARGE",
@@ -953,11 +995,18 @@ fn squad(
     let mut spot = |rng: &mut Rng, species: Species| {
         let heavy = species.role() == crate::enemy::Role::Anchor;
         let walks = species.spec().movement == Movement::Walk;
-        if walks && crate::enemy::shoots(species) && let Some(at) = perches.pop() {
+        if walks
+            && crate::enemy::shoots(species)
+            && let Some(at) = perches.pop()
+        {
             return at;
         }
         let small = species.spec().cost <= 2;
-        if walks && small && rng.u32(..3) == 0 && let Some(at) = pools.pop() {
+        if walks
+            && small
+            && rng.u32(..3) == 0
+            && let Some(at) = pools.pop()
+        {
             return at;
         }
         let spots = if heavy && !room.posts.is_empty() {
@@ -1009,6 +1058,7 @@ fn errand(
     let near = |spot: Vec3| (spot - at).xz().length() < REACH;
     match mission.config.objective {
         Objective::Retrieve => {
+            let mut dropped = false;
             if interact && mission.core.is_some_and(near) {
                 mission.core = None;
                 mission.carrying = true;
@@ -1017,8 +1067,10 @@ fn errand(
                 mission.core = Some(at);
                 mission.carrying = false;
                 mission.complete = false;
+                dropped = true;
             }
-            player.arsenal.laden = mission.carrying;
+            // The press that drops it does not also fire the secondary.
+            player.arsenal.laden = mission.carrying || dropped;
         }
         Objective::Sabotage => {
             if interact && let Some(index) = mission.generator_in_reach(at) {
@@ -1134,7 +1186,14 @@ pub fn run(
     }
 
     errand(mission, &input, &mut player, &mut events);
-    if take_key(mission, &mut arena, &mut director, player.pos) {
+    // The level is only marked changed when the key opens something.
+    if take_key(
+        mission,
+        arena.bypass_change_detection(),
+        &mut director,
+        player.pos,
+    ) {
+        arena.set_changed();
         events.write(SimEvent::KeyTaken);
         nav.refresh(&arena);
     }
@@ -1162,7 +1221,9 @@ pub fn run(
                     Fight::Drill => mission.drill.is_some_and(|d| d.running),
                 };
                 // One wiped out from a distance is over without being entered.
+                // Not the ambushes of the way back, which are empty until met.
                 let wiped = encounter.garrisoned
+                    && !encounter.returned
                     && !enemies.iter().any(|(e, _)| !e.dead && e.gate == index);
                 if !begins && !wiped {
                     continue;
@@ -1184,7 +1245,8 @@ pub fn run(
                 if encounter.fight == Fight::Drill {
                     // The rest come in turns.
                     for (mut enemy, body) in &mut enemies {
-                        if enemy.gate == index && enemy.nap.is_some() {
+                        let waiting = enemy.nap.is_some_and(|n| n != Nap::Closeted);
+                        if enemy.gate == index && waiting {
                             let away = !room_holds(&arena.rooms[room], body.pos);
                             let after = if away {
                                 body.pos.distance(player.pos) * 0.4
@@ -1203,6 +1265,18 @@ pub fn run(
             }
             FightState::Active => {
                 let alive = enemies.iter().any(|(e, _)| !e.dead && e.gate == index);
+                // With only the closet left to fight, it bursts open rather
+                // than be searched for.
+                let hidden = enemies
+                    .iter()
+                    .filter(|(e, _)| !e.dead && e.gate == index)
+                    .all(|(e, _)| e.nap == Some(Nap::Closeted));
+                if alive && hidden && !director.queued(index) {
+                    let room = &arena.rooms[mission.encounters[index].room];
+                    if let Some(spot) = room.closet {
+                        arena.open_closet(spot);
+                    }
+                }
                 if alive || director.queued(index) {
                     continue;
                 }
@@ -1220,9 +1294,9 @@ pub fn run(
                 }
                 events.write(SimEvent::RoomCleared);
                 // A generator's room, once held, leaves it running.
-                if mission.config.objective != Objective::Sabotage
-                    && let Some(generator) =
-                        mission.generators.iter_mut().find(|g| g.encounter == index)
+                if let Some(generator) =
+                    mission.generators.iter_mut().find(|g| g.encounter == index)
+                    && mission.plan[generator.stage] == Objective::Relight
                 {
                     generator.lit = true;
                 }
@@ -1237,7 +1311,9 @@ pub fn run(
     }
     mission.done = done;
     let finished = !mission.complete && done >= mission.need();
-    if finished {
+    // Once per step, however often its core is set down and taken again.
+    if finished && mission.stage >= mission.paid {
+        mission.paid = mission.stage + 1;
         // The step is paid for and banked, and a recall now comes back here.
         stats.iron += 60 + 30 * mission.config.danger;
         mission.banked = stats.iron;
@@ -1425,7 +1501,59 @@ mod balance {
                 let config = Config::new(seed, Objective::Relight, danger);
                 let (mut mission, arena) = Mission::new(config);
                 let count = mission.residents(&arena).len();
-                assert!((80..=220).contains(&count), "seed {seed} at {danger}: {count}");
+                assert!(
+                    (80..=220).contains(&count),
+                    "seed {seed} at {danger}: {count}"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod rules {
+    use super::*;
+    use crate::{SimPlugin, SimTick};
+
+    /// The ambushes of the way back wait for someone to walk in.
+    #[test]
+    fn return_ambushes_stay_dormant_until_entered() {
+        let mut app = App::new();
+        app.add_plugins(SimPlugin);
+        let world = app.world_mut();
+        crate::start_mission(world, Config::new(3, Objective::Purge, 1));
+        let arena = world.resource::<Arena>().clone();
+        let mut mission = world.resource_mut::<Mission>();
+        mission.rooms_entered.fill(true);
+        for encounter in &mut mission.encounters {
+            encounter.state = FightState::Done;
+        }
+        raise_alarm(&mut mission, &arena);
+        let all: Vec<Entity> = world
+            .query_filtered::<Entity, With<Enemy>>()
+            .iter(world)
+            .collect();
+        for entity in all {
+            world.despawn(entity);
+        }
+        world.run_schedule(SimTick);
+        let mission = world.resource::<Mission>();
+        let mut back = mission.encounters.iter().filter(|e| e.returned).peekable();
+        assert!(back.peek().is_some());
+        assert!(back.all(|e| e.state == FightState::Dormant));
+    }
+
+    #[test]
+    fn rules_elites_keep_the_health_rule() {
+        let mut config = Config::new(5, Objective::Purge, 2);
+        config.rules.health = 20;
+        config.rules.elites = 100;
+        let health = config.rules.health_factor();
+        let (mut mission, arena) = Mission::new(config);
+        for (enemy, _) in mission.residents(&arena) {
+            if enemy.traits.is_elite() {
+                let due = enemy.species.spec().health * 1.5 * health;
+                assert!((enemy.max_health - due).abs() < 0.01);
             }
         }
     }

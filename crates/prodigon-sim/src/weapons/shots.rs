@@ -14,8 +14,11 @@ use crate::{
     hazards::Bolt,
     physics::body_aabb,
     player::Player,
-    tuning::{DT, barrel, blast},
+    tuning::{DT, blast},
 };
+
+/// Seconds a saw blade flies at most, coming back included.
+const SAW_LIMIT: f32 = 6.0;
 
 /// What a launched thing does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,7 +138,7 @@ pub fn explode(
         }
     }
     for (_, mut drum) in drums {
-        if drum.center().distance(at) < reach {
+        if !drum.kind.is_flat() && drum.center().distance(at) < reach {
             drum.strike(damage);
         }
     }
@@ -228,8 +231,9 @@ pub fn fly(
 
         let mut struck_drum = false;
         for (_, mut drum) in &mut drums {
-            let aabb = body_aabb(drum.pos, barrel::RADIUS, barrel::HEIGHT);
-            if ray.aabb_intersection_at(&aabb).is_some() {
+            let spec = drum.kind.spec();
+            let aabb = body_aabb(drum.pos, spec.radius, spec.height);
+            if !drum.kind.is_flat() && ray.aabb_intersection_at(&aabb).is_some() {
                 drum.strike(shot.damage);
                 struck_drum = true;
             }
@@ -263,11 +267,11 @@ pub fn fly(
                 }
                 ShotKind::Saw | ShotKind::Orb => {
                     shot.struck.push(foe);
-                    blows.add(foe, hit, shot.gun);
+                    blows.add_aimed(foe, hit, shot.gun, enemy, body);
                 }
                 ShotKind::Spike => {
                     shot.struck.push(foe);
-                    blows.add(foe, hit, shot.gun);
+                    blows.add_aimed(foe, hit, shot.gun, enemy, body);
                     // Small things are pinned where they stand.
                     if enemy.species.spec().cost <= 2
                         && let Some(blow) = blows.0.last_mut()
@@ -277,23 +281,23 @@ pub fn fly(
                     spent = true;
                 }
                 ShotKind::Harpoon => {
-                    blows.add(foe, hit, shot.gun);
+                    blows.add_aimed(foe, hit, shot.gun, enemy, body);
                     player.arsenal.tethered = Some(foe);
                     spent = true;
                 }
                 ShotKind::Skull => {
-                    blows.add(foe, hit, shot.gun);
+                    blows.add_aimed(foe, hit, shot.gun, enemy, body);
                     shot.struck.push(foe);
                     // It backs off to bite again.
                     shot.velocity = -shot.velocity * 0.6 + Vec3::Y * 4.0;
                     break;
                 }
                 ShotKind::Scrap => {
-                    blows.add(foe, hit, shot.gun);
+                    blows.add_aimed(foe, hit, shot.gun, enemy, body);
                     spent = true;
                 }
                 ShotKind::Flare | ShotKind::Dart => {
-                    blows.add(foe, hit, shot.gun);
+                    blows.add_aimed(foe, hit, shot.gun, enemy, body);
                     if let Some(blow) = blows.0.last_mut() {
                         blow.stun = shot.stun;
                     }
@@ -320,7 +324,7 @@ pub fn fly(
                         to: body.center(),
                     });
                     let hit = Hit {
-                        amount: shot.damage,
+                        amount: shot.damage * player.potency(&shot.gun),
                         at: body.center(),
                         dir: (body.center() - shot.pos).normalize_or_zero(),
                         force: 1.0,
@@ -356,6 +360,10 @@ pub fn fly(
         }
 
         if shot.kind == ShotKind::Saw && shot.returning && shot.pos.distance(player.eye()) < 1.2 {
+            spent = true;
+        }
+        // A blade walled off from its thrower gives up.
+        if shot.kind == ShotKind::Saw && shot.age > SAW_LIMIT {
             spent = true;
         }
         if shot.life <= 0.0 && shot.stuck.is_none() {
@@ -395,7 +403,7 @@ pub fn fly(
                     pos: pos.with_y(arena.floor_at(pos)),
                     radius: 2.4,
                     life: 5.0,
-                    damage: damage * 0.5,
+                    damage: damage * 0.5 * player.potency(&gun),
                     kind: PatchKind::Slag,
                     gun,
                     tick: 0.25,

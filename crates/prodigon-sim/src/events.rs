@@ -31,6 +31,8 @@ pub enum SimEvent {
     Fired {
         frame: Frame,
     },
+    /// The Lodestone took hold of an enemy bolt.
+    BoltCaught,
     /// Lightning between two points.
     Arc {
         from: Vec3,
@@ -116,9 +118,11 @@ pub enum SimEvent {
     Hooked {
         from: Vec3,
     },
-    /// A corpse got back up.
+    /// A corpse got back up, or something crawled out of a pile.
     Raised {
         pos: Vec3,
+        /// A lying body was used up.
+        corpse: bool,
     },
     /// A room's doors slammed shut.
     RoomSealed,

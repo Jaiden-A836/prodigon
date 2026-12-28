@@ -368,7 +368,6 @@ const FEUD_EVERY: f32 = 6.0;
 pub fn watch(
     mission: Option<ResMut<Mission>>,
     mut enemies: Query<(Entity, &mut Enemy)>,
-    mut clock: Local<f32>,
     mut events: MessageWriter<SimEvent>,
 ) {
     let Some(mut mission) = mission else {
@@ -381,11 +380,11 @@ pub fn watch(
             name: "AVENGED",
         });
     }
-    *clock += DT;
-    if mission.config.rules.strife <= 0 || *clock < FEUD_EVERY {
+    mission.feud_clock += DT;
+    if mission.config.rules.strife <= 0 || mission.feud_clock < FEUD_EVERY {
         return;
     }
-    *clock = 0.0;
+    mission.feud_clock = 0.0;
     let awake: Vec<(Entity, usize, Species)> = enemies
         .iter()
         .filter(|(_, e)| e.roused && !e.dead && !e.species.is_boss())

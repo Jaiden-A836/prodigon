@@ -139,8 +139,8 @@ impl Outline {
             && self.floor[(y * self.wide + x) as usize]
     }
 
-    /// Cuts a shape out of a rectangle. The middle four tiles of every side are
-    /// always kept, so that a passage can meet them.
+    /// Cuts a shape out of a rectangle. The middle four or five tiles of every
+    /// side are always kept, so that a passage can meet them.
     fn cut(rng: &mut Rng, shape: Shape, wide: i32, deep: i32) -> Self {
         let cut = (wide.min(deep) / 4).max(2);
         let bites: [(i32, i32); 4] = std::array::from_fn(|_| {
@@ -155,7 +155,7 @@ impl Outline {
                 // Distance in from the nearest corner.
                 let (i, j) = (x.min(wide - 1 - x), y.min(deep - 1 - y));
                 let corner = usize::from(x * 2 >= wide) + 2 * usize::from(y * 2 >= deep);
-                let middle = (x * 2 - (wide - 1)).abs() <= 3 || (y * 2 - (deep - 1)).abs() <= 3;
+                let middle = (x * 2 - (wide - 1)).abs() <= 4 || (y * 2 - (deep - 1)).abs() <= 4;
                 let keep = match shape {
                     Shape::Octagon => i + j >= cut,
                     Shape::Cross => middle || i >= cut || j >= cut,
@@ -769,6 +769,13 @@ impl Plot<'_> {
             .is_some_and(|c| (c.x..c.x + CLOSET_WIDE).contains(&x) && (c.y..c.y + 3).contains(&y))
     }
 
+    /// Whether a tile is the closet's or lies on the step before its front,
+    /// where nothing may be built up.
+    fn closet_ground(&self, x: i32, y: i32) -> bool {
+        self.closet
+            .is_some_and(|c| (c.x..c.x + CLOSET_WIDE).contains(&x) && (c.y..c.y + 4).contains(&y))
+    }
+
     fn size(&self) -> IVec2 {
         IVec2::new(self.site.outline.wide, self.site.outline.deep)
     }
@@ -819,7 +826,8 @@ impl Plot<'_> {
                 let ring = (x * 2 + 1).abs().max((y * 2 + 1).abs()) / 2;
                 let (px, py) = (c.x + x, c.y + y);
                 // The middle may be raised even though it is kept bare.
-                if let Some(i) = self.cell(px, py).filter(|_| !self.under_gantry(py)) {
+                let built = self.under_gantry(py) || self.closet_ground(px, py);
+                if let Some(i) = self.cell(px, py).filter(|_| !built) {
                     let steps = (half + 1 - ring).clamp(1, 3);
                     let floor = (self.site.level + steps) as f32 * STEP;
                     self.tiles[i] = Tile::floor(floor, self.ceil());
@@ -837,7 +845,8 @@ impl Plot<'_> {
             for x in c.x - half..c.x + half {
                 let ring = (x * 2 + 1 - c.x * 2).abs().max((y * 2 + 1 - c.y * 2).abs()) / 2;
                 let steps = (half - ring).clamp(1, 7);
-                if let Some(i) = self.cell(x, y).filter(|_| !self.under_gantry(y)) {
+                let built = self.under_gantry(y) || self.closet_ground(x, y);
+                if let Some(i) = self.cell(x, y).filter(|_| !built) {
                     let floor = (self.site.level + steps) as f32 * STEP;
                     self.tiles[i] = Tile::floor(floor, self.ceil());
                 }
@@ -864,15 +873,27 @@ impl Plot<'_> {
         let size = self.size();
         let along_x = rng.bool();
         let deep = self.site.level.min(2);
-        for y in 3..size.y - 3 {
-            for x in 3..size.x - 3 {
-                let (across, along) = if along_x { (y, x) } else { (x, y) };
-                let wide = if along_x { size.y } else { size.x };
-                let long = if along_x { size.x } else { size.y };
-                if (across * 2 - (wide - 1)).abs() <= 3 || (along * 2 - (long - 1)).abs() <= 2 {
+        let (wide, long) = if along_x {
+            (size.y, size.x)
+        } else {
+            (size.x, size.y)
+        };
+        let lake = |x: i32, y: i32| {
+            let (across, along) = if along_x { (y, x) } else { (x, y) };
+            (3..size.x - 3).contains(&x)
+                && (3..size.y - 3).contains(&y)
+                && (across * 2 - (wide - 1)).abs() > 3
+                && (along * 2 - (long - 1)).abs() > 2
+        };
+        for y in 0..size.y {
+            for x in 0..size.x {
+                if !lake(x, y) {
                     continue;
                 }
-                self.sink(x, y, -deep, true);
+                // A dry step round the shore, so that one can climb out.
+                let edge = SIDES.iter().any(|s| !lake(x + s.x, y + s.y));
+                let steps = if edge { -deep.min(1) } else { -deep };
+                self.sink(x, y, steps, !edge);
             }
         }
     }
@@ -985,16 +1006,23 @@ impl Plot<'_> {
     fn flood(&mut self, within: impl Fn(i32, i32) -> bool) {
         let size = self.size();
         let surface = self.base() - 0.1;
+        // What is kept bare stays dry, and the bed shelves up to it as to the
+        // shore.
+        let wet: Vec<bool> = (0..size.x * size.y)
+            .map(|i| within(i % size.x, i / size.x) && !self.keep[i as usize])
+            .collect();
+        let within = |x: i32, y: i32| {
+            (0..size.x).contains(&x) && (0..size.y).contains(&y) && wet[(y * size.x + x) as usize]
+        };
         for y in 0..size.y {
             for x in 0..size.x {
                 if !within(x, y) {
                     continue;
                 }
-                let dry =
-                    |r: i32| (-r..=r).any(|dy| (-r..=r).any(|dx| !within(x + dx, y + dy)));
+                let dry = |r: i32| (-r..=r).any(|dy| (-r..=r).any(|dx| !within(x + dx, y + dy)));
                 let deep = (1..6).find(|&r| dry(r)).unwrap_or(6);
                 self.sink(x, y, -deep, false);
-                if let Some(i) = self.cell(x, y).filter(|&i| !self.keep[i]) {
+                if let Some(i) = self.cell(x, y) {
                     self.tiles[i].water = Some(surface);
                 }
             }
@@ -1088,8 +1116,8 @@ impl Plot<'_> {
         // From one doorway only, so that the others have to connect to it.
         let mut queue: VecDeque<usize> = doors
             .iter()
-            .take(1)
             .filter_map(|&d| self.cell(d.x, d.y))
+            .take(1)
             .collect();
         for &i in &queue {
             seen[i] = true;
@@ -1682,10 +1710,7 @@ pub fn all_floor_reachable(arena: &Arena) -> bool {
         for (nx, ny) in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
             // The outer ring is rock, so neighbours stay in bounds.
             let next = arena.map[ny][nx];
-            let side = (
-                (nx as i32 - x as i32) as i8,
-                (ny as i32 - y as i32) as i8,
-            );
+            let side = ((nx as i32 - x as i32) as i8, (ny as i32 - y as i32) as i8);
             if !seen[ny * cols + nx] && arena.map[y][x].leads(&next, side) {
                 seen[ny * cols + nx] = true;
                 stack.push((nx, ny));
@@ -1711,7 +1736,13 @@ mod tests {
             assert!(all_floor_reachable(&arena), "seed {seed} reach");
             for room in &arena.rooms {
                 assert!(room.spawns.len() >= 2, "seed {seed} {} spawns", room.name);
-                for &at in room.spawns.iter().chain(&room.posts).chain(&room.perches).chain(&room.props) {
+                for &at in room
+                    .spawns
+                    .iter()
+                    .chain(&room.posts)
+                    .chain(&room.perches)
+                    .chain(&room.props)
+                {
                     assert!(!collides(&arena, at, 0.3, 1.0), "seed {seed} {}", room.name);
                 }
             }
@@ -1770,7 +1801,7 @@ mod tests {
     #[test]
     fn every_room_can_be_walked_to() {
         for seed in 0..80 {
-            let region = Region::ALL[seed as usize % 4];
+            let region = Region::ALL[seed as usize % Region::ALL.len()];
             let arena = generate(seed, Size::default(), region, &[]);
             let nav = NavField::new(&arena);
             for room in &arena.rooms {
@@ -1824,6 +1855,55 @@ mod openness {
 #[cfg(test)]
 mod features {
     use super::*;
+
+    /// A hall of the given size, unfurnished.
+    fn hall(wide: i32) -> Site {
+        Site {
+            at: IVec2::ZERO,
+            outline: Outline {
+                wide,
+                deep: wide,
+                floor: vec![true; (wide * wide) as usize],
+            },
+            level: LOW_LEVEL,
+            height: 16.0,
+            kind: RoomKind::Large,
+            main: true,
+            used: [false; 4],
+            parent: 0,
+        }
+    }
+
+    fn bare_plot(site: &Site) -> Plot<'_> {
+        let (wide, deep) = (site.outline.wide, site.outline.deep);
+        let floor = site.level as f32 * STEP;
+        let middle = |x: i32, n: i32| (x * 2 - (n - 1)).abs() <= 1;
+        Plot {
+            site,
+            tiles: vec![Tile::floor(floor, floor + site.height); (wide * deep) as usize],
+            keep: (0..wide * deep)
+                .map(|i| middle(i % wide, wide) && middle(i / wide, deep))
+                .collect(),
+            gantry: None,
+            closet: None,
+        }
+    }
+
+    /// Lakes and pools can always be got out of, so they are never thrown away.
+    #[test]
+    fn lakes_and_pools_can_be_left() {
+        let door = [IVec2::ZERO];
+        for wide in 18..=26 {
+            let site = hall(wide);
+            let mut plot = bare_plot(&site);
+            plot.pool();
+            assert!(plot.walkable(&door), "pool {wide}");
+            let mut plot = bare_plot(&site);
+            plot.causeway(&mut Rng::with_seed(1));
+            assert!(plot.tiles.iter().any(|t| t.slag), "causeway {wide}");
+            assert!(plot.walkable(&door), "causeway {wide}");
+        }
+    }
 
     /// Levels have staircases to climb, water to cross and high ground held.
     #[test]

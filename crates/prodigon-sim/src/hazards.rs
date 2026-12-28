@@ -15,6 +15,7 @@ use crate::{
     director::{Director, Mutator},
     enemy::{self, Attack, Body, Enemy, Hit, Spoils},
     events::SimEvent,
+    gear::Relic,
     input::PlayerInput,
     physics::body_aabb,
     player::Player,
@@ -66,6 +67,8 @@ pub struct Hazard {
     pub life: f32,
     pub dps: f32,
     pub kind: HazardKind,
+    /// What the death screen says when it kills.
+    pub cause: &'static str,
 }
 
 /// A ground shockwave. It can be jumped.
@@ -220,10 +223,7 @@ pub fn blasts(
     mut events: MessageWriter<SimEvent>,
     director: Res<Director>,
 ) {
-    let wide = match director.mutator {
-        Some(Mutator::Overpressure) => 1.5,
-        _ => 1.0,
-    };
+    let wide = director.blast_scale();
     for Blast {
         at,
         radius,
@@ -311,18 +311,13 @@ pub fn areas(
         }
         let zone = body_aabb(hazard.pos, hazard.radius * 0.8, 1.0);
         if zone.intersects(&target) && worst.is_none_or(|(dps, ..)| hazard.dps > dps) {
-            let cause = match hazard.kind {
-                HazardKind::Sulfur => Attack::Barrage.cause(),
-                HazardKind::Vent => "ATMOSPHERIC VENTING",
-                HazardKind::Steam => "LIVE STEAM",
-                HazardKind::Rain => "THE ROOM ITSELF",
-            };
-            worst = Some((hazard.dps, cause, hazard.pos));
+            worst = Some((hazard.dps, hazard.cause, hazard.pos));
         }
     }
     if let Some((dps, cause, from)) = worst {
         // Announced once as a burn starts rather than every tick.
-        if player.vitals.undamaged > 0.3 {
+        // Nothing is announced that does no harm.
+        if player.vitals.undamaged > 0.3 && player.alive() && !player.holds(Relic::Aegis) {
             events.write(SimEvent::Hurt { from });
         }
         player.hurt(dps * DT, cause, &mut events);
@@ -338,7 +333,13 @@ pub fn areas(
         // The ring runs along its own floor, not under a ledge or balcony.
         let rise = player.pos.y - wave.center.y;
         let low = rise > -1.4 && (rise < 0.35 || (player.grounded && rise < 1.4));
-        if !wave.hit && reached && low {
+        // Walls stop it; it is looked for just over the higher of the floors.
+        let y = wave.center.y.max(player.pos.y) + 0.5;
+        if !wave.hit
+            && reached
+            && low
+            && arena.line_of_sight(wave.center.with_y(y), player.pos.with_y(y))
+        {
             wave.hit = true;
             events.write(SimEvent::Hurt { from: wave.center });
             player.hurt(wave.damage, Attack::Shockwave.cause(), &mut events);

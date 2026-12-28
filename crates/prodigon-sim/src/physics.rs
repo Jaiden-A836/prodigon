@@ -60,7 +60,15 @@ pub fn move_body(
         }
     }
 
+    let head = pos.y + height;
     pos.y += velocity.y * dt;
+    // The roof stops a rise from below. A body already over a lower one, on a
+    // ledge or a wall top, is left where it is.
+    let ceil = arena.tile(*pos).ceil;
+    if velocity.y > 0.0 && head <= ceil && pos.y + height > ceil {
+        pos.y = ceil - height;
+        velocity.y = 0.0;
+    }
     for block in around(arena, *pos, radius) {
         if !overlaps(*pos, radius, height, block.min, block.max) {
             continue;
@@ -137,6 +145,19 @@ fn overlaps(pos: Vec3, radius: f32, height: f32, min: Vec3, max: Vec3) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Nothing is thrown up through the roof.
+    #[test]
+    fn a_rising_body_stops_at_the_ceiling() {
+        let arena = Arena::new("TEST", 0, &["#####", "#...#", "#####"]);
+        let mut pos = Vec3::ZERO;
+        let ceil = arena.tile(pos).ceil;
+        let mut velocity = Vec3::Y * 40.0;
+        for _ in 0..60 {
+            move_body(&arena, &mut pos, &mut velocity, 0.35, 1.8, 1.0 / 60.0);
+            assert!(pos.y + 1.8 <= ceil + SKIN, "rose to {pos}");
+        }
+    }
 
     /// A body shoved into a wall slides along it and stays inside the arena.
     #[test]

@@ -101,6 +101,20 @@ impl Attack {
         }
     }
 
+    /// Whether it sends out shots that can be struck back.
+    pub fn fires_bolts(self) -> bool {
+        matches!(
+            self,
+            Self::Spit
+                | Self::Bolt
+                | Self::Glob
+                | Self::Snipe
+                | Self::Volley
+                | Self::Spiral
+                | Self::Sweep
+        )
+    }
+
     /// What the death screen says when this attack kills.
     pub fn cause(self) -> &'static str {
         match self {

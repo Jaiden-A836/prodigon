@@ -134,6 +134,20 @@ impl Build {
     }
 }
 
+/// The part a blast tears at, from the way it throws the body: the legs when it
+/// goes off underneath, otherwise the arm on the side it came from.
+pub fn blasted(species: Species, body: &Body, dir: Vec3) -> Option<Part> {
+    let left = (Quat::from_rotation_y(-body.yaw) * -dir).x < 0.0;
+    let arm = if left { Part::ArmL } else { Part::ArmR };
+    let leg = if left { Part::LegL } else { Part::LegR };
+    let below = dir.y > 0.45;
+    match Build::of(species) {
+        Build::Beast | Build::Upright => Some(if below { leg } else { arm }),
+        Build::Squat => Some(leg),
+        Build::Whole => None,
+    }
+}
+
 /// The part a blow at a spot lands on, for those that come apart.
 pub fn struck(species: Species, body: &Body, at: Vec3) -> Option<Part> {
     let local = Quat::from_rotation_y(-body.yaw) * (at - body.pos);
@@ -154,5 +168,20 @@ pub fn struck(species: Species, body: &Body, at: Vec3) -> Option<Part> {
         Build::Upright => (local.x.abs() > body.radius * 0.55).then_some(arm),
         Build::Squat => (up < 0.35).then_some(leg),
         Build::Whole => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A blast takes the side it came from, and legs when it is underfoot.
+    #[test]
+    fn blasts_tear_the_near_side() {
+        let body = Body::new(Species::Warden, Vec3::ZERO);
+        let tear = |dir| blasted(Species::Warden, &body, dir);
+        assert_eq!(tear(Vec3::X), Some(Part::ArmL));
+        assert_eq!(tear(Vec3::NEG_X), Some(Part::ArmR));
+        assert_eq!(tear(Vec3::new(0.6, 0.8, 0.0)), Some(Part::LegL));
     }
 }

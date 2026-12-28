@@ -237,3 +237,45 @@ fn every_unique_is_legal_and_twenty_are_mythical() {
     }
     assert_eq!(mythical, 20);
 }
+
+/// Kills fill the Crucible; its own do not.
+#[test]
+fn kills_charge_the_crucible() {
+    for (frame, filled) in [(Frame::Stub, 1), (Frame::Crucible, 0)] {
+        let (mut app, dummy) = range(Gun::plain(frame), 6.0);
+        app.world_mut().resource_mut::<Player>().arsenal.crucible = 0;
+        if frame == Frame::Crucible {
+            app.world_mut().resource_mut::<Player>().arsenal.crucible = CRUCIBLE_CHARGE;
+        }
+        app.world_mut().get_mut::<Enemy>(dummy).unwrap().health = 1.0;
+        for _ in 0..120 {
+            app.world_mut().resource_mut::<PlayerInput>().held.fire = true;
+            app.world_mut().run_schedule(SimTick);
+        }
+        assert!(app.world().get::<Enemy>(dummy).is_none(), "{frame:?}");
+        assert_eq!(app.world().resource::<Player>().arsenal.crucible, filled);
+    }
+}
+
+/// Patience pays for misses only.
+#[test]
+fn patience_gives_nothing_without_a_miss() {
+    let plain = Gun::plain(Frame::Stub);
+    let patient = Gun {
+        twist: Some(Twist::Patience),
+        ..plain
+    };
+    assert_eq!(dealt(patient, 8.0, 2, false), dealt(plain, 8.0, 2, false));
+}
+
+/// A flame that is renewed faster than it bites still bites.
+#[test]
+fn a_renewed_burn_keeps_ticking() {
+    let (mut app, dummy) = range(Gun::plain(Frame::Stub), 8.0);
+    app.world_mut().get_mut::<Enemy>(dummy).unwrap().burn_damage = 5.0;
+    for _ in 0..61 {
+        app.world_mut().get_mut::<Enemy>(dummy).unwrap().burn = 3.0;
+        app.world_mut().run_schedule(SimTick);
+    }
+    assert!(app.world().get::<Enemy>(dummy).unwrap().health < 1.0e6);
+}

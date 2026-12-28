@@ -8,7 +8,7 @@ use std::{
 use bevy::prelude::*;
 
 use crate::{
-    arena::{Arena, Door},
+    arena::{Arena, Block, BlockKind, Door},
     tuning::player::STEP_HEIGHT,
 };
 
@@ -29,6 +29,13 @@ const AROUND: [(i32, i32); 8] = [
     (1, 1),
 ];
 
+/// Whether a spot is on top of a walkway.
+fn on_deck(deck: &Block, at: Vec3) -> bool {
+    at.xz().cmpge(deck.min.xz()).all()
+        && at.xz().cmple(deck.max.xz()).all()
+        && at.y > deck.max.y - 0.3
+}
+
 /// Shared directions that lead enemies around blocks to the player, on a grid
 /// of one metre cells.
 #[derive(Resource, Default)]
@@ -42,10 +49,17 @@ pub struct NavField {
     /// Cells that can be walked to from where the level starts.
     main: Vec<bool>,
     goal: Option<usize>,
+    /// Walkways, which the grid sees only the floor beneath.
+    decks: Vec<Block>,
+    /// The walkway the target stands on.
+    aloft: Option<Block>,
     /// The next cell toward the goal, per cell.
     next: Vec<Option<usize>>,
     /// Path cost past which no route is kept.
     reach: u32,
+    /// Working space of the search, kept between updates.
+    cost: Vec<u32>,
+    queue: BinaryHeap<Reverse<(u32, usize)>>,
 }
 
 impl NavField {
@@ -63,6 +77,15 @@ impl NavField {
             main: vec![false; count],
             goal: None,
             next: vec![None; count],
+            decks: arena
+                .blocks
+                .iter()
+                .filter(|b| b.kind == BlockKind::Deck)
+                .copied()
+                .collect(),
+            aloft: None,
+            cost: Vec::new(),
+            queue: BinaryHeap::new(),
         };
         for cell in 0..count {
             field.height[cell] = arena.height_at(field.center(cell).xz());
@@ -176,8 +199,28 @@ impl NavField {
             return;
         }
         let mut goal = self.cell_of(target);
-        // A goal on top of something is reached by way of the nearest floor.
-        if !(self.open[goal] && self.main[goal]) {
+        self.aloft = self.decks.iter().find(|d| on_deck(d, target)).copied();
+        // One on a walkway is reached by way of the stair that meets it.
+        let landing = self.aloft.and_then(|deck| {
+            (0..self.open.len())
+                .filter(|&c| {
+                    let at = self.center(c).xz();
+                    let off = at.distance(at.clamp(deck.min.xz(), deck.max.xz()));
+                    self.open[c]
+                        && self.main[c]
+                        && off > 0.0
+                        && off <= 1.6
+                        && (self.height[c] - deck.max.y).abs() <= STEP_HEIGHT
+                })
+                .min_by(|&a, &b| {
+                    let far = |c| self.center(c).xz().distance_squared(target.xz());
+                    far(a).total_cmp(&far(b))
+                })
+        });
+        if let Some(landing) = landing {
+            goal = landing;
+        } else if !(self.open[goal] && self.main[goal]) {
+            // A goal on top of something is reached by way of the nearest floor.
             let (gx, gy) = self.split(goal);
             goal = (0..self.open.len())
                 .filter(|&c| self.open[c] && self.main[c])
@@ -192,9 +235,12 @@ impl NavField {
         }
         self.goal = Some(goal);
         self.next.fill(None);
-        let mut cost = vec![u32::MAX; self.open.len()];
+        let mut cost = std::mem::take(&mut self.cost);
+        let mut queue = std::mem::take(&mut self.queue);
+        cost.clear();
+        cost.resize(self.open.len(), u32::MAX);
         cost[goal] = 0;
-        let mut queue = BinaryHeap::from([Reverse((0, goal))]);
+        queue.push(Reverse((0, goal)));
         while let Some(Reverse((so_far, cell))) = queue.pop() {
             if so_far > cost[cell] {
                 continue;
@@ -215,11 +261,45 @@ impl NavField {
                 }
             }
         }
+        self.cost = cost;
+        self.queue = queue;
+    }
+
+    /// Like [`NavField::direction`], eased away from the blocks beside it for a
+    /// body wider than the field allows for.
+    pub fn direction_for(&self, pos: Vec3, radius: f32) -> Option<Vec3> {
+        let dir = self.direction(pos)?;
+        if radius <= CLEARANCE {
+            return Some(dir);
+        }
+        let cell = self.cell_of(pos);
+        // A cell reaches half a metre from its middle.
+        let reach = radius + 0.5;
+        let mut away = Vec3::ZERO;
+        for (dx, dy) in AROUND {
+            // A wall's top counts as open floor, so ask about the step. Past
+            // the grid's edge is the outer wall.
+            let near = self.offset(cell, dx, dy);
+            if near.is_some_and(|near| self.steps(cell, near)) {
+                continue;
+            }
+            let block = self.center(cell) + Vec3::new(dx as f32, 0.0, dy as f32);
+            let gap = (pos - block) * Vec3::new(1.0, 0.0, 1.0);
+            let short = (reach - gap.length()).max(0.0) / reach;
+            away += gap.normalize_or_zero() * short;
+        }
+        // Only ever aside or onward, never back along the route.
+        away -= dir * away.dot(dir).min(0.0);
+        (dir + away * 2.0).try_normalize()
     }
 
     /// Horizontal direction from `pos` along the field, if the field covers it.
     pub fn direction(&self, pos: Vec3) -> Option<Vec3> {
         if self.next.is_empty() {
+            return None;
+        }
+        // On the walkway with the target there is nothing to route round.
+        if self.aloft.is_some_and(|deck| on_deck(&deck, pos)) {
             return None;
         }
         let next = self.next[self.cell_of(pos)]?;
@@ -245,6 +325,53 @@ mod tests {
             pos += dir * 0.5;
         }
         pos
+    }
+
+    /// Someone on a walkway is followed up the stair that meets it.
+    #[test]
+    fn routes_climb_to_a_walkway() {
+        let map = [
+            "################",
+            "#..............#",
+            "#.1234567......#",
+            "#..............#",
+            "################",
+        ];
+        let mut arena = Arena::new("TEST", 0, &map);
+        arena.add_blocks([Block {
+            min: Vec3::new(2.0, 2.5, -1.0),
+            max: Vec3::new(12.0, 2.8, 1.0),
+            kind: BlockKind::Deck,
+        }]);
+        arena.player_start = Vec3::new(-13.0, 0.0, 0.0);
+        let mut field = NavField::new(&arena);
+        field.update(Vec3::new(10.0, 2.8, 0.0));
+        let end = follow(&field, Vec3::new(8.0, 0.0, 2.0));
+        assert!(end.x < 2.0 && end.x > -2.0, "ended at {end}");
+    }
+
+    /// A wide body is held further off a wall than the route runs.
+    #[test]
+    fn wide_bodies_keep_off_walls() {
+        let map = ["######", "#....#", "#....#", "#....#", "######"];
+        let arena = Arena::new("TEST", 0, &map);
+        let mut field = NavField::new(&arena);
+        // The first open row, from its western end to its eastern one.
+        let start = (0..field.open.len())
+            .find(|&c| field.main[c])
+            .expect("floor");
+        let row = field.split(start).1;
+        let end = (start..field.open.len())
+            .rfind(|&c| field.main[c] && field.split(c).1 == row)
+            .expect("floor");
+        field.update(field.center(end));
+        let narrow = field
+            .direction_for(field.center(start), 0.4)
+            .expect("a route");
+        let wide = field
+            .direction_for(field.center(start), 1.2)
+            .expect("a route");
+        assert!(wide.z > narrow.z, "{wide} against {narrow}");
     }
 
     /// Stairs are climbed and a ledge too high to step onto is not.

@@ -177,7 +177,8 @@ pub fn start_run(world: &mut World, seed: u64) {
 pub fn start_mission(world: &mut World, config: mission::Config) {
     let rng = SimRng(seed::stream(config.seed, "combat"));
     let (mission, arena) = Mission::new(config);
-    let director = Director::mission(mission.config.mutator, mission.encounters.len() + 1);
+    let mut director = Director::mission(mission.config.mutator, mission.encounters.len() + 1);
+    director.rules = mission.config.rules;
     let props = mission.props.clone();
     let mut mission = mission;
     let residents = mission.residents(&arena);
@@ -241,7 +242,10 @@ pub fn start_siege(world: &mut World, config: &mission::Config, guards: u32) {
     for dummy in dummies {
         world.despawn(dummy);
     }
-    world.resource_mut::<Player>().rules = config.rules;
+    let mut player = world.resource_mut::<Player>();
+    player.rules = config.rules;
+    player.modules = config.modules;
+    world.resource_mut::<Player>().modules = config.modules;
     world.insert_resource(turmoil::Siege::new(config, guards));
 }
 
@@ -254,6 +258,7 @@ pub fn start_base(world: &mut World, completed: u32, base: Base) {
     let mut director = Director::mission(None, 2);
     director.release(1, []);
     world.remove_resource::<Mission>();
+    world.remove_resource::<turmoil::Siege>();
     begin(world, arena, director, rng);
     let arrival = base.arrival;
     let survivors = base.war.survivors;

@@ -261,3 +261,28 @@ fn the_heart_ends_the_story_and_the_war_runs_on() {
     assert!(profile.globals.contains(&Ending::Seal.rule()));
     assert!(!profile.heart_open());
 }
+
+#[test]
+fn unknown_values_do_not_lose_the_slot() {
+    let text = r#"{"completed":2,"nemesis":{"gone":1},"worn":["Gone"],"ending":"Gone",
+        "blade":"Gone","nade":"Gone","history":[["Gone","Gone"]]}"#;
+    let profile: Profile = serde_json::from_str(text).unwrap();
+    assert_eq!(profile.completed, 2);
+    assert_eq!(profile.worn, [None; MODULE_SLOTS]);
+    assert_eq!(profile.blade, Melee::Fists);
+    assert!(profile.nemesis.is_none() && profile.ending.is_none());
+    assert!(profile.nade.is_none() && profile.history.is_empty());
+}
+
+#[test]
+fn lifting_a_siege_leaves_the_ruler_standing() {
+    let mut profile = Profile::new(3);
+    let mut offer = profile.offers().remove(0);
+    offer.config.ruler = profile.heart_offer().config.ruler;
+    offer.config.event = Some(EventKind::Siege);
+    profile.launch();
+    let carried = profile.arsenal().guns;
+    profile.extracted(&offer, carried, &[]);
+    assert_eq!(profile.cleared, 0);
+    assert!(profile.recent_rulers.is_empty());
+}

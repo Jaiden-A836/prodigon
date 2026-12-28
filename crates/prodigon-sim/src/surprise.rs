@@ -5,7 +5,7 @@ use bevy::prelude::*;
 
 use crate::{
     Stats,
-    enemy::Enemy,
+    enemy::{Enemy, Nap},
     events::SimEvent,
     input::PlayerInput,
     mission::{FightState, Mission, REACH},
@@ -81,7 +81,10 @@ pub fn run(
             found
         }
         SurpriseKind::Trader => {
-            let deal = near(REACH) && input.pressed(|b| b.interact) && stats.iron >= TRADE;
+            let deal = near(REACH)
+                && input.pressed(|b| b.interact)
+                && stats.iron >= TRADE
+                && wants_patching(&player);
             if deal {
                 stats.iron -= TRADE;
                 player.vitals.health = 100.0;
@@ -101,7 +104,9 @@ pub fn run(
             if seen {
                 let pack: Vec<Entity> = enemies
                     .iter()
-                    .filter(|(_, e)| !e.dead && e.gate == surprise.encounter)
+                    .filter(|(_, e)| {
+                        !e.dead && e.gate == surprise.encounter && e.nap != Some(Nap::Closeted)
+                    })
                     .map(|(entity, _)| entity)
                     .collect();
                 // Each half goes for the other.
@@ -122,4 +127,9 @@ pub fn run(
             kind: surprise.kind,
         });
     }
+}
+
+/// Whether there is anything for the trader to mend.
+pub(crate) fn wants_patching(player: &Player) -> bool {
+    player.vitals.health < 100.0 || player.vitals.plating < player.vitals.capacity
 }

@@ -89,6 +89,11 @@ impl PropKind {
         }
     }
 
+    /// Set into the floor: shots and blades pass over it.
+    pub fn is_flat(self) -> bool {
+        matches!(self, Self::Crusher | Self::JumpPlate | Self::Spikes)
+    }
+
     /// The kinds a region scatters about, repeated to weigh them.
     pub fn of(region: Region) -> &'static [Self] {
         use PropKind::*;
@@ -125,6 +130,8 @@ impl PropKind {
 pub struct Prop {
     pub kind: PropKind,
     pub pos: Vec3,
+    /// Where it was first stood.
+    pub home: Vec3,
     pub previous_pos: Vec3,
     pub velocity: Vec3,
     pub health: f32,
@@ -161,6 +168,7 @@ impl Prop {
         Self {
             kind,
             pos,
+            home: pos,
             previous_pos: pos,
             velocity: Vec3::ZERO,
             health: kind.spec().health,
@@ -261,6 +269,7 @@ fn spend(
                 life: 4.5,
                 dps: 8.0,
                 kind: HazardKind::Steam,
+                cause: "LIVE STEAM",
             });
         }
         PropKind::Coolant => {
@@ -304,8 +313,14 @@ pub fn run(
                 }
             } else {
                 prop.pos = next;
-                // It drops off a ledge rather than rolling on into the air.
-                prop.pos.y = arena.floor_at(prop.pos);
+                // It drops off a ledge rather than rolling on into the air,
+                // once the whole of it is clear of the edge.
+                let floor = arena.floor_at(next);
+                if floor >= next.y
+                    || !collides(&arena, next.with_y(floor), spec.radius, spec.height)
+                {
+                    prop.pos.y = floor;
+                }
             }
             prop.velocity *= 1.0 - 0.9 * DT;
             if prop.velocity.length() < 0.4 {
@@ -459,7 +474,10 @@ pub fn run(
                                 traits: Traits::default(),
                             }],
                         );
-                        events.write(SimEvent::Raised { pos: prop.pos });
+                        events.write(SimEvent::Raised {
+                            pos: prop.pos,
+                            corpse: false,
+                        });
                     }
                 }
             }

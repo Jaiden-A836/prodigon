@@ -1,15 +1,16 @@
 //! First-person movement and survivability.
 
 use crate::gear::{Curse, MODULE_SLOTS, Module, Relic};
+use crate::weapons::Gun;
 use bevy::prelude::*;
 
 use crate::world::Rules;
 use crate::{
-    tuning::water,
     arena::Arena,
     events::SimEvent,
     input::PlayerInput,
     physics::{collides, move_body},
+    tuning::water,
     tuning::{DT, player::*},
     vitals::{Regen, Vitals},
     weapons::Arsenal,
@@ -96,6 +97,13 @@ impl Player {
         self.arsenal.guns[self.arsenal.current].and_then(|g| g.curse)
     }
 
+    /// What the war, the gun's curse and a held relic do to damage from a
+    /// gun the player fires.
+    pub fn potency(&self, gun: &Gun) -> f32 {
+        let wrath = if self.holds(Relic::Wrath) { 3.0 } else { 1.0 };
+        Rules::factor(self.rules.might) * gun.curse.map_or(1.0, Curse::might) * wrath
+    }
+
     /// Where the player sees and shoots from.
     pub fn eye(&self) -> Vec3 {
         self.pos + Vec3::Y * (self.height - EYE_DROP)
@@ -144,6 +152,11 @@ impl Player {
                 self.pos = spot;
                 self.previous_pos = spot;
                 self.velocity = Vec3::ZERO;
+                // Nothing under way drags the player back off the spot.
+                self.hook = None;
+                self.slide = 0.0;
+                self.burst = 0.0;
+                self.leapt = false;
                 self.vitals.health = 100.0;
                 events.write(SimEvent::Recalled);
                 return;

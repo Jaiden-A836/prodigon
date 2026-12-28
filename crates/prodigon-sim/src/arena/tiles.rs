@@ -73,7 +73,10 @@ impl Tile {
     pub fn leads(&self, next: &Self, side: (i8, i8)) -> bool {
         let (a, b) = self.edge(side);
         let (c, d) = next.edge((-side.0, -side.1));
-        next.open() && [a, b].iter().any(|h| (h - c).abs().min((h - d).abs()) < STEP * 1.1)
+        next.open()
+            && [a, b]
+                .iter()
+                .any(|h| (h - c).abs().min((h - d).abs()) < STEP * 1.1)
     }
 
     /// An obstacle standing `height` over the floor.
@@ -85,9 +88,14 @@ impl Tile {
         }
     }
 
-    /// Whether it can be walked on.
+    /// Whether it can be walked on: not an obstacle, nor a mound thrown up
+    /// too high over the floor to step onto.
     pub fn open(&self) -> bool {
-        matches!(self.solid, None | Some(BlockKind::Platform))
+        match self.solid {
+            None => true,
+            Some(BlockKind::Platform) => self.top - self.floor < STEP * 1.1,
+            Some(_) => false,
+        }
     }
 
     /// Whether it blocks all the way up.
@@ -183,7 +191,10 @@ fn treads(map: &[Vec<Tile>]) -> impl Iterator<Item = Block> + '_ {
 /// Ground corners of the raised half of a stair tile.
 pub fn tread(corner: Vec2, up: (i8, i8)) -> (Vec2, Vec2) {
     let lean = Vec2::new(f32::from(up.0), f32::from(up.1)) * TILE / 2.0;
-    (corner + lean.max(Vec2::ZERO), corner + TILE + lean.min(Vec2::ZERO))
+    (
+        corner + lean.max(Vec2::ZERO),
+        corner + TILE + lean.min(Vec2::ZERO),
+    )
 }
 
 /// The solid blocks of a map, standing on the ground.

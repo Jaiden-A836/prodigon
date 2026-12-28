@@ -16,11 +16,12 @@ use crate::{
     arena::Arena,
     enemy::{AiState, Body, Enemy, Hit, Role},
     events::SimEvent,
+    gear::Relic,
     hazards::{Bolt, Grenade},
     input::PlayerInput,
     physics::body_aabb,
     player::Player,
-    tuning::{DT, barrel, grenade, melee},
+    tuning::{DT, grenade, melee},
 };
 
 /// Seconds between the rounds of a burst.
@@ -86,6 +87,7 @@ pub fn arsenal(
             arsenal.pressure = 0.0;
             arsenal.tethered = None;
             arsenal.caught = 0;
+            arsenal.patience = 0;
             rack.events.write(SimEvent::WeaponSwitched);
         }
     }
@@ -192,7 +194,10 @@ pub fn arsenal(
         player.arsenal.cooldowns[slot] = cooldown;
         player.arsenal.shots += 1;
         let count = player.arsenal.shots;
-        player.arsenal.patience = (player.arsenal.patience + 1).min(5);
+        if gun.twist == Some(Twist::Patience) {
+            // Five misses, and the pull that hits.
+            player.arsenal.patience = (player.arsenal.patience + 1).min(6);
+        }
         if gun.action == Some(Action::Alternating) {
             power *= if count.is_multiple_of(2) { 1.5 } else { 0.5 };
         }
@@ -226,13 +231,9 @@ pub fn arsenal(
         }
     }
 
-    let secondary_ready = free
-        && !player.arsenal.laden
-        && player.arsenal.secondary[slot] <= 0.0
-        && spec.delivery != Delivery::Chain
-        || gun.frame == Frame::ArcCoil && free && player.arsenal.secondary[slot] <= 0.0;
+    let secondary_ready = free && !player.arsenal.laden && player.arsenal.secondary[slot] <= 0.0;
     let again = spec.secondary_cooldown * haste;
-    if gun.frame == Frame::Lodestone {
+    if gun.frame == Frame::Lodestone && !player.arsenal.laden {
         catch(&mut rack, player, gun, aim, input.held.secondary && free);
     } else if secondary_ready
         && (input.pressed(|b| b.secondary) || gun.frame == Frame::Twinspit && input.held.secondary)
@@ -405,7 +406,11 @@ fn line(rack: &mut Rack, arena: &Arena, gun: Gun, eye: Vec3, dir: Dir3, power: f
                     .map(|d| (d, Struck::Enemy(entity)))
             })
             .chain(rack.drums.iter().filter_map(|(entity, drum)| {
-                let aabb = body_aabb(drum.pos, barrel::RADIUS, barrel::HEIGHT);
+                if drum.kind.is_flat() {
+                    return None;
+                }
+                let spec = drum.kind.spec();
+                let aabb = body_aabb(drum.pos, spec.radius, spec.height);
                 ray.aabb_intersection_at(&aabb)
                     .map(|d| (d, Struck::Barrel(entity)))
             }))
@@ -421,17 +426,18 @@ fn line(rack: &mut Rack, arena: &Arena, gun: Gun, eye: Vec3, dir: Dir3, power: f
         };
         for (d, struck) in hits {
             match struck {
-                Struck::Enemy(entity) => rack.blows.add(
-                    entity,
-                    Hit {
-                        amount: gun.damage() * power,
-                        at: from + *dir * d,
-                        dir: *dir,
-                        force: spec.force,
-                        explosive: false,
-                    },
-                    gun,
-                ),
+                Struck::Enemy(entity) => {
+                    if let Ok((_, enemy, body)) = rack.enemies.get(entity) {
+                        let hit = Hit {
+                            amount: gun.damage() * power,
+                            at: from + *dir * d,
+                            dir: *dir,
+                            force: spec.force,
+                            explosive: false,
+                        };
+                        rack.blows.add_aimed(entity, hit, gun, enemy, body);
+                    }
+                }
                 Struck::Barrel(entity) => {
                     if let Ok((_, mut drum)) = rack.drums.get_mut(entity) {
                         drum.strike(gun.damage() * power);
@@ -559,7 +565,7 @@ fn sweep(rack: &mut Rack, arena: &Arena, player: &mut Player, gun: Gun, aim: Aim
         }
     }
     for (_, mut drum) in &mut rack.drums {
-        if inside(drum.center(), barrel::RADIUS) {
+        if !drum.kind.is_flat() && inside(drum.center(), drum.kind.spec().radius) {
             drum.strike(gun.damage() * power);
         }
     }
@@ -628,7 +634,7 @@ fn secondary(rack: &mut Rack, arena: &Arena, player: &mut Player, gun: Gun, aim:
                 }
                 any = true;
                 let hit = Hit {
-                    amount: gun.damage() * foe.spikes.min(8) as f32,
+                    amount: gun.damage() * foe.spikes.min(8) as f32 * player.potency(&gun),
                     at: body.center(),
                     dir: (aim.eye - body.center()).normalize_or_zero(),
                     force: 6.0,
@@ -654,11 +660,12 @@ fn secondary(rack: &mut Rack, arena: &Arena, player: &mut Player, gun: Gun, aim:
                         shot.stuck = shot.stuck.or(Some(None));
                     }
                     _ => {
-                        shot.returning = true;
-                        shot.struck.clear();
-                        if shot.kind == ShotKind::Skull {
+                        // Only the first recall buys a skull more time.
+                        if shot.kind == ShotKind::Skull && !shot.returning {
                             shot.life = 6.0;
                         }
+                        shot.returning = true;
+                        shot.struck.clear();
                     }
                 }
             }
@@ -671,7 +678,7 @@ fn secondary(rack: &mut Rack, arena: &Arena, player: &mut Player, gun: Gun, aim:
                 pos,
                 radius: 8.0,
                 life: 8.0,
-                damage: gun.damage(),
+                damage: gun.damage() * player.potency(&gun),
                 kind: PatchKind::Rod,
                 gun,
                 tick: 0.2,
@@ -684,7 +691,7 @@ fn secondary(rack: &mut Rack, arena: &Arena, player: &mut Player, gun: Gun, aim:
                 pos,
                 radius: 2.6,
                 life: 12.0,
-                damage: 40.0 * gun.damage_scale(),
+                damage: 40.0 * gun.damage_scale() * player.potency(&gun),
                 kind: PatchKind::Fuel,
                 gun,
                 tick: 0.0,
@@ -703,7 +710,7 @@ fn secondary(rack: &mut Rack, arena: &Arena, player: &mut Player, gun: Gun, aim:
             let to = player.pos - body.pos;
             if foe.species.spec().mass <= 1.2 {
                 let hit = Hit {
-                    amount: 10.0,
+                    amount: 10.0 * player.potency(&gun),
                     at: body.center(),
                     dir: to.normalize_or_zero(),
                     force: (to.length() * 3.0).min(30.0),
@@ -724,12 +731,12 @@ fn secondary(rack: &mut Rack, arena: &Arena, player: &mut Player, gun: Gun, aim:
         Frame::Toll => {
             for (entity, mut foe, body) in &mut rack.enemies {
                 let away = body.center() - player.center();
-                if foe.dead || away.length() > 7.0 {
+                if foe.dead || away.length() > 7.0 || !arena.line_of_sight(aim.eye, body.center()) {
                     continue;
                 }
                 foe.stagger();
                 let hit = Hit {
-                    amount: 8.0,
+                    amount: 8.0 * player.potency(&gun),
                     at: body.center(),
                     dir: away.normalize_or_zero(),
                     force: 26.0,
@@ -754,7 +761,7 @@ fn secondary(rack: &mut Rack, arena: &Arena, player: &mut Player, gun: Gun, aim:
                 foe.burn = 3.0;
                 foe.burn_damage = 6.0;
                 let hit = Hit {
-                    amount: 45.0 * gun.damage_scale(),
+                    amount: 45.0 * gun.damage_scale() * player.potency(&gun),
                     at: body.center(),
                     dir: Vec3::Y,
                     force: 4.0,
@@ -782,7 +789,7 @@ fn secondary(rack: &mut Rack, arena: &Arena, player: &mut Player, gun: Gun, aim:
                 let holes = foe.holes.min(10) as f32;
                 foe.holes = 0;
                 let hit = Hit {
-                    amount: 4.0 * holes * holes * gun.damage_scale(),
+                    amount: 4.0 * holes * holes * gun.damage_scale() * player.potency(&gun),
                     at: body.center(),
                     dir: (body.center() - aim.eye).normalize_or_zero(),
                     force: holes,
@@ -800,12 +807,15 @@ fn secondary(rack: &mut Rack, arena: &Arena, player: &mut Player, gun: Gun, aim:
             player.arsenal.heat = 0.0;
             for (entity, foe, body) in &rack.enemies {
                 let away = body.center() - aim.eye;
-                if foe.dead || away.length() > 6.0 || away.normalize_or_zero().dot(*aim.look) < 0.6
+                if foe.dead
+                    || away.length() > 6.0
+                    || away.normalize_or_zero().dot(*aim.look) < 0.6
+                    || !arena.line_of_sight(aim.eye, body.center())
                 {
                     continue;
                 }
                 let hit = Hit {
-                    amount: 90.0 * heat * gun.damage_scale(),
+                    amount: 90.0 * heat * gun.damage_scale() * player.potency(&gun),
                     at: body.center(),
                     dir: away.normalize_or_zero(),
                     force: 14.0 * heat,
@@ -828,7 +838,7 @@ fn secondary(rack: &mut Rack, arena: &Arena, player: &mut Player, gun: Gun, aim:
                     continue;
                 }
                 let hit = Hit {
-                    amount: 40.0 * gun.damage_scale(),
+                    amount: 40.0 * gun.damage_scale() * player.potency(&gun),
                     at: body.center(),
                     dir: away.normalize_or_zero(),
                     force: 8.0,
@@ -844,13 +854,17 @@ fn secondary(rack: &mut Rack, arena: &Arena, player: &mut Player, gun: Gun, aim:
             let mut any = false;
             for (entity, mut foe, body) in &mut rack.enemies {
                 let to = body.center() - aim.eye;
-                if foe.dead || foe.slow <= 0.0 || to.length() > 10.0 {
+                if foe.dead
+                    || foe.slow <= 0.0
+                    || to.length() > 10.0
+                    || !arena.line_of_sight(aim.eye, body.center())
+                {
                     continue;
                 }
                 any = true;
                 foe.slow = 0.0;
                 let hit = Hit {
-                    amount: 75.0 * gun.damage_scale(),
+                    amount: 75.0 * gun.damage_scale() * player.potency(&gun),
                     at: body.center(),
                     dir: to.normalize_or_zero(),
                     force: 10.0,
@@ -919,12 +933,15 @@ fn catch(rack: &mut Rack, player: &mut Player, gun: Gun, aim: Aim, holding: bool
             {
                 player.arsenal.caught += 1;
                 rack.commands.entity(entity).despawn();
-                rack.events.write(SimEvent::Fired { frame: gun.frame });
+                rack.events.write(SimEvent::BoltCaught);
             }
         }
         return;
     }
     let count = std::mem::take(&mut player.arsenal.caught);
+    if count > 0 {
+        rack.events.write(SimEvent::Fired { frame: gun.frame });
+    }
     for _ in 0..count {
         let dir = scatter(aim.look, 0.05, &mut rack.rng);
         let velocity = *dir * 34.0;
@@ -1002,10 +1019,11 @@ fn bash(
             (away, spec.force * throw)
         };
         // The blow is its own: no part or twist of the gun rides on it.
+        let wrath = if player.holds(Relic::Wrath) { 3.0 } else { 1.0 };
         rack.blows.spill(
             entity,
             Hit {
-                amount: spec.damage * punish * deep * Rules::factor(player.rules.brawn),
+                amount: spec.damage * punish * deep * wrath * Rules::factor(player.rules.brawn),
                 at: body.center(),
                 dir,
                 force,

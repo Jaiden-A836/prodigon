@@ -31,7 +31,7 @@ pub enum SideKind {
 }
 
 /// Seconds allowed for the quick job.
-const PAR: f32 = 12.0 * 60.0;
+pub const PAR: f32 = 12.0 * 60.0;
 /// How close a thing lying on the floor is picked up from.
 const PICKUP: f32 = 1.6;
 
