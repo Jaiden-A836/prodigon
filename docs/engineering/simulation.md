@@ -100,7 +100,9 @@ enemies.
   between step height and 2 m above its surface.
 - Enemies go up at most 0.45 m and drop at most 3 m.
 - Moves go in eight directions and do not cut corners.
-- Walkways do not count as surfaces, so routes run beneath them. A target on a
+- Walkways do not count as surfaces, so routes run beneath them. No route drops
+  onto one from above, and anyone standing on one makes for where it lets off.
+  A target on a
   walkway is reached by way of the stair that meets it, and monsters up there
   run straight at it.
 - A target off the reachable floor is replaced by the nearest reachable cell.
