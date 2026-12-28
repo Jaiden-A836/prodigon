@@ -2,7 +2,7 @@
 
 <!-- Rendered from task.json. Change it with `dotfiles ai task`, not by editing this file. -->
 
-Status: active · started 2026-12-27 13:31 · updated 2026-12-27 22:57
+Status: active · started 2026-12-27 13:31 · updated 2026-12-28 09:03
 
 ## Goal
 
@@ -99,12 +99,6 @@ ALL SYTNAXX IS 100% CONSISTENT AND MAKE SENSE! there isnt a symbol that is used 
 
 ## Log
 
-- 2026-12-27 13:35 prompt: Do this: test the entire game, optimzied, poslih, please run the game and play it and fix any bugs, take screenshots, etc etc
-- 2026-12-27 14:05 prompt: <task-notification> <task-id>b1su1jbru</task-id> <tool-use-id>toolu_01DX5v6RqeAW3DQgBxH13uyB</tool-use-id> <output-file>/private/tmp/claude-
-- 2026-12-27 14:13 prompt: <task-notification> <task-id>bktfrfqns</task-id> <tool-use-id>toolu_01XBFZvD6KXdZBrsDDWCTFcb</tool-use-id> <output-file>/private/tmp/claude-
-- 2026-12-27 14:17 prompt: <task-notification> <task-id>bp60q5gav</task-id> <tool-use-id>toolu_01NSazr8YgHTWqvGCLmuP4ro</tool-use-id> <output-file>/private/tmp/claude-
-- 2026-12-27 14:26 prompt: <task-notification> <task-id>b8b8el6lg</task-id> <tool-use-id>toolu_0176s2eLUQLCQGjAcgjpVXTu</tool-use-id> <output-file>/private/tmp/claude-
-- 2026-12-27 14:26 prompt: <task-notification> <task-id>b8rzav6r3</task-id> <tool-use-id>toolu_01PY8Y1QWVbKR2sWyf8ag97u</tool-use-id> <output-file>/private/tmp/claude-
 - 2026-12-27 14:29 prompt: <task-notification> <task-id>bu4f2yh5y</task-id> <tool-use-id>toolu_01HSG31tomvx5dDocqyg8VpF</tool-use-id> <output-file>/private/tmp/claude-
 - 2026-12-27 14:35 prompt: commit/push
 - 2026-12-27 14:47 prompt: Some thigns I want to tweak/work on next(fully finsih up): I want you to enahnce monster psawning, allow there to be stairs in the game, and
@@ -138,3 +132,10 @@ ALL SYTNAXX IS 100% CONSISTENT AND MAKE SENSE! there isnt a symbol that is used 
 - 2026-12-27 22:15 prompt: <task-notification> <task-id>bf1dqba5w</task-id> <tool-use-id>toolu_01XBvn265yaD4VXB6pycduRS</tool-use-id> <output-file>/private/tmp/claude-
 - 2026-12-27 22:15 prompt: <task-notification> <task-id>bkwfnvq1y</task-id> <tool-use-id>toolu_013Wz15fvv1hQFkmN6mFt2XK</tool-use-id> <output-file>/private/tmp/claude-
 - 2026-12-27 22:57 prompt: NOTE: also update the in-game HUD of the midle little guy (the guy in the middle, I also wnat you to update it's anitmions along with it's v
+- 2026-12-27 23:04 prompt: <task-notification> <task-id>b9e5nwc20</task-id> <tool-use-id>toolu_01DHHbEBkCv3Epgch5jpqdRH</tool-use-id> <output-file>/private/tmp/claude-
+- 2026-12-27 23:09 prompt: <task-notification> <task-id>bexi9se56</task-id> <tool-use-id>toolu_01XiiHbSFPQnVRggJr4M7y96</tool-use-id> <output-file>/private/tmp/claude-
+- 2026-12-27 23:13 prompt: <task-notification> <task-id>bdr3j2uml</task-id> <tool-use-id>toolu_01GgZmaz1VSNbuQiqkF2GKPn</tool-use-id> <output-file>/private/tmp/claude-
+- 2026-12-27 23:18 prompt: <task-notification> <task-id>bk0wvc8ro</task-id> <tool-use-id>toolu_013y8MTWHBcgsfEgs4bSmtrD</tool-use-id> <output-file>/private/tmp/claude-
+- 2026-12-27 23:27 prompt: <task-notification> <task-id>bjijwtja2</task-id> <tool-use-id>toolu_01TYKhkQwm8HjGe5gEjBx6j7</tool-use-id> <output-file>/private/tmp/claude-
+- 2026-12-27 23:46 prompt: <task-notification> <task-id>b901i59az</task-id> <tool-use-id>toolu_01WyKBU9ADgEUEQLx73jBQ83</tool-use-id> <output-file>/private/tmp/claude-
+- 2026-12-28 09:03 prompt: commit/push all changes
