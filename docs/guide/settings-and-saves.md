@@ -11,7 +11,7 @@ writes the changes; **Back** or Escape discards them.
 | SFX / combat | Audio | 0 to 100% | 75% |
 | Music | Audio | 0 to 100% | 30% |
 | Mute audio | Audio | On, off | Off |
-| Display mode | Quality | Windowed, borderless, fullscreen | Windowed |
+| Display mode | Quality | Windowed, fullscreen (borderless) | Windowed |
 | Resolution | Quality | 1280x720, 1600x900, 1920x1080, 2560x1440, 3840x2160 (windowed only) | 1280x720 |
 | Field of view (horizontal) | Quality | 60 to 120 | 90 |
 | V-Sync | Quality | On, off | On |
