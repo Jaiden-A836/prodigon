@@ -2,7 +2,7 @@
 
 <!-- Rendered from task.json. Change it with `dotfiles ai task`, not by editing this file. -->
 
-Status: active · started 2026-12-27 13:31 · updated 2026-12-27 18:27
+Status: active · started 2026-12-27 13:31 · updated 2026-12-27 18:34
 
 ## Goal
 
@@ -95,7 +95,7 @@ ALL SYTNAXX IS 100% CONSISTENT AND MAKE SENSE! there isnt a symbol that is used 
 - Done: 0 of 7 steps.
 - Next: step 1, Cahnge `import` syntax so it uses `::` instead of `.`. for example: `import thing::thing;` instead of `import thing.thing`
 - Steps marked draft were split from the prompt; replace them with `dotfiles ai task plan ...`.
-- Files touched: `docs/presentation/ui-and-hud.md`
+- Files touched: `docs/game/campaign.md`, `docs/presentation/intro.md`, `docs/game/missions.md`, `docs/presentation/ui-and-hud.md`, `docs/game/levels.md`, `docs/presentation/rendering.md`, `docs/game/base-and-story.md`, `docs/presentation/effects.md`, `docs/game/sectors.md`, `docs/presentation/models-and-animation.md`, `docs/presentation/music.md`, `docs/presentation/sound-effects.md`, `docs/quake-style-guide.md`, `README.md`, `docs/README.md`
 
 ## Log
 
@@ -119,3 +119,10 @@ ALL SYTNAXX IS 100% CONSISTENT AND MAKE SENSE! there isnt a symbol that is used 
 - 2026-12-27 18:22 prompt: commit/push all changes
 - 2026-12-27 18:23 prompt: next: you are going to be updating andgrealty epxanding the docs and doign a full reorngaizaiotn of all docs. yes, you will need to verify e
 - 2026-12-27 18:27 prompt: <agent-message from="ae6cf77298516b973"> [Subagent hand-back] The text below is the final report of a subagent this session delegated to. It
+- 2026-12-27 18:29 prompt: <agent-message from="a78580918b80335e6"> [Subagent hand-back] The text below is the final report of a subagent this session delegated to. It
+- 2026-12-27 18:29 edited 13: docs/game/campaign.md, docs/presentation/intro.md, docs/game/missions.md, docs/presentation/ui-and-hud.md, docs/game/levels.md, docs/presentation/rendering.md, docs/game/base-and-story.md, docs/presentation/effects.md ...
+- 2026-12-27 18:29 prompt: <agent-message from="acd1d34c4a4c1b77a"> [Subagent hand-back] The text below is the final report of a subagent this session delegated to. It
+- 2026-12-27 18:31 prompt: <agent-message from="a7ff4f9266edf4acd"> [Subagent hand-back] The text below is the final report of a subagent this session delegated to. It
+- 2026-12-27 18:32 prompt: <agent-message from="aec8667bfcfa4bd59"> [Subagent hand-back] The text below is the final report of a subagent this session delegated to. It
+- 2026-12-27 18:33 edited 2: README.md, docs/README.md
+- 2026-12-27 18:34 prompt: Commit the working tree changes with a sensible message.
