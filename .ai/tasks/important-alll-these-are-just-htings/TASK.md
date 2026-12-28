@@ -2,7 +2,7 @@
 
 <!-- Rendered from task.json. Change it with `dotfiles ai task`, not by editing this file. -->
 
-Status: active · started 2026-12-27 13:31 · updated 2026-12-27 21:35
+Status: active · started 2026-12-27 13:31 · updated 2026-12-27 22:57
 
 ## Goal
 
@@ -131,3 +131,10 @@ ALL SYTNAXX IS 100% CONSISTENT AND MAKE SENSE! there isnt a symbol that is used 
 - 2026-12-27 20:59 prompt: <task-notification> <task-id>wylms7k7y</task-id> <tool-use-id>toolu_01HJCnR1Cj5UcETp914Krabe</tool-use-id> <output-file>/private/tmp/claude-
 - 2026-12-27 21:15 prompt: <task-notification> <task-id>bocpmxt69</task-id> <tool-use-id>toolu_019afbVsuriJLMk5WaoLPUY5</tool-use-id> <output-file>/private/tmp/claude-
 - 2026-12-27 21:35 prompt: commit/push all changes
+- 2026-12-27 21:54 prompt:  <pasted_content id="667d"> issues that need to be resolved: in fullscreen mode it literally locks me out from being bale to get off of that
+- 2026-12-27 22:02 prompt: <task-notification> <task-id>bc1vsmeny</task-id> <tool-use-id>toolu_01Vy57UJjLdRXyeH29YviqAL</tool-use-id> <output-file>/private/tmp/claude-
+- 2026-12-27 22:07 prompt: <task-notification> <task-id>bv27p5yc6</task-id> <tool-use-id>toolu_01K6xxCwcDHEryYtNyc9Vbti</tool-use-id> <output-file>/private/tmp/claude-
+- 2026-12-27 22:07 prompt: <task-notification> <task-id>bc9e2z1c5</task-id> <tool-use-id>toolu_01CxN5d6HXpNfdgCrpYHE3rP</tool-use-id> <output-file>/private/tmp/claude-
+- 2026-12-27 22:15 prompt: <task-notification> <task-id>bf1dqba5w</task-id> <tool-use-id>toolu_01XBvn265yaD4VXB6pycduRS</tool-use-id> <output-file>/private/tmp/claude-
+- 2026-12-27 22:15 prompt: <task-notification> <task-id>bkwfnvq1y</task-id> <tool-use-id>toolu_013Wz15fvv1hQFkmN6mFt2XK</tool-use-id> <output-file>/private/tmp/claude-
+- 2026-12-27 22:57 prompt: NOTE: also update the in-game HUD of the midle little guy (the guy in the middle, I also wnat you to update it's anitmions along with it's v
