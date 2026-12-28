@@ -17,10 +17,12 @@ use super::{
     synth::RATE,
 };
 
-/// Most effects sounding at once before the oldest is dropped.
+/// Most effects sounding at once before the quietest is dropped.
 const MAX_VOICES: usize = 32;
 /// Frames between looks at the command queue.
 const POLL: u32 = 128;
+/// Most commands left waiting; only a missing audio device lets them pile up.
+const MAX_QUEUED: usize = 256;
 
 /// An instruction for the mixer.
 pub enum Command {
@@ -44,6 +46,14 @@ pub enum Command {
 
 /// The queue shared between the game and the audio thread.
 pub type Inbox = Arc<Mutex<Vec<Command>>>;
+
+/// Forgets stale sounds and scores from a queue that is not being read. The
+/// score is resent every second; volume is only sent when it changes.
+pub fn trim(queue: &mut Vec<Command>) {
+    if queue.len() >= MAX_QUEUED {
+        queue.retain(|command| matches!(command, Command::Volume { .. }));
+    }
+}
 
 struct Voice {
     data: Arc<[f32]>,
@@ -102,7 +112,14 @@ impl Mixer {
                     rate,
                 } => {
                     if self.voices.len() >= MAX_VOICES {
-                        self.voices.remove(0);
+                        // The oldest of the quietest makes way.
+                        let loud = |v: &Voice| v.left.max(v.right);
+                        let quietest = (0..self.voices.len()).min_by(|&a, &b| {
+                            loud(&self.voices[a]).total_cmp(&loud(&self.voices[b]))
+                        });
+                        if let Some(index) = quietest {
+                            self.voices.remove(index);
+                        }
                     }
                     self.voices.push(Voice {
                         data,

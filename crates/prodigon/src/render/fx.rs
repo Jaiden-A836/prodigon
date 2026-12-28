@@ -21,7 +21,7 @@ use prodigon_sim::{
 
 use super::{
     Mood, RetroMaterial, RetroParams, WorldCamera,
-    actors::linear,
+    actors::{linear, new_level},
     textures::{Tex, Textures, image},
 };
 use crate::flow::{Screen, world_moving};
@@ -158,6 +158,9 @@ impl Particles {
         let length = from.distance(to);
         let count = (length / spacing) as usize;
         for i in 0..count {
+            if self.live.len() >= MAX_PARTICLES {
+                return;
+            }
             let jitter = self.unit() * size;
             let velocity = self.unit() * 0.12;
             let span = life * (0.6 + self.rng.f32() * 0.6);
@@ -199,6 +202,8 @@ pub enum Mark {
 #[derive(Resource, Default)]
 pub struct Decals {
     marks: VecDeque<Decal>,
+    /// Marks ever made, which keeps counting once the buffer is full.
+    made: usize,
     dirty: bool,
 }
 
@@ -209,7 +214,8 @@ impl Decals {
             self.marks.pop_front();
         }
         // Each mark sits a hair higher than the last to avoid flicker.
-        let lift = 0.008 + 0.0001 * (self.marks.len() % 40) as f32;
+        let lift = 0.008 + 0.0001 * (self.made % 40) as f32;
+        self.made = self.made.wrapping_add(1);
         self.marks.push_back(Decal {
             at: at + normal * lift,
             normal,
@@ -563,7 +569,10 @@ fn react(
                         },
                     );
                     let size = if frame == Frame::Lance { 0.45 } else { 0.14 };
-                    decals.add(Mark::Hole, to, normal, size, 1.0);
+                    // A hole in a door or lift would hang in the air once it moved.
+                    if !on_mover(&arena, to) {
+                        decals.add(Mark::Hole, to, normal, size, 1.0);
+                    }
                 }
             }
             SimEvent::EnemyHit {
@@ -1067,6 +1076,14 @@ fn draw(
     }
 }
 
+/// Whether a point is on the face of a door or a lift.
+fn on_mover(arena: &Arena, at: Vec3) -> bool {
+    let doors = arena.doors.iter().filter(|d| d.solid()).map(|d| &d.block);
+    doors
+        .chain(arena.lifts.iter().map(|l| &l.block))
+        .any(|b| at.cmpge(b.min - 0.02).all() && at.cmple(b.max + 0.02).all())
+}
+
 /// Wipes marks when a run ends so the next one starts clean.
 fn clear(
     mut decals: ResMut<Decals>,
@@ -1103,12 +1120,7 @@ impl Plugin for FxPlugin {
                     .chain(),
             )
             // A new arena starts clean, whether by restart or by moving on.
-            .add_systems(
-                Update,
-                clear
-                    .run_if(resource_exists_and_changed::<Arena>)
-                    .before(react),
-            )
+            .add_systems(Update, clear.run_if(new_level).before(react))
             .add_systems(OnEnter(Screen::MainMenu), clear)
             .add_systems(OnExit(Screen::GameOver), clear);
     }
@@ -1124,5 +1136,21 @@ fn fine(ramp: Ramp, count: u32, spread: f32) -> Spray {
         life: 0.6,
         gravity: 8.0,
         drag: 2.0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_buffers_stay_capped_and_keep_marks_apart() {
+        let mut decals = Decals::default();
+        for _ in 0..MAX_DECALS + 2 {
+            decals.add(Mark::Hole, Vec3::ZERO, Vec3::Y, 0.1, 1.0);
+        }
+        let marks = &decals.marks;
+        assert_eq!(marks.len(), MAX_DECALS);
+        assert_ne!(marks[MAX_DECALS - 1].at.y, marks[MAX_DECALS - 2].at.y);
     }
 }

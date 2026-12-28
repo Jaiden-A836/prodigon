@@ -361,16 +361,22 @@ fn controls(ui: &mut Ui, body: Rect, draft: &mut Draft, sounds: &mut Vec<Sfx>) {
     ];
     for (column, rows) in [&left[..], &right[..]].into_iter().enumerate() {
         for (i, &(name, actions)) in rows.iter().enumerate() {
-            let at = body.min + Vec2::new(column as f32 * 356.0, 66.0 + i as f32 * 36.0);
+            let at = body.min + Vec2::new(column as f32 * 356.0, 66.0 + i as f32 * 34.0);
             label(ui, at, name);
+            // Four fields need the room a short name leaves.
+            let (start, span) = if actions.len() > 2 {
+                (90.0, 238.0)
+            } else {
+                (160.0, 168.0)
+            };
             let width = if actions.len() > 1 {
-                168.0 / actions.len() as f32 - 4.0
+                span / actions.len() as f32 - 4.0
             } else {
                 96.0
             };
             for (n, &action) in actions.iter().enumerate() {
                 let rect = Rect::from_min_size(
-                    at + Vec2::new(160.0 + n as f32 * (width + 4.0), -15.0),
+                    at + Vec2::new(start + n as f32 * (width + 4.0), -15.0),
                     Vec2::new(width, 30.0),
                 );
                 let waiting = draft.waiting == Some(action);
@@ -409,7 +415,13 @@ fn key_button(ui: &mut Ui, rect: Rect, label: &str, waiting: bool, sounds: &mut 
         widgets::color(edge),
         2.0,
     );
-    let size = if shown.len() > 6 { 12.0 } else { 16.0 };
+    // Arrow keys go by their direction, and the rest is shrunk or cut to fit.
+    let shown = shown.strip_prefix("ARROW").unwrap_or(shown);
+    let room = rect.width() - 4.0;
+    let size = (room / (shown.len() as f32 * 0.6)).clamp(12.0, 16.0);
+    // No letter is narrower than eight screen pixels.
+    let narrowest = 8.0 / painter.ctx().pixels_per_point();
+    let shown = widgets::clip(shown, (room / narrowest.max(size * 0.6)) as usize);
     widgets::text(
         painter,
         rect.center(),

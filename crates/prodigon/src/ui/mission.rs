@@ -13,8 +13,9 @@ use prodigon_sim::{
     enemy::Enemy,
     events::SimEvent,
     garrison::{TALK_REACH, Vanguard},
-    mission::{Mission, elite_name},
+    mission::{Mission, Objective, elite_name},
     player::Player,
+    side,
 };
 
 use super::{UiSet, showing, widgets};
@@ -32,6 +33,11 @@ const MAP: f32 = 200.0;
 const SIGHT: f32 = 26.0;
 /// Width of the compass band.
 const BAND: f32 = 420.0;
+/// How far below the heading the optional work starts, clear of the compass
+/// and what is under it.
+const LIST: f32 = 104.0;
+/// Height of one line of the optional work.
+const LINE: f32 = 16.0;
 
 fn text(painter: &Painter, at: Pos2, size: f32, tint: palette::Rgb, content: impl ToString) {
     widgets::text(
@@ -248,14 +254,15 @@ fn map(
     ));
 }
 
-fn boss_bar(painter: &Painter, full: Rect, enemies: &Query<&Enemy>) {
+fn boss_bar(painter: &Painter, full: Rect, sides: usize, enemies: &Query<&Enemy>) {
     let Some(boss) = enemies
         .iter()
         .find(|e| e.species.is_boss() && !e.dead && e.nap.is_none())
     else {
         return;
     };
-    let centre = Pos2::new(full.center().x, full.top() + 112.0);
+    let below = 26.0 + LIST + sides as f32 * LINE + 8.0;
+    let centre = Pos2::new(full.center().x, full.top() + below);
     let bar = Rect::from_center_size(centre, Vec2::new(520.0, 16.0));
     widgets::gauge(
         painter,
@@ -280,6 +287,8 @@ const NOTICE: f32 = 3.5;
 /// they were last written.
 #[derive(Default)]
 struct Notices {
+    /// The load the lines belong to.
+    arena: Option<u64>,
     lines: Vec<(String, f32)>,
     carried: Vec<String>,
 }
@@ -312,7 +321,11 @@ impl Notices {
                 SimEvent::Raised { .. } => "SOMETHING GETS BACK UP".into(),
                 _ => continue,
             };
-            self.lines.push((text, NOTICE));
+            // Said again, a line stays up longer instead of stacking.
+            match self.lines.iter_mut().find(|line| line.0 == text) {
+                Some(line) => line.1 = NOTICE,
+                None => self.lines.push((text, NOTICE)),
+            }
         }
         self.carried = carried;
         let extra = self.lines.len().saturating_sub(4);
@@ -337,8 +350,19 @@ fn draw(
     mut events: MessageReader<SimEvent>,
     mut notices: Local<Notices>,
 ) -> Result {
-    notices.update(time.delta_secs(), &player, events.read().copied());
     let screen = *state.get();
+    if notices.arena.replace(arena.id) != Some(arena.id) {
+        notices.lines.clear();
+    }
+    let dt = if screen == Screen::InGame {
+        time.delta_secs()
+    } else {
+        0.0
+    };
+    notices.update(dt, &player, events.read().copied());
+    if matches!(screen, Screen::MainMenu | Screen::Intro | Screen::GameOver) {
+        notices.lines.clear();
+    }
     let visible = [Screen::InGame, Screen::Paused]
         .into_iter()
         .any(|s| showing(screen, &origin, s));
@@ -352,7 +376,7 @@ fn draw(
         let head = Pos2::new(full.center().x, full.top() + 26.0);
         let mut prompt = None;
         if base.is_some() {
-            let goal = match campaign.offers.get(campaign.chosen) {
+            let goal = match campaign.picked() {
                 Some(offer) => format!(
                     "NEXT: {} - {}",
                     offer.config.region.name(),
@@ -388,42 +412,55 @@ fn draw(
             text(painter, head, 18.0, palette::SULFUR, line);
             // The optional work, under the compass.
             for (row, side) in mission.sides.iter().enumerate() {
-                let done = !side.kind.at_the_end() && side.met(mission, &player);
-                let tint = if done {
+                let at_end = side.kind.at_the_end();
+                let met = side.met(mission, &player);
+                let done = !at_end && met;
+                let failed = at_end && !met;
+                let tint = if failed {
+                    palette::BLOOD
+                } else if done {
                     palette::BRONZE
                 } else {
                     palette::PARCHMENT
                 };
                 let mark = if done { "+" } else { "-" };
                 let count = side.kind.need();
-                let part = if count > 1 && !done {
+                let part = if failed {
+                    "  FAILED".to_string()
+                } else if side.kind == side::SideKind::Swift {
+                    let left = (side::PAR - mission.seconds).ceil() as u32;
+                    format!("  {}:{:02}", left / 60, left % 60)
+                } else if count > 1 && !done {
                     format!("  {}/{count}", side.got)
                 } else {
                     String::new()
                 };
-                let at = head + Vec2::Y * (84.0 + row as f32 * 16.0);
+                let at = head + Vec2::Y * (LIST + row as f32 * LINE);
                 let line = format!("{mark} {}{part}", side.kind.brief());
                 text(painter, at, 11.0, tint, line);
             }
             compass(painter, full, &player, &mission.targets(&arena));
             let keen = campaign.profile.owned(Upgrade::Cartography) > 0;
             map(painter, full, mission, &arena, &player, keen);
-            if let Some(label) = mission.use_label(&arena, player.pos) {
+            if let Some(label) = mission.use_label(&arena, &player) {
                 prompt = Some(format!("[{key}] {label}"));
             }
-            let bar = Rect::from_center_size(head + Vec2::Y * 62.0, Vec2::new(320.0, 10.0));
+            let bar = Rect::from_center_size(head + Vec2::Y * 82.0, Vec2::new(320.0, 10.0));
             if let Some(drill) = mission.drill.filter(|d| d.running && d.progress < 1.0) {
                 let tint = widgets::color(palette::SULFUR);
                 widgets::gauge(painter, bar, 20, drill.progress, tint);
             }
             if let Some(left) = mission.countdown {
-                let at = head + Vec2::Y * 62.0;
+                let at = head + Vec2::Y * 82.0;
                 let clock = format!("CHARGES BLOW IN {:.0}", left.ceil());
                 text(painter, at, 22.0, palette::BLOOD, clock);
             }
-            if let Some(quarry) = mission.quarry.filter(|_| !mission.complete) {
+            // Named only while the hunt is the step in hand and it lives.
+            let hunting =
+                !mission.complete && objective == Objective::Hunt && mission.done < mission.need();
+            if let Some(quarry) = mission.quarry.filter(|_| hunting) {
                 let name = elite_name(quarry.species, quarry.traits);
-                text(painter, head + Vec2::Y * 62.0, 14.0, palette::BONE, name);
+                text(painter, head + Vec2::Y * 82.0, 14.0, palette::BONE, name);
             }
         }
         for (i, (line, left)) in notices.lines.iter().enumerate() {
@@ -431,7 +468,8 @@ fn draw(
             let tint = widgets::faded(palette::PARCHMENT, *left);
             widgets::text(painter, at, Align2::LEFT_TOP, 15.0, tint, line);
         }
-        boss_bar(painter, full, &enemies);
+        let sides = mission.as_ref().map_or(0, |m| m.sides.len());
+        boss_bar(painter, full, sides, &enemies);
         if let Some(line) = prompt {
             let at = full.center() + Vec2::new(0.0, 80.0);
             text(painter, at, 20.0, palette::BONE, line);

@@ -173,6 +173,7 @@ fn game_over(
     director: Res<Director>,
     mission: Option<Res<prodigon_sim::mission::Mission>>,
     stats: Res<Stats>,
+    campaign: Res<crate::campaign::Campaign>,
     mut art: Local<Option<logo::Art>>,
     mut sounds: ResMut<UiSounds>,
     mut intents: MessageWriter<Intent>,
@@ -215,7 +216,10 @@ fn game_over(
         );
         let details = [
             match mission {
-                Some(_) => "WHAT YOU CARRIED IS LOST".to_string(),
+                Some(_) => campaign
+                    .toll
+                    .clone()
+                    .unwrap_or_else(|| "WHAT YOU CARRIED IS LOST".into()),
                 None => format!("SECTOR REACHED: {:02}", director.sector),
             },
             format!("CAUSE OF DEATH: {}", player.death.unwrap_or("UNKNOWN")),

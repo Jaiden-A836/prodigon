@@ -508,6 +508,7 @@ fn dress(
     mut commands: Commands,
     new: Query<(Entity, &Vanguard), Added<Vanguard>>,
     arena: Res<Arena>,
+    level: Res<world::LevelLights>,
     textures: Option<Res<Textures>>,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -558,7 +559,7 @@ fn dress(
         };
         let model = figure(&kit);
         let pose = stance(vanguard.duty, speaker, 0.0, 0.0);
-        let light = world::light_at(&arena, vanguard.pos);
+        let light = world::light_at(&level, &arena, vanguard.pos);
         let mesh = meshes.add(model.mesh(&pose, light));
         let transform = Transform::from_translation(vanguard.pos)
             .with_rotation(Quat::from_rotation_y(vanguard.yaw));
@@ -592,6 +593,7 @@ fn dress(
 fn animate(
     time: Res<Time>,
     arena: Res<Arena>,
+    level: Res<world::LevelLights>,
     mut people: Query<(&Vanguard, &mut Transform, &mut Suit)>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
@@ -605,7 +607,7 @@ fn animate(
         suit.drawn = Some(step);
         let odd = vanguard.pos.x * 0.37;
         let pose = stance(vanguard.duty, vanguard.speaker, step as f32 / 10.0, odd);
-        let light = world::light_at(&arena, vanguard.pos);
+        let light = world::light_at(&level, &arena, vanguard.pos);
         if let Some(mut mesh) = meshes.get_mut(&suit.mesh) {
             suit.model.repose(&mut mesh, &pose, light);
         }

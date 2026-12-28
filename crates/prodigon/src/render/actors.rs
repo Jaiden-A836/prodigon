@@ -1,17 +1,22 @@
 //! Monsters and what is left of them, projectiles, barrels and attack warnings.
 
 use prodigon_sim::gear::Shrine;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use bevy::{camera::visibility::NoFrustumCulling, prelude::*};
 use prodigon_sim::enemy::Strain;
 use prodigon_sim::{
     arena::Arena,
-    enemy::{AiState, Attack, Body, Enemy, Nap, Species, Trait, limbs::Part},
+    director::Director,
+    enemy::{
+        AiState, Attack, BURST_RADIUS, Body, Enemy, Nap, Rider, SNIPE_LOCK, Species, Trait,
+        limbs::Part,
+    },
     events::SimEvent,
     hazards::{Bolt, Grenade, Hazard, HazardKind, Wave},
     player::Player,
     props::{Prop, PropKind},
+    tuning::player as pt,
 };
 
 use super::{
@@ -283,6 +288,8 @@ struct Monster {
     gone: u16,
     /// Skid left over from the killing blow.
     slide: Vec3,
+    /// How fast a corpse is dropping.
+    fall: f32,
 }
 
 /// A severed piece tumbling through the air.
@@ -298,6 +305,7 @@ fn spawn_monsters(
     mut commands: Commands,
     bestiary: Res<Bestiary>,
     arena: Res<Arena>,
+    level: Res<world::LevelLights>,
     enemies: Query<(Entity, &Enemy, &Body)>,
     dressed: Query<&Monster>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -313,15 +321,15 @@ fn spawn_monsters(
         let species = enemy.species;
         let kind = rig(species);
         let (model, texture) = &bestiary.bodies[species as usize];
-        let light = world::light_at(&arena, body.pos);
+        let light = world::light_at(&level, &arena, body.pos);
         let mesh = meshes.add(model.mesh(&pose(kind, Anim::Idle, 0), light));
         let material = materials.add(RetroMaterial {
             params: RetroParams::default(),
             texture: texture.clone(),
         });
         // Marks ride on the body, stretched to its size.
-        let fit =
-            Vec3::new(body.radius * 2.0, body.height / 2.0, body.radius * 2.0) / scale(species);
+        let size = body_scale(species, body.height, false);
+        let fit = Vec3::new(body.radius * 2.0, body.height / 2.0, body.radius * 2.0) / size;
         let marks: Vec<_> = enemy
             .traits
             .iter()
@@ -348,12 +356,13 @@ fn spawn_monsters(
                 mesh: mesh.clone(),
                 material: material.clone(),
                 slide: Vec3::ZERO,
+                fall: 0.0,
             },
             Mesh3d(mesh),
             MeshMaterial3d(material),
             Transform::from_translation(body.pos)
                 .with_rotation(Quat::from_rotation_y(body.yaw))
-                .with_scale(scale(species)),
+                .with_scale(size),
             NoFrustumCulling,
             Visibility::default(),
         ));
@@ -375,25 +384,26 @@ struct Crust;
 
 /// The parasite seen riding a monster.
 #[derive(Component)]
-struct Rode;
+struct Rode {
+    /// It leaves the body when its host drops.
+    crawls: bool,
+}
 
 /// Shows the strain, the rider and any swelling of each monster.
 fn show_state(
     mut commands: Commands,
     bestiary: Res<Bestiary>,
     enemies: Query<(&Enemy, &Body)>,
-    mut monsters: Query<(Entity, &Monster, &mut Transform, Option<&Children>)>,
+    monsters: Query<(Entity, &Monster, Option<&Children>)>,
     crusts: Query<(), With<Crust>>,
-    riders: Query<(), With<Rode>>,
+    mut riders: Query<&mut Rode>,
 ) {
-    for (entity, monster, mut transform, children) in &mut monsters {
+    for (entity, monster, children) in &monsters {
         let Some(Ok((enemy, body))) = monster.source.map(|s| enemies.get(s)) else {
             continue;
         };
         let species = monster.species;
-        let swell = body.height / species.spec().height;
-        let size = scale(species) * swell;
-        transform.scale = size;
+        let size = body_scale(species, body.height, false);
         let fit = Vec3::new(body.radius * 2.0, body.height / 2.0, body.radius * 2.0) / size;
         let kids: Vec<Entity> = children.map(|c| c.iter().collect()).unwrap_or_default();
         let crust = kids.iter().copied().find(|&c| crusts.contains(c));
@@ -412,6 +422,13 @@ fn show_state(
             }
             _ => {}
         }
+        // A skullcap that has stood its host up lets go when the host falls.
+        let crawls = enemy.rider == Some(Rider::Skullcap) && enemy.risen;
+        for &kid in &kids {
+            if let Ok(mut rode) = riders.get_mut(kid) {
+                rode.crawls = crawls;
+            }
+        }
         if let Some(rider) = enemy.rider
             && !kids.iter().any(|&c| riders.contains(c))
             && let Some(parasite) = Species::ALL
@@ -421,13 +438,36 @@ fn show_state(
             let (mesh, material) = bestiary.riders[rider as usize].clone();
             let back = Vec3::new(0.0, body.height * 0.62, 0.22) / size;
             commands.entity(entity).with_child((
-                Rode,
+                Rode { crawls },
                 Mesh3d(mesh),
                 MeshMaterial3d(material),
                 Transform::from_translation(back).with_scale(scale(parasite) / size),
             ));
         }
     }
+}
+
+/// The size of a living body, matching its hitbox; sleepers are slumped.
+fn body_scale(species: Species, height: f32, slumped: bool) -> Vec3 {
+    let mut size = scale(species) * (height / species.spec().height);
+    if slumped {
+        size.y *= 0.62;
+    }
+    size
+}
+
+/// Drops a corpse toward the floor, and says whether it has just landed.
+fn drop_corpse(at: &mut Vec3, speed: &mut f32, floor: f32, dt: f32) -> bool {
+    if at.y <= floor || dt == 0.0 {
+        return false;
+    }
+    *speed += pt::GRAVITY * dt;
+    at.y = (at.y - *speed * dt).max(floor);
+    let landed = at.y == floor;
+    if landed {
+        *speed = 0.0;
+    }
+    landed
 }
 
 /// Spikes, shards or lumps built around a body one metre wide and two tall.
@@ -532,8 +572,9 @@ fn monster_events(
     mut commands: Commands,
     mut events: MessageReader<SimEvent>,
     bestiary: Res<Bestiary>,
-    mut monsters: Query<(Entity, &mut Monster, &Transform)>,
+    mut monsters: Query<(Entity, &mut Monster, &mut Transform)>,
     gibs: Query<(Entity, &Gib)>,
+    riders: Query<(Entity, &Rode, &ChildOf)>,
 ) {
     for event in events.read() {
         match *event {
@@ -573,6 +614,19 @@ fn monster_events(
                     scatter(&mut commands, &bestiary, species, pos, Vec3::Y);
                 }
             }
+            SimEvent::Raised { pos, corpse: true } => {
+                // Whoever got up is no longer lying there.
+                let body = monsters
+                    .iter()
+                    .filter(|(_, m, _)| m.source.is_none())
+                    .map(|(e, _, t)| (e, t.translation.distance(pos)))
+                    .min_by(|a, b| a.1.total_cmp(&b.1));
+                if let Some((visual, distance)) = body
+                    && distance < 2.0
+                {
+                    commands.entity(visual).try_despawn();
+                }
+            }
             SimEvent::EnemyKilled {
                 entity,
                 pos,
@@ -580,7 +634,7 @@ fn monster_events(
                 gib,
                 ..
             } => {
-                for (visual, mut monster, transform) in &mut monsters {
+                for (visual, mut monster, mut transform) in &mut monsters {
                     if monster.source != Some(entity) {
                         continue;
                     }
@@ -598,6 +652,15 @@ fn monster_events(
                     } else {
                         2
                     };
+                    // Off the perch and upright again, to fall from there.
+                    let yaw = transform.rotation.to_euler(EulerRot::YXZ).0;
+                    transform.rotation = Quat::from_rotation_y(yaw);
+                    transform.translation.y = pos.y;
+                    for (rider, rode, host) in &riders {
+                        if rode.crawls && host.parent() == visual {
+                            commands.entity(rider).despawn();
+                        }
+                    }
                     monster.source = None;
                     monster.anim = Anim::Death(variant);
                     monster.since = 0.0;
@@ -666,6 +729,9 @@ fn animate_monsters(
     fixed: Res<Time<Fixed>>,
     bestiary: Res<Bestiary>,
     arena: Res<Arena>,
+    level: Res<world::LevelLights>,
+    // What light fell on each monster, and where it stood at the time.
+    mut lit: Local<HashMap<Entity, (u64, Vec3, Vec3)>>,
     enemies: Query<(&Enemy, &Body)>,
     mut monsters: Query<(Entity, &mut Monster, &mut Transform)>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -691,7 +757,17 @@ fn animate_monsters(
                 }
                 // Sleepers are slumped where they are.
                 let slumped = matches!(enemy.nap, Some(Nap::Asleep | Nap::Due(_)));
-                transform.scale.y = if slumped && !enemy.perched { 0.62 } else { 1.0 };
+                transform.scale =
+                    body_scale(monster.species, body.height, slumped && !enemy.perched);
+                // Limbs can be mended as well as lost.
+                let gone = Part::ALL
+                    .into_iter()
+                    .filter(|&part| enemy.limbs.lost(part))
+                    .fold(0, |mask, part| mask | bones(part));
+                if gone != monster.gone {
+                    monster.gone = gone;
+                    monster.drawn = None;
+                }
                 let lame = |part| enemy.limbs.lost(part);
                 if lame(Part::LegL) || lame(Part::LegR) {
                     transform.translation.y -= 0.22;
@@ -704,6 +780,11 @@ fn animate_monsters(
             None => {
                 transform.translation += monster.slide * dt;
                 monster.slide *= (1.0 - 6.0 * dt).max(0.0);
+                let floor = arena.floor_at(transform.translation);
+                if drop_corpse(&mut transform.translation, &mut monster.fall, floor, dt) {
+                    // Lit again for where it came to rest.
+                    monster.drawn = None;
+                }
                 monster.anim
             }
         };
@@ -727,7 +808,15 @@ fn animate_monsters(
         let key = (std::mem::discriminant(&anim), frame);
         if monster.drawn != Some(key) {
             monster.drawn = Some(key);
-            let mut light = world::light_at(&arena, transform.translation);
+            let at = transform.translation;
+            let mut light = match lit.get(&entity) {
+                Some(&(id, from, light)) if id == level.id() && from.distance(at) < 0.5 => light,
+                _ => {
+                    let light = world::light_at(&level, &arena, at);
+                    lit.insert(entity, (level.id(), at, light));
+                    light
+                }
+            };
             if monster.source.is_none() {
                 light *= 0.75;
             }
@@ -830,73 +919,130 @@ fn clear(mut commands: Commands, left: Query<Entity, Or<(With<Monster>, With<Gib
     }
 }
 
-/// Ground ring or aim line shown during a wind-up.
+/// Ground rings and aim lines shown during a wind-up.
 #[derive(Component)]
-struct Telegraph(Entity);
+struct Telegraph(Vec<Entity>);
+
+/// Where a line attack is pointed, from the body outwards.
+fn fan(from: Vec3, toward: Vec3, turns: [f32; 3], length: f32) -> [Transform; 3] {
+    let ahead = toward.with_y(0.0).normalize_or(Vec3::Z);
+    turns.map(|turn| {
+        let way = Quat::from_rotation_y(turn) * ahead;
+        line(from, way * length, 0.012)
+    })
+}
+
+/// A thin beam from a point.
+fn line(from: Vec3, delta: Vec3, width: f32) -> Transform {
+    Transform::from_translation(from + delta * 0.5)
+        .looking_to(delta.normalize_or(Vec3::Z), Vec3::Y)
+        .with_scale(Vec3::new(width, width, delta.length()))
+}
 
 /// Shows where a winding-up attack will land.
 fn telegraphs(
     mut commands: Commands,
     kit: Res<Kit>,
     player: Res<Player>,
+    arena: Res<Arena>,
+    director: Res<Director>,
     enemies: Query<(Entity, &Enemy, &Body, Option<&Telegraph>)>,
+    bodies: Query<&Body>,
     mut shapes: Query<&mut Transform, Without<Body>>,
 ) {
+    let ring = |at: Vec3, radius: f32, material: &Handle<RetroMaterial>| {
+        let at = at.with_y(arena.floor_at(at) + 0.05);
+        let transform = Transform::from_translation(at).with_scale(Vec3::new(radius, 1.0, radius));
+        (kit.ring.clone(), material.clone(), transform)
+    };
+    let beam = |transform: Transform, material: &Handle<RetroMaterial>| {
+        (kit.cube.clone(), material.clone(), transform)
+    };
     for (entity, enemy, body, telegraph) in &enemies {
         let winding = enemy.state == AiState::Approach && enemy.windup > 0.0;
-        let shape = match enemy.attack {
-            Attack::Shockwave | Attack::Slam | Attack::Burst if winding => {
-                let radius = enemy.attack.spec().commit_range + 1.0;
-                Some((
-                    kit.ring.clone(),
-                    kit.copper.clone(),
-                    Transform::from_translation(body.pos + Vec3::Y * 0.05)
-                        .with_scale(Vec3::new(radius, 1.0, radius)),
-                ))
+        // Whoever it is after: another monster when provoked, else the player.
+        let (feet, middle) = enemy
+            .grudge
+            .and_then(|(foe, _)| bodies.get(foe).ok())
+            .map_or((player.pos, player.center()), |foe| (foe.pos, foe.center()));
+        let from = body.center();
+        let spec = enemy.attack.spec();
+        let wanted: Vec<_> = match enemy.attack {
+            _ if !winding => Vec::new(),
+            Attack::Shockwave | Attack::Slam => {
+                vec![ring(body.pos, spec.commit_range + 1.0, &kit.copper)]
             }
-            Attack::Barrage if winding => Some((
-                kit.ring.clone(),
-                kit.sulfur.clone(),
-                Transform::from_translation(player.pos * Vec3::new(1.0, 0.0, 1.0) + Vec3::Y * 0.05)
-                    .with_scale(Vec3::splat(2.0 * (1.6 - enemy.progress() * 0.6))),
-            )),
+            Attack::Burst => {
+                let radius = BURST_RADIUS * director.blast_scale() + pt::RADIUS;
+                vec![ring(body.pos, radius, &kit.copper)]
+            }
+            // One ring for each patch of sulfur.
+            Attack::Barrage => {
+                let side = (middle - from).cross(Vec3::Y).normalize_or_zero() * 3.6;
+                let radius = 2.0 * (1.6 - enemy.progress() * 0.6);
+                [Vec3::ZERO, side, -side]
+                    .map(|offset| ring(feet + offset, radius, &kit.sulfur))
+                    .into()
+            }
+            Attack::Leap => vec![ring(feet, 2.0, &kit.copper)],
+            Attack::Rain => vec![ring(feet, 7.8, &kit.copper)],
+            Attack::Flood => vec![ring(body.pos, body.radius + 6.8, &kit.sulfur)],
+            Attack::Spiral => vec![ring(body.pos, body.radius + 1.5, &kit.sulfur)],
+            Attack::Summon => vec![ring(body.pos, body.radius + 1.5, &kit.copper)],
+            Attack::Sweep => fan(from, middle - from, [-0.7, 0.0, 0.7], 8.0)
+                .map(|t| beam(t, &kit.sulfur))
+                .into(),
+            Attack::Volley => fan(from, middle - from, [-0.56, 0.0, 0.56], 8.0)
+                .map(|t| beam(t, &kit.sulfur))
+                .into(),
             // A sighting line that thickens until the shot commits.
-            Attack::Bolt | Attack::Snipe | Attack::Hook | Attack::Charge if winding => {
-                let from = body.center();
-                let delta = player.center() - from;
-                let width = 0.008 + 0.022 * enemy.progress();
-                Some((
-                    kit.cube.clone(),
-                    if enemy.attack == Attack::Hook {
-                        kit.copper.clone()
-                    } else {
-                        kit.sulfur.clone()
-                    },
-                    Transform::from_translation(from + delta * 0.5)
-                        .looking_to(delta.normalize_or(Vec3::Z), Vec3::Y)
-                        .with_scale(Vec3::new(width, width, delta.length() * 0.9)),
-                ))
-            }
-            _ => None,
-        };
-        match (shape, telegraph) {
-            (Some((mesh, material, transform)), None) => {
-                let child = commands
-                    .spawn((Mesh3d(mesh), MeshMaterial3d(material), transform))
-                    .id();
-                commands.entity(entity).insert(Telegraph(child));
-            }
-            (Some((_, _, transform)), Some(Telegraph(child))) => {
-                if let Ok(mut current) = shapes.get_mut(*child) {
-                    *current = transform;
+            Attack::Bolt | Attack::Snipe | Attack::Hook | Attack::Charge => {
+                let mut width = 0.008 + 0.022 * enemy.progress();
+                let mut material = &kit.sulfur;
+                let mut delta = middle - from;
+                if enemy.attack == Attack::Hook {
+                    // The line only ever drags the player.
+                    delta = player.center() - from;
+                    material = &kit.copper;
+                } else if enemy.attack == Attack::Snipe {
+                    if let Ok(way) = Dir3::new(enemy.aim) {
+                        delta = *way * delta.length();
+                    }
+                    if enemy.windup > spec.windup - SNIPE_LOCK {
+                        // Locked: it will fire here whatever its mark does.
+                        width = 0.05;
+                        material = &kit.copper;
+                    }
                 }
+                vec![beam(line(from, delta * 0.9, width), material)]
             }
-            (None, Some(Telegraph(child))) => {
-                commands.entity(*child).despawn();
-                commands.entity(entity).remove::<Telegraph>();
+            _ => Vec::new(),
+        };
+        if let Some(Telegraph(children)) = telegraph {
+            if children.len() == wanted.len() {
+                for (&child, (_, material, transform)) in children.iter().zip(wanted) {
+                    if let Ok(mut current) = shapes.get_mut(child) {
+                        *current = transform;
+                        commands.entity(child).insert(MeshMaterial3d(material));
+                    }
+                }
+                continue;
             }
-            (None, None) => {}
+            // Removing it takes the old shapes with it.
+            commands.entity(entity).remove::<Telegraph>();
         }
+        if wanted.is_empty() {
+            continue;
+        }
+        let children = wanted
+            .into_iter()
+            .map(|(mesh, material, transform)| {
+                commands
+                    .spawn((Mesh3d(mesh), MeshMaterial3d(material), transform))
+                    .id()
+            })
+            .collect();
+        commands.entity(entity).insert(Telegraph(children));
     }
 }
 
@@ -906,8 +1052,10 @@ fn drop_telegraph(
     telegraphs: Query<&Telegraph>,
     mut commands: Commands,
 ) {
-    if let Ok(Telegraph(child)) = telegraphs.get(removed.entity) {
-        commands.entity(*child).try_despawn();
+    if let Ok(Telegraph(children)) = telegraphs.get(removed.entity) {
+        for &child in children {
+            commands.entity(child).try_despawn();
+        }
     }
 }
 
@@ -1096,7 +1244,7 @@ fn move_projectiles(
 }
 
 /// Whether a different level has been loaded since the last check.
-fn new_level(arena: Res<Arena>, mut last: Local<Option<u64>>) -> bool {
+pub(super) fn new_level(arena: Res<Arena>, mut last: Local<Option<u64>>) -> bool {
     last.replace(arena.id) != Some(arena.id)
 }
 
@@ -1149,5 +1297,24 @@ impl Plugin for ActorPlugin {
             .add_systems(Update, clear.run_if(new_level).before(spawn_monsters))
             .add_systems(OnEnter(Screen::MainMenu), clear)
             .add_systems(OnExit(Screen::GameOver), clear);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_body_keeps_its_hitbox_height_and_a_corpse_lands() {
+        let species = Species::Bellkeeper;
+        let height = species.spec().height;
+        assert_eq!(body_scale(species, height, false), scale(species));
+        assert_eq!(body_scale(species, height, true).y, scale(species).y * 0.62);
+
+        let (mut at, mut speed) = (Vec3::Y * 3.0, 0.0);
+        let landings = (0..120)
+            .filter(|_| drop_corpse(&mut at, &mut speed, 0.0, 1.0 / 60.0))
+            .count();
+        assert_eq!((at.y, landings), (0.0, 1));
     }
 }

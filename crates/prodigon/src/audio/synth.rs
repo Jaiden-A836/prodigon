@@ -76,8 +76,8 @@ impl Sfx {
         let mut all = vec![
             Hit, Kill, Gib, Ricochet, PlatingHit, HealthHit, Death, Heartbeat, RegenStart, Chime,
             Heal, Burst, Swing, Bash, Throw, Bounce, Explosion, Shove, Bite, Spit, Cannon, Slash,
-            Slam, Teleport, Step, Land, Slide, Splash, Jump, Click, Hover, Impact, Clunk, Alarm, Hiss,
-            Breath, Groan, Drip, Rise, Clear, Gate, Door,
+            Slam, Teleport, Step, Land, Slide, Splash, Jump, Click, Hover, Impact, Clunk, Alarm,
+            Hiss, Breath, Groan, Drip, Rise, Clear, Gate, Door,
         ];
         all.extend(Frame::ALL.iter().map(|&frame| Gun(frame)));
         for kind in Kind::ALL {

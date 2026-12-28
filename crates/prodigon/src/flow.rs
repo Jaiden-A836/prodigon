@@ -132,7 +132,8 @@ pub struct ScreenTime(pub f32);
 /// Freeze length before the Game Over panel appears and accepts input.
 pub const DEATH_FREEZE: f32 = 0.8;
 
-/// Set while the settings screen waits for a key to bind.
+/// Set while a screen takes Escape for itself: a key being bound, or a save
+/// being renamed.
 #[derive(Resource, Default)]
 pub struct Capturing(pub bool);
 
@@ -182,6 +183,7 @@ fn accelerators(
     state: Res<State<Screen>>,
     time: Res<ScreenTime>,
     capturing: Res<Capturing>,
+    campaign: Res<Campaign>,
     mut focus: MessageReader<bevy::window::WindowFocused>,
     mut intents: MessageWriter<Intent>,
 ) {
@@ -197,7 +199,13 @@ fn accelerators(
         Screen::GameOver if escape => Some(Intent::MainMenu),
         Screen::GameOver => (enter || keys.any_just_pressed([KeyCode::KeyR, KeyCode::Space]))
             .then_some(Intent::Restart),
-        Screen::Station | Screen::Debrief | Screen::Saves => escape.then_some(Intent::Back),
+        Screen::Station => escape.then_some(Intent::Back),
+        // Escape must not throw a reward away; it is taken or turned down.
+        Screen::Debrief => {
+            let owed = campaign.debrief.as_ref();
+            (escape && owed.is_none_or(|d| d.choices.is_empty())).then_some(Intent::Back)
+        }
+        Screen::Saves => (escape && !capturing.0).then_some(Intent::Back),
         Screen::Intro => None,
     };
     if let Some(intent) = intent {
@@ -239,6 +247,21 @@ fn watch_world(
     }
 }
 
+/// The request to act on, of those made this frame.
+fn first_valid(
+    from: Screen,
+    mut intents: Vec<Intent>,
+    origin: Screen,
+    intro_seen: bool,
+) -> Option<(Intent, Transition)> {
+    // Extraction is reported once, so a pause on the same frame cannot take
+    // its place.
+    intents.sort_by_key(|&i| i != Intent::Extracted);
+    intents
+        .into_iter()
+        .find_map(|i| Some((i, transition(from, i, origin, intro_seen)?)))
+}
+
 /// Carries out the first request that is valid for this screen.
 fn apply_intents(world: &mut World) {
     let intents: Vec<Intent> = world.resource_mut::<Messages<Intent>>().drain().collect();
@@ -251,10 +274,7 @@ fn apply_intents(world: &mut World) {
         campaign::save(world);
         return;
     }
-    let Some((intent, next)) = intents
-        .into_iter()
-        .find_map(|i| Some((i, transition(from, i, origin, intro_seen)?)))
-    else {
+    let Some((intent, next)) = first_valid(from, intents, origin, intro_seen) else {
         return;
     };
     // The arrival is over: it is never played again on this save.
@@ -272,7 +292,7 @@ fn apply_intents(world: &mut World) {
             return;
         }
         Transition::To(screen) => screen,
-        Transition::Home(screen) => {
+        Transition::Home(mut screen) => {
             // Walking out of a fight forfeits what was found, not what was
             // brought.
             // Leaving for the title keeps what was done at home.
@@ -282,6 +302,8 @@ fn apply_intents(world: &mut World) {
             if from == Screen::Debrief {
                 let mut campaign = world.resource_mut::<Campaign>();
                 campaign::claim(&mut campaign, None);
+                // The report's reward was taken before this.
+                campaign::save(world);
             }
             let back = screen == Screen::InGame && from != Screen::Paused;
             if !(back && campaign::resume(world)) {
@@ -291,6 +313,10 @@ fn apply_intents(world: &mut World) {
                     campaign::save(world);
                 }
                 campaign::go_home(world);
+                // A report quit before its reward was taken opens again.
+                if screen == Screen::InGame && world.resource::<Campaign>().debrief.is_some() {
+                    screen = Screen::Debrief;
+                }
             }
             screen
         }
@@ -369,6 +395,13 @@ mod tests {
             go(Screen::Settings, Intent::Back),
             Some(Transition::To(Screen::Paused))
         );
+    }
+
+    #[test]
+    fn a_pause_cannot_displace_extraction() {
+        let asked = vec![Intent::Pause, Intent::Extracted];
+        let chosen = first_valid(Screen::InGame, asked, Screen::MainMenu, true);
+        assert_eq!(chosen.map(|c| c.0), Some(Intent::Extracted));
     }
 
     #[test]

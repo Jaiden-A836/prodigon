@@ -40,6 +40,10 @@ struct View {
     slot: Slot,
     /// The open tab at the quartermaster.
     stock: usize,
+    /// The page of loose parts on the bench.
+    shelf: usize,
+    /// The weapon on the wall that one more click breaks up.
+    breaking: Option<usize>,
 }
 
 fn label(ui: &Ui, at: Pos2, size: f32, tint: palette::Rgb, content: impl ToString) {
@@ -74,16 +78,21 @@ fn parts(gun: &Gun) -> String {
     all.join(" / ")
 }
 
-/// Name, grade, parts and what it does, in four rows.
-fn describe(ui: &Ui, at: Pos2, gun: &Gun) {
-    label(ui, at, 16.0, bench::tint(gun.rarity), gun.name());
+/// Name, grade, parts and what it does, in four rows no wider than `width`.
+fn describe(ui: &Ui, at: Pos2, gun: &Gun, width: f32) {
+    let line = |y: f32, size: f32, tint: palette::Rgb, content: String| {
+        let letters = widgets::columns(width, size.max(14.0));
+        let at = at + Vec2::Y * y;
+        label(ui, at, size, tint, widgets::clip(&content, letters));
+    };
+    line(0.0, 16.0, bench::tint(gun.rarity), gun.name());
     let grade = format!(
         "{} {}  MARK {}",
         gun.rarity.name(),
         gun.frame.spec().name,
         gun.mark
     );
-    label(ui, at + Vec2::Y * 18.0, 13.0, palette::PARCHMENT, grade);
+    line(18.0, 13.0, palette::PARCHMENT, grade);
     let rule = match gun.twist {
         Some(twist) => format!("{}: {}", twist.name(), twist.note()),
         None => format!(
@@ -92,8 +101,8 @@ fn describe(ui: &Ui, at: Pos2, gun: &Gun) {
             gun.frame.spec().secondary
         ),
     };
-    label(ui, at + Vec2::Y * 33.0, 13.0, palette::PARCHMENT, parts(gun));
-    label(ui, at + Vec2::Y * 48.0, 13.0, palette::GOLD, rule);
+    line(33.0, 13.0, palette::PARCHMENT, parts(gun));
+    line(48.0, 13.0, palette::GOLD, rule);
 }
 
 /// The title and details shown for one mission on offer.
@@ -128,12 +137,23 @@ fn lift(
     sounds: &mut UiSounds,
     intents: &mut MessageWriter<Intent>,
 ) {
-    let Some(offer) = campaign.offers.get(campaign.chosen) else {
+    if !campaign.marked {
+        label(ui, at, 22.0, palette::BONE, "THE SLIPGATE IS SHUT");
+        let hint = "PICK A MISSION AT THE TABLE TO OPEN IT.";
+        label(ui, at + Vec2::Y * 36.0, 16.0, palette::PARCHMENT, hint);
+        return;
+    }
+    let Some(offer) = campaign.picked() else {
         return;
     };
-    let (title, _) = offer_lines(offer);
+    let (title, _) = offer_lines(&offer);
     label(ui, at, 22.0, palette::BONE, title);
-    let guns = campaign.profile.arsenal().guns;
+    let mut guns = campaign.profile.arsenal().guns;
+    // The daily war hands out its own weapons.
+    if let Some(day) = offer.daily {
+        guns[0] = Some(Gun::plain(Frame::Stub));
+        guns[1..].copy_from_slice(&prodigon_sim::campaign::daily(day).1);
+    }
     for (i, gun) in guns.iter().flatten().enumerate() {
         let top = at + Vec2::Y * (60.0 + i as f32 * 30.0);
         label(ui, top, 18.0, palette::PARCHMENT, gun.name());
@@ -143,7 +163,11 @@ fn lift(
         at + Vec2::Y * 352.0,
         12.0,
         palette::COPPER,
-        "DIE AND YOU LOSE WHAT YOU CARRY",
+        if offer.daily.is_some() {
+            "NOTHING IS AT STAKE. YOUR TIME IS KEPT."
+        } else {
+            "DIE AND YOU LOSE WHAT YOU CARRY"
+        },
     );
     let size = Vec2::new(260.0, 48.0);
     if button(ui, at + Vec2::Y * 380.0, size, "STEP THROUGH", true, sounds) {
@@ -152,22 +176,22 @@ fn lift(
 }
 
 /// The controls for turning through a long list.
-fn pages(ui: &mut Ui, at: Pos2, count: usize, view: &mut View, sounds: &mut UiSounds) {
-    let total = count.div_ceil(PAGE).max(1);
-    view.page = view.page.min(total - 1);
+fn pages(ui: &mut Ui, at: Pos2, count: usize, per: usize, page: &mut usize, sounds: &mut UiSounds) {
+    let total = count.div_ceil(per).max(1);
+    *page = (*page).min(total - 1);
     let size = Vec2::new(60.0, 28.0);
     if button(ui, at, size, "<", false, sounds) {
-        view.page = view.page.saturating_sub(1);
+        *page = page.saturating_sub(1);
     }
     label(
         ui,
         at + Vec2::new(72.0, 14.0),
         13.0,
         palette::PARCHMENT,
-        format!("{}/{total}", view.page + 1),
+        format!("{}/{total}", *page + 1),
     );
     if button(ui, at + Vec2::X * 130.0, size, ">", false, sounds) {
-        view.page = (view.page + 1).min(total - 1);
+        *page = (*page + 1).min(total - 1);
     }
 }
 
@@ -179,10 +203,11 @@ fn armory(ui: &mut Ui, at: Pos2, profile: &mut Profile, view: &mut View, sounds:
         label(ui, top, 13.0, palette::SLATE, format!("SLOT {}", slot + 2));
         match profile.loadout[slot] {
             Some(gun) => {
-                describe(ui, top + Vec2::Y * 18.0, &gun);
+                describe(ui, top + Vec2::Y * 18.0, &gun, 440.0);
                 let under = top + Vec2::Y * 80.0;
                 if button(ui, under, Vec2::new(100.0, 22.0), "HANG UP", false, sounds) {
                     profile.unequip(slot);
+                    view.breaking = None;
                 }
             }
             None => label(ui, top + Vec2::Y * 22.0, 13.0, palette::STONE_DARK, "EMPTY"),
@@ -197,7 +222,12 @@ fn armory(ui: &mut Ui, at: Pos2, profile: &mut Profile, view: &mut View, sounds:
         format!("ON THE WALL {}/{}", profile.armory.len(), profile.racks()),
     );
     let over = right + Vec2::new(250.0, -14.0);
-    pages(ui, over, profile.armory.len(), view, sounds);
+    let was = view.page;
+    let count = profile.armory.len();
+    pages(ui, over, count, PAGE, &mut view.page, sounds);
+    if view.page != was {
+        view.breaking = None;
+    }
     let shown: Vec<(usize, Gun)> = profile
         .armory
         .iter()
@@ -208,24 +238,42 @@ fn armory(ui: &mut Ui, at: Pos2, profile: &mut Profile, view: &mut View, sounds:
         .collect();
     for (row, (rack, gun)) in shown.into_iter().enumerate() {
         let top = right + Vec2::Y * (30.0 + row as f32 * 54.0);
-        label(ui, top + Vec2::Y * 6.0, 13.0, palette::BONE, gun.name());
+        // A long name takes a second row and pushes the grade down.
+        let mut name = widgets::wrap(&gun.name(), 31);
+        if name.len() > 2 {
+            name[1] = widgets::clip(&name[1..].join(" "), 31);
+            name.truncate(2);
+        }
+        for (line, words) in name.iter().enumerate() {
+            let at = top + Vec2::Y * (5.0 + line as f32 * 15.0);
+            label(ui, at, 13.0, palette::BONE, words);
+        }
         label(
             ui,
-            top + Vec2::Y * 22.0,
+            top + Vec2::Y * (5.0 + name.len() as f32 * 15.0),
             12.0,
             palette::PARCHMENT,
             format!("{} {}", gun.rarity.name(), gun.frame.spec().name),
         );
         for slot in 0..CARRIED {
-            let at = top + Vec2::new(290.0 + slot as f32 * 34.0, 0.0);
+            let at = top + Vec2::new(270.0 + slot as f32 * 34.0, 0.0);
             let number = (slot + 2).to_string();
             if button(ui, at, Vec2::new(30.0, 28.0), &number, false, sounds) {
                 profile.equip(rack, slot);
+                view.breaking = None;
             }
         }
+        // Breaking up cannot be undone, so it takes a second click.
         let at = top + Vec2::X * 398.0;
-        if button(ui, at, Vec2::new(46.0, 28.0), "X", false, sounds) {
-            profile.break_up(rack);
+        let armed = view.breaking == Some(rack);
+        let mark = if armed { "SURE?" } else { "X" };
+        if button(ui, at, Vec2::new(46.0, 28.0), mark, armed, sounds) {
+            if armed {
+                profile.break_up(rack);
+                view.breaking = None;
+            } else {
+                view.breaking = Some(rack);
+            }
         }
     }
     label(
@@ -233,7 +281,7 @@ fn armory(ui: &mut Ui, at: Pos2, profile: &mut Profile, view: &mut View, sounds:
         at + Vec2::Y * 430.0,
         13.0,
         palette::SLATE,
-        "2/3/4 CARRY IT.  X BREAKS IT INTO IRON.",
+        "2/3/4 CARRY IT.  X TWICE BREAKS IT UP.",
     );
 }
 
@@ -283,7 +331,12 @@ fn weapon_stock(
     view: &mut View,
     sounds: &mut UiSounds,
 ) {
-    let title = format!("PLAIN WEAPONS, {} IRON", Profile::PRICE);
+    let title = format!(
+        "PLAIN WEAPONS, {} IRON  WALL {}/{}",
+        Profile::PRICE,
+        profile.armory.len(),
+        profile.racks()
+    );
     label(ui, at, 14.0, palette::SULFUR, title);
     let stock: Vec<Frame> = profile
         .unlocked
@@ -295,7 +348,8 @@ fn weapon_stock(
         let at = at + Vec2::Y * 30.0;
         label(ui, at, 13.0, palette::PARCHMENT, "NOTHING UNLOCKED YET");
     }
-    pages(ui, at + Vec2::Y * 240.0, stock.len(), view, sounds);
+    let below = at + Vec2::Y * 240.0;
+    pages(ui, below, stock.len(), PAGE, &mut view.page, sounds);
     let shown = stock.into_iter().skip(view.page * PAGE).take(PAGE);
     for (i, frame) in shown.enumerate() {
         let spec = frame.spec();
@@ -394,7 +448,9 @@ fn suit_stock(
     sounds: &mut UiSounds,
 ) {
     label(ui, at, 14.0, palette::SULFUR, "SUIT MODULES, TWO WORN");
-    pages(ui, at + Vec2::Y * 240.0, Module::ALL.len(), view, sounds);
+    let below = at + Vec2::Y * 240.0;
+    let count = Module::ALL.len();
+    pages(ui, below, count, PAGE, &mut view.page, sounds);
     let shown = Module::ALL.iter().skip(view.page * PAGE).take(PAGE);
     for (i, &module) in shown.enumerate() {
         let top = at + Vec2::new((i % 2) as f32 * 210.0, 14.0 + (i / 2) as f32 * 50.0);
@@ -588,6 +644,7 @@ fn station(
     mut intents: MessageWriter<Intent>,
 ) -> Result {
     if *state.get() != Screen::Station {
+        view.breaking = None;
         return Ok(());
     }
     let Some(station) = campaign.station else {
@@ -680,23 +737,42 @@ fn debrief(
             }
             return;
         }
-        let prompt = "TAKE ONE FOR THE WALL";
+        let (held, racks) = (campaign.profile.armory.len(), campaign.profile.racks());
+        let full_wall = held >= racks;
+        let prompt = if full_wall {
+            format!("THE WALL IS FULL ({held}/{racks}). WHAT YOU TAKE IS BROKEN FOR IRON")
+        } else {
+            format!("TAKE ONE FOR THE WALL ({held}/{racks})")
+        };
         label(ui, at + Vec2::Y * 34.0, 14.0, palette::PARCHMENT, prompt);
+        // A long list goes in two columns, to stay on the plate.
+        let across = if report.choices.len() > 4 { 2 } else { 1 };
+        let rows = report.choices.len().div_ceil(across);
+        let pitch = (360.0 / rows as f32).min(90.0);
         for (i, gun) in report.choices.iter().enumerate() {
-            let top = at + Vec2::Y * (66.0 + i as f32 * 90.0);
-            describe(ui, top, gun);
-            let take = top + Vec2::new(720.0, 4.0);
-            if button(
-                ui,
-                take,
-                Vec2::new(140.0, 40.0),
-                "TAKE",
-                i == 0,
-                &mut sounds,
-            ) {
+            let (column, row) = (i % across, i / across);
+            let top = at + Vec2::new(column as f32 * 450.0, 66.0 + row as f32 * pitch);
+            let (width, take, size) = if across > 1 {
+                (430.0, Vec2::new(320.0, 9.0), Vec2::new(110.0, 18.0))
+            } else {
+                (700.0, Vec2::new(720.0, 4.0), Vec2::new(140.0, 40.0))
+            };
+            describe(ui, top, gun, width);
+            let verb = if full_wall {
+                format!("BREAK +{}", gun.worth())
+            } else {
+                "TAKE".into()
+            };
+            if button(ui, top + take, size, &verb, i == 0, &mut sounds) {
                 campaign::claim(&mut campaign, Some(*gun));
                 intents.write(Intent::Back);
             }
+        }
+        let none = at + Vec2::Y * (66.0 + rows as f32 * pitch);
+        let size = Vec2::new(200.0, 40.0);
+        if button(ui, none, size, "TAKE NOTHING", false, &mut sounds) {
+            campaign::claim(&mut campaign, None);
+            intents.write(Intent::Back);
         }
     });
     Ok(())

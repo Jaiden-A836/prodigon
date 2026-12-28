@@ -1,6 +1,6 @@
 //! Player settings and save data, persisted as JSON.
 
-use std::{fs, path::PathBuf};
+use std::{fs, io::Write as _, path::PathBuf};
 
 use crate::{campaign::Campaign, saves::Saves};
 use bevy::{
@@ -120,9 +120,30 @@ impl Store {
         match fs::read_to_string(&path) {
             Ok(text) => serde_json::from_str(&text).unwrap_or_else(|error| {
                 warn!("ignoring unreadable {}: {error}", path.display());
-                T::default()
+                self.read_guarded(name).unwrap_or_default()
             }),
             Err(_) => T::default(),
+        }
+    }
+
+    /// Whether a guarded file or its copy is on disk, readable or not.
+    pub fn exists(&self, name: &str) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|d| d.join(name).exists() || d.join(format!("{name}.bak")).exists())
+    }
+
+    /// Sets a guarded file and its copy aside, so they are never read again.
+    pub fn retire(&self, name: &str) {
+        let Some(dir) = &self.0 else {
+            return;
+        };
+        for name in [name.to_string(), format!("{name}.bak")] {
+            if let Err(error) = fs::rename(dir.join(&name), dir.join(format!("{name}.imported")))
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                warn!("could not set {name} aside: {error}");
+            }
         }
     }
 
@@ -171,37 +192,38 @@ impl Store {
         Self(Some(dir))
     }
 
-    /// Writes a file so that a crash half way leaves the old one whole.
-    pub fn save_guarded<T: Serialize>(&self, name: &str, value: &T) {
+    /// Writes a file so that a crash half way leaves the old one whole. Says
+    /// whether it was written.
+    pub fn save_guarded<T: Serialize>(&self, name: &str, value: &T) -> bool {
         let Some(dir) = &self.0 else {
-            return;
+            return true;
         };
         let (target, fresh) = (dir.join(name), dir.join(format!("{name}.new")));
         let written = fs::create_dir_all(target.parent().unwrap_or(dir))
             .and_then(|()| serde_json::to_string_pretty(value).map_err(std::io::Error::from))
-            .and_then(|text| fs::write(&fresh, text))
+            .and_then(|text| {
+                let mut file = fs::File::create(&fresh)?;
+                file.write_all(text.as_bytes())?;
+                file.sync_all()
+            })
             .and_then(|()| {
-                if target.exists() {
+                // A damaged file must not replace a good copy.
+                let whole = fs::read_to_string(&target)
+                    .is_ok_and(|old| serde_json::from_str::<serde::de::IgnoredAny>(&old).is_ok());
+                if whole {
                     fs::copy(&target, dir.join(format!("{name}.bak")))?;
                 }
                 fs::rename(&fresh, &target)
             });
-        if let Err(error) = written {
+        if let Err(error) = &written {
             warn!("could not save {name}: {error}");
         }
+        written.is_ok()
     }
 
     /// Writes a value so it survives a restart.
-    pub fn save<T: Serialize>(&self, name: &str, value: &T) {
-        let Some(dir) = &self.0 else {
-            return;
-        };
-        let written = fs::create_dir_all(dir)
-            .and_then(|()| serde_json::to_string_pretty(value).map_err(std::io::Error::from))
-            .and_then(|text| fs::write(dir.join(name), text));
-        if let Err(error) = written {
-            warn!("could not save {name}: {error}");
-        }
+    pub fn save<T: Serialize>(&self, name: &str, value: &T) -> bool {
+        self.save_guarded(name, value)
     }
 }
 

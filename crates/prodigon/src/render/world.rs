@@ -5,7 +5,7 @@ mod level;
 mod scenery;
 mod theme;
 
-use bevy::prelude::*;
+use bevy::{platform::collections::HashMap, prelude::*};
 use prodigon_sim::boss::Ground;
 use prodigon_sim::mission::Mission;
 use prodigon_sim::world::Condition;
@@ -48,19 +48,21 @@ pub struct WorldPlugin;
 impl Plugin for WorldPlugin {
     /// Registers level construction and animation.
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, dust).add_systems(
-            Update,
-            (
-                (rebuild, (fixtures::furnish, scenery::hang))
-                    .chain()
-                    .run_if(resource_exists_and_changed::<Arena>),
-                fixtures::animate.run_if(resource_exists::<Arena>),
-                scenery::work.run_if(resource_exists::<Arena>),
-                animate_relay,
-                drift,
-                light_mood,
-            ),
-        );
+        app.init_resource::<LevelLights>()
+            .add_systems(Startup, dust)
+            .add_systems(
+                Update,
+                (
+                    (rebuild, (fixtures::furnish, scenery::hang))
+                        .chain()
+                        .run_if(resource_exists_and_changed::<Arena>),
+                    fixtures::animate.run_if(resource_exists::<Arena>),
+                    scenery::work.run_if(resource_exists::<Arena>),
+                    animate_relay,
+                    drift,
+                    light_mood,
+                ),
+            );
     }
 }
 
@@ -69,6 +71,21 @@ struct Light {
     pos: Vec3,
     color: Vec3,
     range: f32,
+}
+
+/// The lamps of the level as it was built, tinted as the mission has them, for
+/// lighting what moves about in it.
+#[derive(Resource, Default)]
+pub struct LevelLights {
+    id: u64,
+    lights: Vec<Light>,
+}
+
+impl LevelLights {
+    /// Which layout these lamps hang in.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
 }
 
 fn linear(color: palette::Rgb) -> Vec3 {
@@ -102,10 +119,10 @@ fn lights(arena: &Arena) -> Vec<Light> {
 }
 
 /// Approximate light falling on a body standing at a point.
-pub fn light_at(arena: &Arena, point: Vec3) -> Vec3 {
+pub fn light_at(level: &LevelLights, arena: &Arena, point: Vec3) -> Vec3 {
     let from = point + Vec3::Y;
     let mut total = Vec3::splat(0.4);
-    for light in lights(arena) {
+    for light in &level.lights {
         let falloff = (1.0 - from.distance(light.pos) / light.range).max(0.0);
         if falloff > 0.0 && arena.line_of_sight(from, light.pos) {
             total += light.color * falloff * falloff * 0.9;
@@ -218,6 +235,7 @@ fn rebuild(
     mut materials: ResMut<Assets<RetroMaterial>>,
     mut built: Local<Option<u64>>,
     mission: Option<Res<Mission>>,
+    mut level_lights: ResMut<LevelLights>,
 ) {
     // A restart reinserts the same module; keep its baked mesh.
     if *built == Some(arena.id) && !old.is_empty() {
@@ -257,6 +275,10 @@ fn rebuild(
     for light in &mut lights {
         light.color *= cast * gloom;
     }
+    *level_lights = LevelLights {
+        id: arena.id,
+        lights: lights.clone(),
+    };
     let lit = |p: Vec3, n: Vec3| bake(&arena, &lights, p, n);
     let molten = materials.add(RetroMaterial {
         params: RetroParams {
@@ -289,14 +311,19 @@ fn rebuild(
         texture: textures.get(Tex::Plate),
     });
     // Level geometry takes the flickering torchlight; props do not.
+    // One material to each look: pieces that match share it.
+    let plain = |tex: Tex, baked: bool| RetroMaterial {
+        params: RetroParams {
+            torch: Vec4::W * f32::from(u8::from(baked)),
+            ..default()
+        },
+        texture: textures.get(tex),
+    };
+    let mut made: HashMap<(Tex, bool), Handle<RetroMaterial>> = HashMap::default();
     let mut surface = |tex: Tex, baked: bool| {
-        materials.add(RetroMaterial {
-            params: RetroParams {
-                torch: Vec4::W * f32::from(u8::from(baked)),
-                ..default()
-            },
-            texture: textures.get(tex),
-        })
+        made.entry((tex, baked))
+            .or_insert_with(|| materials.add(plain(tex, baked)))
+            .clone()
     };
 
     let root = commands
@@ -543,7 +570,8 @@ fn rebuild(
         let segment = add(
             &mut commands,
             cube.clone(),
-            surface(Tex::Grime, false),
+            // Each segment lights on its own, so none is shared.
+            materials.add(plain(Tex::Grime, false)),
             Transform::from_translation(relay + Vec3::new(0.0, 0.04, 0.9 + i as f32 * 1.1))
                 .with_scale(Vec3::new(0.22, 0.08, 0.95)),
         );

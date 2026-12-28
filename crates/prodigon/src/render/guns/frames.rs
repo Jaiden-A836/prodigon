@@ -224,6 +224,19 @@ fn harpoon() -> Rig {
     let mut body = receiver(tile::WOOD, 0.055, 0.3);
     collar(&mut body, tile::RUST, 0.085, -0.03, -0.05, 0.05, 0.11);
     collar(&mut body, tile::BRASS, 0.085, -0.03, -0.05, 0.02, 0.14);
+    // The winch's axle, and the channel the spear rides in.
+    part(
+        &mut body,
+        tile::IRON,
+        [0.05, -0.03, -0.05],
+        [0.07, 0.02, 0.02],
+    );
+    part(
+        &mut body,
+        tile::WOOD,
+        [0.0, 0.035, -0.17],
+        [0.024, 0.045, 0.3],
+    );
     let mut spear = blank();
     bar(
         &mut spear,

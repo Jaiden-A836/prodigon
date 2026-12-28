@@ -5,7 +5,7 @@ use bevy_egui::{
     EguiContexts, EguiPrimaryContextPass,
     egui::{Align2, Order, Pos2, Vec2},
 };
-use prodigon_sim::{events::SimEvent, story::Speaker};
+use prodigon_sim::{arena::Arena, events::SimEvent, story::Speaker};
 
 use super::{UiSet, widgets};
 use crate::{flow::Screen, palette};
@@ -34,9 +34,30 @@ impl Plugin for CaptionPlugin {
 }
 
 /// Takes up whatever was last said and lets it fade.
-fn hear(time: Res<Time>, mut events: MessageReader<SimEvent>, mut caption: ResMut<Caption>) {
+fn hear(
+    time: Res<Time>,
+    state: Res<State<Screen>>,
+    arena: Res<Arena>,
+    mut events: MessageReader<SimEvent>,
+    mut caption: ResMut<Caption>,
+    mut level: Local<Option<u64>>,
+) {
+    // Nothing said carries over into another run.
+    if level.replace(arena.id) != Some(arena.id) {
+        caption.0 = None;
+    }
+    if matches!(
+        state.get(),
+        Screen::MainMenu | Screen::Intro | Screen::GameOver
+    ) {
+        caption.0 = None;
+        events.clear();
+        return;
+    }
     if let Some((_, _, left)) = &mut caption.0 {
-        *left -= time.delta_secs();
+        if *state.get() == Screen::InGame {
+            *left -= time.delta_secs();
+        }
         if *left <= 0.0 {
             caption.0 = None;
         }
@@ -46,23 +67,6 @@ fn hear(time: Res<Time>, mut events: MessageReader<SimEvent>, mut caption: ResMu
             caption.0 = Some((who, line, HOLD));
         }
     }
-}
-
-/// Breaks a line into rows that fit.
-fn rows(line: &str) -> Vec<String> {
-    let mut rows = vec![String::new()];
-    for word in line.split_whitespace() {
-        let row = rows.last_mut().expect("there is always a row");
-        if !row.is_empty() && row.len() + 1 + word.len() > ROW {
-            rows.push(word.to_uppercase());
-        } else {
-            if !row.is_empty() {
-                row.push(' ');
-            }
-            row.push_str(&word.to_uppercase());
-        }
-    }
-    rows
 }
 
 /// Puts the current spoken line on screen.
@@ -82,7 +86,7 @@ fn draw(mut contexts: EguiContexts, caption: Res<Caption>) -> Result {
             widgets::color(palette::SULFUR),
             who.name(),
         );
-        for row in rows(line) {
+        for row in widgets::wrap(&line.to_uppercase(), ROW) {
             at += Vec2::Y * 22.0;
             widgets::text(
                 painter,
@@ -104,8 +108,9 @@ mod tests {
     #[test]
     fn long_lines_wrap_without_losing_words() {
         let line = "Prodigon rebuilds every body it reaches. We stand on its lid, and we stay.";
-        let wrapped = rows(line);
+        let line = line.to_uppercase();
+        let wrapped = widgets::wrap(&line, ROW);
         assert!(wrapped.len() == 2 && wrapped.iter().all(|r| r.len() <= ROW));
-        assert_eq!(wrapped.join(" "), line.to_uppercase());
+        assert_eq!(wrapped.join(" "), line);
     }
 }

@@ -10,7 +10,7 @@ use prodigon_sim::base::Base;
 use super::{UiSet, UiSounds, widgets};
 use crate::{
     campaign::Campaign,
-    flow::{Intent, Screen, SettingsOrigin},
+    flow::{Capturing, Intent, Screen, SettingsOrigin},
     palette,
     saves::{self, Entry, NAME_LENGTH, Saves},
     settings::Store,
@@ -73,6 +73,8 @@ fn screen(
     state: Res<State<Screen>>,
     origin: Res<SettingsOrigin>,
     base: Option<Res<Base>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut capturing: ResMut<Capturing>,
     store: Res<Store>,
     mut saves: ResMut<Saves>,
     mut campaign: ResMut<Campaign>,
@@ -81,12 +83,20 @@ fn screen(
     mut intents: MessageWriter<Intent>,
 ) -> Result {
     if *state.get() != Screen::Saves {
+        if view.renaming.is_some() {
+            capturing.0 = false;
+        }
         *view = View::default();
         return Ok(());
     }
     let ctx = contexts.ctx_mut()?;
-    // Saving into a slot only makes sense with a game under way.
-    let playing = origin.0 != Screen::MainMenu && base.is_some();
+    if view.renaming.is_some() && keys.just_pressed(KeyCode::Escape) {
+        view.renaming = None;
+        capturing.0 = false;
+    }
+    let under_way = origin.0 != Screen::MainMenu;
+    // Saving into a slot only makes sense from the base.
+    let playing = under_way && base.is_some();
     widgets::screen(ctx, "saves", Order::Middle, |ui, full| {
         ui.painter()
             .rect_filled(full, 0.0, Color32::from_black_alpha(150));
@@ -208,7 +218,7 @@ fn screen(
             }
             next += 1;
             // The game under way cannot be deleted from inside itself.
-            if !(current && playing) {
+            if !(current && under_way) {
                 let label = if view.sure == Some(Action::Delete) {
                     "SURE? DELETE"
                 } else {
@@ -256,6 +266,13 @@ fn screen(
         if widgets::button(ui, rect, "BACK", 20.0, false, &mut sounds.0) {
             intents.write(Intent::Back);
         }
+        if saves.failed {
+            let at = Pos2::new(corner.x, foot + 56.0);
+            let notice = "SAVE FAILED - PROGRESS IS NOT BEING KEPT";
+            text(ui, at, 14.0, palette::SULFUR, notice);
+        }
     });
+    // Escape cancels the name being typed rather than leaving the screen.
+    capturing.0 = view.renaming.is_some();
     Ok(())
 }

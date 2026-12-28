@@ -9,6 +9,9 @@ use prodigon_sim::{
 use super::{PAGE, View, button, label, pages};
 use crate::{palette, ui::UiSounds, ui::widgets};
 
+/// Loose parts listed on one page of the shelf.
+const SHELF: usize = 4;
+
 /// The muted colour of a grade.
 pub(super) fn tint(rarity: Rarity) -> palette::Rgb {
     match rarity {
@@ -65,14 +68,17 @@ pub(super) fn workbench(
         label(ui, at, 14.0, palette::PARCHMENT, note);
         return;
     }
-    pages(ui, at, profile.armory.len(), view, sounds);
+    let count = profile.armory.len();
+    pages(ui, at, count, PAGE, &mut view.page, sounds);
     view.bench = view.bench.min(profile.armory.len() - 1);
     let listed = profile.armory.iter().enumerate().skip(view.page * PAGE);
     for (row, (rack, gun)) in listed.take(PAGE).enumerate() {
         let top = at + Vec2::Y * (40.0 + row as f32 * 46.0);
         let size = Vec2::new(330.0, 34.0);
-        if button(ui, top, size, &gun.name(), view.bench == rack, sounds) {
+        let name = widgets::clip(&gun.name(), 34);
+        if button(ui, top, size, &name, view.bench == rack, sounds) {
             view.bench = rack;
+            view.shelf = 0;
         }
         pips(ui, top + Vec2::new(8.0, 35.0), gun.rarity);
     }
@@ -131,6 +137,7 @@ pub(super) fn workbench(
             sounds,
         ) {
             view.slot = slot;
+            view.shelf = 0;
         }
     }
 
@@ -149,24 +156,28 @@ pub(super) fn workbench(
         .copied()
         .enumerate()
         .filter(|(_, p)| p.slot() == view.slot && p.fits(gun.frame))
-        .take(4)
         .collect();
+    if loose.len() > SHELF {
+        let over = shelf + Vec2::new(210.0, -14.0);
+        pages(ui, over, loose.len(), SHELF, &mut view.shelf, sounds);
+    }
+    view.shelf = view.shelf.min(loose.len().saturating_sub(1) / SHELF);
     if loose.is_empty() {
         let at = shelf + Vec2::Y * 30.0;
         label(ui, at, 13.0, palette::STONE, "NONE THAT FIT");
     }
-    for (row, (index, piece)) in loose.into_iter().enumerate() {
+    let shown = loose.into_iter().skip(view.shelf * SHELF).take(SHELF);
+    for (row, (index, piece)) in shown.enumerate() {
         let top = shelf + Vec2::Y * (16.0 + row as f32 * 32.0);
         if button(ui, top, Vec2::new(180.0, 28.0), piece.name(), false, sounds) {
             profile.fit_part(view.bench, index);
         }
-        label(
-            ui,
-            top + Vec2::new(188.0, 14.0),
-            12.0,
-            palette::PARCHMENT,
-            piece.note(),
-        );
+        let note = widgets::wrap(piece.note(), 35);
+        let first = if note.len() > 1 { 7.0 } else { 14.0 };
+        for (line, words) in note.iter().enumerate() {
+            let at = top + Vec2::new(188.0, first + line as f32 * 14.0);
+            label(ui, at, 12.0, palette::PARCHMENT, words);
+        }
         let scrap = top + Vec2::X * 490.0;
         if button(ui, scrap, Vec2::new(52.0, 28.0), "X", false, sounds) {
             profile.break_part(index);

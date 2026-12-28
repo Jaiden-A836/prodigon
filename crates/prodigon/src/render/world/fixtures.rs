@@ -114,11 +114,21 @@ pub fn furnish(
         },
         texture: textures.get(Tex::Plate),
     });
-    let mut material = |tex: Tex| {
-        materials.add(RetroMaterial {
+    // Matching pieces share a material; what changes its look needs its own.
+    let mut made: Vec<(Tex, Handle<RetroMaterial>)> = Vec::new();
+    let mut material = |tex: Tex, own: bool| {
+        let shared = made.iter().find(|m| m.0 == tex && !own);
+        if let Some((_, handle)) = shared {
+            return handle.clone();
+        }
+        let handle = materials.add(RetroMaterial {
             params: RetroParams::default(),
             texture: textures.get(tex),
-        })
+        });
+        if !own {
+            made.push((tex, handle.clone()));
+        }
+        handle
     };
     let cube = meshes.add(unit_cube());
     for (index, door) in arena.doors.iter().enumerate() {
@@ -146,6 +156,7 @@ pub fn furnish(
                 Mesh3d(meshes.add(slab.build())),
                 MeshMaterial3d(material(
                     super::theme::of(arena.name).texture(BlockKind::Wall),
+                    false,
                 )),
                 Transform::from_translation(centre),
                 ChildOf(root),
@@ -158,14 +169,14 @@ pub fn furnish(
             .spawn((
                 DoorSlab(index),
                 Mesh3d(meshes.add(slab.build())),
-                MeshMaterial3d(material(Tex::Plate)),
+                MeshMaterial3d(material(Tex::Plate, false)),
                 Transform::from_translation(centre - Vec3::Y * sunk),
                 ChildOf(root),
             ))
             .id();
         commands.spawn((
             Mesh3d(meshes.add(bands.build())),
-            MeshMaterial3d(material(Tex::Rust)),
+            MeshMaterial3d(material(Tex::Rust, false)),
             Transform::default(),
             ChildOf(entity),
         ));
@@ -177,7 +188,7 @@ pub fn furnish(
         commands.spawn((
             DoorLamp(index),
             Mesh3d(cube.clone()),
-            MeshMaterial3d(material(Tex::Flat)),
+            MeshMaterial3d(material(Tex::Flat, true)),
             Transform::from_xyz(0.0, -1.6, 0.0).with_scale(lamp),
             ChildOf(entity),
         ));
@@ -191,7 +202,7 @@ pub fn furnish(
         commands.spawn((
             LiftPlate(index),
             Mesh3d(meshes.add(plate.build())),
-            MeshMaterial3d(material(Tex::Grate)),
+            MeshMaterial3d(material(Tex::Grate, false)),
             Transform::from_translation(lift_at(lift)),
             ChildOf(root),
         ));
@@ -203,7 +214,7 @@ pub fn furnish(
             plate.cuboid(-half, half, 1.0, 1.0, shade);
             commands.spawn((
                 Mesh3d(meshes.add(plate.build())),
-                MeshMaterial3d(material(tex)),
+                MeshMaterial3d(material(tex, false)),
                 Transform::from_translation(pad + Vec3::Y * high / 2.0),
                 ChildOf(root),
             ));
@@ -225,7 +236,7 @@ pub fn furnish(
             commands.spawn((
                 SideThing { row, spot },
                 Mesh3d(meshes.add(thing.build())),
-                MeshMaterial3d(material(tex)),
+                MeshMaterial3d(material(tex, false)),
                 Transform::from_translation(spot + Vec3::Y * size.y / 2.0),
                 ChildOf(root),
             ));
@@ -241,7 +252,7 @@ pub fn furnish(
         commands.spawn((
             CacheThing,
             Mesh3d(meshes.add(thing.build())),
-            MeshMaterial3d(material(Tex::Hazard)),
+            MeshMaterial3d(material(Tex::Hazard, false)),
             Transform::from_translation(cache.spot + Vec3::Y * size.y / 2.0),
             ChildOf(root),
         ));
@@ -255,7 +266,7 @@ pub fn furnish(
                 part.cuboid(centre - size / 2.0, centre + size / 2.0, 1.0, 1.2, shade);
                 commands.spawn((
                     Mesh3d(meshes.add(part.build())),
-                    MeshMaterial3d(material(tex)),
+                    MeshMaterial3d(material(tex, false)),
                     Transform::from_translation(at),
                     ChildOf(root),
                 ));
@@ -264,7 +275,7 @@ pub fn furnish(
         for (mesh, texture) in gate_frame() {
             commands.spawn((
                 Mesh3d(meshes.add(mesh)),
-                MeshMaterial3d(material(texture)),
+                MeshMaterial3d(material(texture, false)),
                 Transform::from_translation(Station::Gate.pos()),
                 ChildOf(root),
             ));
@@ -290,14 +301,14 @@ pub fn furnish(
         }
         commands.spawn((
             Mesh3d(meshes.add(body.build())),
-            MeshMaterial3d(material(Tex::Rust)),
+            MeshMaterial3d(material(Tex::Rust, false)),
             Transform::from_translation(at),
             ChildOf(root),
         ));
         commands.spawn((
             Core(index),
             Mesh3d(cube.clone()),
-            MeshMaterial3d(material(Tex::Grime)),
+            MeshMaterial3d(material(Tex::Grime, true)),
             Transform::from_translation(at + Vec3::Y * 1.5).with_scale(Vec3::splat(0.55)),
             ChildOf(root),
         ));
@@ -353,7 +364,7 @@ pub fn furnish(
         );
         commands.spawn((
             Mesh3d(meshes.add(frame.build())),
-            MeshMaterial3d(material(Tex::Rust)),
+            MeshMaterial3d(material(Tex::Rust, false)),
             Transform::from_translation(drill.pos),
             ChildOf(root),
         ));
@@ -370,7 +381,7 @@ pub fn furnish(
         commands.spawn((
             Bit,
             Mesh3d(meshes.add(bit.build())),
-            MeshMaterial3d(material(Tex::Plate)),
+            MeshMaterial3d(material(Tex::Plate, false)),
             Transform::from_translation(drill.pos),
             ChildOf(root),
         ));
@@ -379,7 +390,7 @@ pub fn furnish(
     for (mesh, texture) in gate_frame() {
         commands.spawn((
             Mesh3d(meshes.add(mesh)),
-            MeshMaterial3d(material(texture)),
+            MeshMaterial3d(material(texture, false)),
             Transform::from_translation(arena.terminal),
             ChildOf(root),
         ));

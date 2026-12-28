@@ -62,12 +62,14 @@ fn feedback(
     mut events: MessageReader<SimEvent>,
     mut feedback: ResMut<Feedback>,
     arena: Res<Arena>,
+    mut level: Local<Option<u64>>,
 ) {
     if keys.just_pressed(KeyCode::Tab) && *state.get() == Screen::InGame {
         feedback.telemetry = !feedback.telemetry;
     }
     // A new arena means a new run or sector: nothing carries over.
-    if arena.is_changed() {
+    // Doors and lifts change the arena too; only a new load has a new id.
+    if level.replace(arena.id) != Some(arena.id) {
         let telemetry = feedback.telemetry;
         *feedback = Feedback {
             telemetry,
@@ -105,8 +107,12 @@ fn feedback(
             SimEvent::PlatingHit => f.plating = 0.25,
             SimEvent::HealthHit => f.health = 0.4,
             SimEvent::Healed { amount, .. } if amount > 0.0 => {
+                // Heals that land together add up.
+                if f.heal <= 0.0 {
+                    f.healed = 0.0;
+                }
                 f.heal = 0.8;
-                f.healed = amount;
+                f.healed += amount;
             }
             SimEvent::PlatingRegenComplete => f.ready = 0.5,
             SimEvent::SectorStarted { .. } => f.banner = 3.0,
@@ -165,9 +171,9 @@ fn hud(
             // Spoken lines are set in capitals, the same as the captions.
             let words = words.to_uppercase();
             for (line, y, size, colour) in [
-                // Below the list of optional work, which ends near 150.
-                (who.name(), 172.0, 14.0, palette::SULFUR),
-                (words.as_str(), 194.0, 17.0, palette::BONE),
+                // Below the optional work and a boss's health.
+                (who.name(), 230.0, 14.0, palette::SULFUR),
+                (words.as_str(), 252.0, 17.0, palette::BONE),
             ] {
                 widgets::text(
                     painter,
@@ -702,7 +708,7 @@ fn survivability(painter: &Painter, bar: Rect, player: &Player, feedback: &Feedb
         health,
         format!("{:.0}", vitals.health.ceil()),
     );
-    if feedback.heal > 0.0 {
+    if feedback.heal > 0.0 && feedback.healed >= 0.5 {
         widgets::text(
             painter,
             number - Vec2::Y * (52.0 + (0.8 - feedback.heal) * 20.0),
@@ -804,20 +810,26 @@ fn arsenal(painter: &Painter, bar: Rect, arsenal: &Arsenal) {
             }
         }
         let charging = gun.frame == Frame::Crucible && arsenal.crucible < CRUCIBLE_CHARGE;
-        widgets::text(
-            painter,
-            slot.center_top() + Vec2::Y * 43.0,
-            Align2::CENTER_CENTER,
-            8.0,
-            tint,
-            if charging {
-                format!("{}/{CRUCIBLE_CHARGE} KILLS", arsenal.crucible)
-            } else if gun.frame == Frame::Hopper && arsenal.chunks > 0 {
-                format!("{} LOADED", arsenal.chunks)
-            } else {
-                gun.frame.spec().name.to_string()
-            },
-        );
+        let caption = if charging {
+            format!("{} TO GO", CRUCIBLE_CHARGE - arsenal.crucible)
+        } else if gun.frame == Frame::Hopper && arsenal.chunks > 0 {
+            format!("{} LOADED", arsenal.chunks)
+        } else {
+            gun.frame.spec().name.to_string()
+        };
+        // Long names take two rows, to stay inside the slot.
+        let rows = widgets::wrap(&caption, 9);
+        let first = if rows.len() > 1 { 39.0 } else { 43.0 };
+        for (line, row) in rows.iter().enumerate() {
+            widgets::text(
+                painter,
+                slot.center_top() + Vec2::Y * (first + line as f32 * 10.0),
+                Align2::CENTER_CENTER,
+                8.0,
+                tint,
+                row,
+            );
+        }
         // Heat of the rotary pair, or the drive held in the Longnail.
         let build = match gun.frame {
             Frame::Thresher | Frame::Drill => arsenal.heat,
@@ -857,14 +869,18 @@ fn arsenal(painter: &Painter, bar: Rect, arsenal: &Arsenal) {
     } else {
         palette::SLATE
     });
-    widgets::text(
-        painter,
-        centre - Vec2::Y * 14.0,
-        Align2::CENTER_CENTER,
-        13.0,
-        tint,
-        arsenal.nade.map_or("NO GRENADE", |n| n.name()),
-    );
+    let rows = widgets::wrap(arsenal.nade.map_or("NO GRENADE", |n| n.name()), 11);
+    let first = if rows.len() > 1 { -22.0 } else { -14.0 };
+    for (line, row) in rows.iter().enumerate() {
+        widgets::text(
+            painter,
+            centre + Vec2::Y * (first + line as f32 * 13.0),
+            Align2::CENTER_CENTER,
+            13.0,
+            tint,
+            row,
+        );
+    }
     let status = if arsenal.nade.is_none() {
         "-".to_string()
     } else if ready {
@@ -874,7 +890,7 @@ fn arsenal(painter: &Painter, bar: Rect, arsenal: &Arsenal) {
     };
     widgets::text(
         painter,
-        centre + Vec2::Y * 10.0,
+        centre + Vec2::Y * 12.0,
         Align2::CENTER_CENTER,
         20.0,
         tint,

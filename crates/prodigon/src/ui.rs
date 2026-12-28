@@ -23,6 +23,8 @@ use crate::{
 
 /// The interface is laid out for this height and scaled to the window.
 const DESIGN_HEIGHT: f32 = 720.0;
+/// The widest panels need this much width, so narrow windows scale down more.
+const DESIGN_WIDTH: f32 = 1280.0;
 
 /// Sounds requested by widgets during the current pass.
 #[derive(Resource, Default)]
@@ -80,10 +82,17 @@ fn backdrop(mut contexts: EguiContexts, scene: Res<Scene>) -> Result {
 
 fn scale(mut contexts: EguiContexts, windows: Query<&Window, With<PrimaryWindow>>) -> Result {
     if let Ok(window) = windows.single() {
-        let zoom = (window.height() / DESIGN_HEIGHT).max(0.5);
-        contexts.ctx_mut()?.set_zoom_factor(zoom);
+        let size = Vec2::new(window.width(), window.height());
+        contexts.ctx_mut()?.set_zoom_factor(zoom(size));
     }
     Ok(())
+}
+
+/// How much the interface is enlarged for a window of this size.
+fn zoom(window: Vec2) -> f32 {
+    (window.x / DESIGN_WIDTH)
+        .min(window.y / DESIGN_HEIGHT)
+        .max(0.5)
 }
 
 fn flush_sounds(mut sounds: ResMut<UiSounds>, mut play: MessageWriter<Play>) {
@@ -95,4 +104,15 @@ fn flush_sounds(mut sounds: ResMut<UiSounds>, mut play: MessageWriter<Play>) {
 /// Whether a screen or the screen under Settings is the given one.
 fn showing(screen: Screen, origin: &SettingsOrigin, wanted: Screen) -> bool {
     screen == wanted || (screen == Screen::Settings && origin.0 == wanted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn narrow_windows_still_hold_the_design() {
+        assert_eq!(zoom(Vec2::new(1920.0, 1080.0)), 1.5);
+        assert_eq!(zoom(Vec2::new(1280.0, 960.0)), 1.0);
+    }
 }

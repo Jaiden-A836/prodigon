@@ -217,6 +217,13 @@ pub(super) fn arbalest() -> Rig {
             [0.025, 0.03, 0.08],
         );
     }
+    // The rail that carries the bow out from the receiver.
+    part(
+        &mut body,
+        tile::RUST,
+        [0.0, 0.03, -0.22],
+        [0.022, 0.06, 0.28],
+    );
     let mut bolt = blank();
     part(
         &mut bolt,
@@ -271,12 +278,21 @@ pub(super) fn anvil() -> Rig {
         [0.0, 0.14, -0.32],
         [0.08, 0.04, 0.09],
     );
+    // The neck that holds the head to the receiver.
+    part(&mut body, tile::IRON, [0.0, 0.03, -0.1], [0.05, 0.07, 0.16]);
     let mut lever = blank();
     part(
         &mut lever,
         tile::SULFUR,
         [-0.09, 0.06, 0.0],
         [0.02, 0.1, 0.02],
+    );
+    // Its axle, into the side of the receiver.
+    part(
+        &mut lever,
+        tile::IRON,
+        [-0.055, 0.02, 0.0],
+        [0.064, 0.016, 0.016],
     );
     done(Frame::Anvil, body, lever, [0.0, 0.02, -0.34], -0.16)
 }

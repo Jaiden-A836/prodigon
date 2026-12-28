@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     campaign::PROFILE_FILE,
     flow::Screen,
-    settings::{SaveData, Store},
+    settings::{SAVE_FILE, SaveData, Store},
 };
 
 /// Where the slots live, inside the game's folder.
@@ -45,6 +45,8 @@ pub struct Saves {
     pub intro_seen: bool,
     /// Every slot, the newest first.
     pub list: Vec<Entry>,
+    /// The last write to disk did not go through.
+    pub failed: bool,
 }
 
 fn path(id: &str) -> String {
@@ -71,7 +73,8 @@ impl Saves {
     pub fn read(store: &Store, data: &SaveData) -> Self {
         let mut saves = Self::default();
         saves.refresh(store);
-        if saves.list.is_empty()
+        if store.names(FOLDER).is_empty()
+            && !store.exists(&path("slot-1"))
             && let Some(profile) = store.read_guarded::<Profile>(PROFILE_FILE)
             && (profile.completed > 0 || profile.deployments > 0)
         {
@@ -85,6 +88,10 @@ impl Saves {
             store.save_guarded(&path("slot-1"), &slot);
             saves.refresh(store);
         }
+        // Once a slot holds it, the old file must not come back after a delete.
+        if !saves.list.is_empty() {
+            store.retire(PROFILE_FILE);
+        }
         saves
     }
 
@@ -94,7 +101,10 @@ impl Saves {
             .names(FOLDER)
             .into_iter()
             .filter_map(|id| {
-                let slot = store.read_guarded(&path(&id))?;
+                let Some(slot) = store.read_guarded(&path(&id)) else {
+                    warn!("save {id} cannot be read; it is left on disk as it is");
+                    return None;
+                };
                 Some(Entry { id, slot })
             })
             .collect();
@@ -107,11 +117,15 @@ impl Saves {
         self.list.iter().find(|e| e.id == id)
     }
 
-    /// An id no slot has.
-    fn unused(&self) -> String {
+    /// An id no slot has, nor any file on disk, readable or not.
+    fn unused(&self, store: &Store) -> String {
         (1..)
             .map(|i| format!("slot-{i}"))
-            .find(|id| self.entry(id).is_none() && self.current.as_ref() != Some(id))
+            .find(|id| {
+                self.entry(id).is_none()
+                    && self.current.as_ref() != Some(id)
+                    && !store.exists(&path(id))
+            })
             .unwrap_or_default()
     }
 
@@ -146,7 +160,7 @@ impl Saves {
     pub fn write(&mut self, store: &Store, profile: &Profile) {
         let id = match &self.current {
             Some(id) => id.clone(),
-            None => self.unused(),
+            None => self.unused(store),
         };
         if self.name.is_empty() {
             self.name = self.new_name();
@@ -158,8 +172,10 @@ impl Saves {
             intro_seen: self.intro_seen,
             profile: profile.clone(),
         };
-        store.save_guarded(&path(&id), &slot);
-        self.current = Some(id);
+        self.failed = !store.save_guarded(&path(&id), &slot);
+        if !self.failed {
+            self.current = Some(id);
+        }
         self.refresh(store);
     }
 
@@ -169,6 +185,7 @@ impl Saves {
         let over = id
             .and_then(|id| self.entry(id))
             .map(|e| (e.id.clone(), e.slot.name.clone()));
+        let before = (self.current.clone(), self.name.clone());
         match over {
             Some((id, name)) => {
                 self.name = name;
@@ -180,6 +197,9 @@ impl Saves {
             }
         }
         self.write(store, profile);
+        if self.failed {
+            (self.current, self.name) = before;
+        }
     }
 
     /// Gives a slot a new name.
@@ -195,7 +215,7 @@ impl Saves {
             self.name.clone_from(&name);
         }
         slot.name = name;
-        store.save_guarded(&path(id), &slot);
+        self.failed = !store.save_guarded(&path(id), &slot);
         self.refresh(store);
     }
 
@@ -209,8 +229,8 @@ impl Saves {
             .take(NAME_LENGTH)
             .collect();
         slot.saved_at = now();
-        let id = self.unused();
-        store.save_guarded(&path(&id), &slot);
+        let id = self.unused(store);
+        self.failed = !store.save_guarded(&path(&id), &slot);
         self.refresh(store);
     }
 
@@ -250,12 +270,20 @@ fn clock(time: Res<Time>, state: Res<State<Screen>>, mut saves: ResMut<Saves>) {
     }
 }
 
-/// Keeps the play clock.
+/// Remembers the slot in play as the one to go back to, however it was taken up.
+fn remember(saves: Res<Saves>, store: Res<Store>, mut data: ResMut<SaveData>) {
+    if saves.is_changed() && saves.current.is_some() && data.last != saves.current {
+        data.last.clone_from(&saves.current);
+        store.save(SAVE_FILE, &*data);
+    }
+}
+
+/// Keeps the play clock and which slot was played last.
 pub struct SavesPlugin;
 
 impl Plugin for SavesPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, clock);
+        app.add_systems(Update, (clock, remember));
     }
 }
 
@@ -266,7 +294,7 @@ mod tests {
     fn store(name: &str) -> Store {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../target/test-saves")
-            .join(name);
+            .join(format!("{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         Store::at(dir)
     }
@@ -341,7 +369,27 @@ mod tests {
         assert_eq!(saves.list[0].slot.profile, old);
         assert!(saves.list[0].slot.intro_seen);
         // Read again, it is not taken in twice.
-        assert_eq!(Saves::read(&store, &data).list.len(), 1);
+        let mut again = Saves::read(&store, &data);
+        assert_eq!(again.list.len(), 1);
+        // Nor does it come back once that slot is deleted.
+        again.delete(&store, "slot-1");
+        assert!(Saves::read(&store, &data).list.is_empty());
+    }
+
+    /// A slot that cannot be read is never written over.
+    #[test]
+    fn a_damaged_slot_keeps_its_file() {
+        let store = store("damaged");
+        store.save_guarded(&path("slot-1"), &"not a slot");
+        let mut saves = Saves::read(&store, &SaveData::default());
+        assert!(saves.list.is_empty());
+        let profile = saves.begin();
+        saves.write(&store, &profile);
+        assert_eq!(saves.current.as_deref(), Some("slot-2"));
+        assert_eq!(
+            store.read_guarded::<String>(&path("slot-1")).as_deref(),
+            Some("not a slot")
+        );
     }
 
     #[test]

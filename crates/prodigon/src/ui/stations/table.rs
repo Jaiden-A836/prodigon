@@ -24,6 +24,8 @@ use crate::{
 /// The painted board.
 const BOARD: Vec2 = Vec2::new(720.0, 530.0);
 /// The sheet of orders beside it.
+/// Space between two notes on the orders sheet.
+const GAP: f32 = 3.0;
 const SHEET: Vec2 = Vec2::new(410.0, 530.0);
 const HIDE: Rgb = [92, 70, 48];
 const INK: Rgb = [40, 28, 20];
@@ -671,21 +673,13 @@ fn sheet(painter: &Painter, at: Pos2, offer: &Offer, name: &str, marked: bool) {
     let work = config.ruler.map_or(work, |r| {
         format!("{}\n{}\n{}", r.trick.hint(), r.ground.hint(), r.turn.hint())
     });
-    // A ruler's orders are what is known of how it fights.
-    let work = config.ruler.map_or(work, |r| {
-        format!("{}\n{}\n{}", r.trick.hint(), r.ground.hint(), r.turn.hint())
-    });
-    // A ruler's orders are what is known of how it fights.
-    let work = config.ruler.map_or(work, |r| {
-        format!("{}\n{}\n{}", r.trick.hint(), r.ground.hint(), r.turn.hint())
-    });
     let mut next = left + Vec2::Y * 72.0;
     for line in work.lines() {
         next = wrapped(painter, next, 14.0, palette::PARCHMENT, line, 40);
     }
     widgets::rule(painter, next, width);
 
-    next.y += 24.0;
+    next.y += 22.0;
     text(next, 14.0, palette::BRONZE, "DANGER");
     for i in 0..5 {
         let colour = if i < config.danger {
@@ -696,7 +690,7 @@ fn sheet(painter: &Painter, at: Pos2, offer: &Offer, name: &str, marked: bool) {
         let spot = next + Vec2::new(108.0 + i as f32 * 30.0, 0.0);
         stamp(painter, spot, mark(Objective::Boss), 3.0, colour);
     }
-    next.y += 34.0;
+    next.y += 26.0;
     text(next, 14.0, palette::BRONZE, "PAYS");
     text(
         next + Vec2::X * 96.0,
@@ -704,47 +698,45 @@ fn sheet(painter: &Painter, at: Pos2, offer: &Offer, name: &str, marked: bool) {
         palette::SULFUR,
         &format!("{} IRON", offer.iron),
     );
-    next.y += 30.0;
-    if let Some(mutator) = config.mutator {
-        text(next, 14.0, palette::BRONZE, "BEWARE");
-        text(next + Vec2::X * 96.0, 16.0, palette::BLOOD, mutator.name());
-        next.y += 30.0;
-    }
+    next.y += 24.0;
     let mut notes = Vec::new();
+    if let Some(mutator) = config.mutator {
+        notes.push(("BEWARE", palette::BLOOD, mutator.name().to_string()));
+    }
     if let Some(event) = config.event {
-        notes.push(("EVENT", event.prize().to_string()));
+        notes.push(("EVENT", palette::BLOOD, event.prize().to_string()));
     }
     if let Some(nemesis) = config.nemesis {
         let gun = nemesis.gun.frame.spec().name;
-        notes.push(("HUNTER", format!("{} HAS YOUR {gun}", nemesis.name())));
+        let words = format!("{} HAS YOUR {gun}", nemesis.name());
+        notes.push(("HUNTER", palette::BLOOD, words));
     }
-    for (head, words) in notes {
+    for (i, side) in config.sides.iter().enumerate() {
+        let head = if i == 0 { "ALSO" } else { "" };
+        notes.push((head, palette::PARCHMENT, side.brief().to_string()));
+    }
+    let notes: Vec<_> = notes
+        .into_iter()
+        .map(|(head, colour, words)| (head, colour, widgets::wrap(&words, 31)))
+        .collect();
+    // The reward is pinned to the foot of the sheet, and the lines above close
+    // up to leave it room.
+    let foot = face.bottom() - 156.0;
+    let lines: usize = notes.iter().map(|n| n.2.len()).sum();
+    let gaps = notes.len() as f32 * GAP;
+    let pitch = ((foot - next.y - gaps) / lines.max(1) as f32).clamp(12.0, 18.0);
+    for (head, colour, words) in notes {
         text(next, 14.0, palette::BRONZE, head);
-        next = wrapped(
-            painter,
-            next + Vec2::X * 96.0,
-            14.0,
-            palette::BLOOD,
-            &words,
-            30,
-        ) - Vec2::new(96.0, -6.0);
-    }
-    if !config.sides.is_empty() {
-        text(next, 14.0, palette::BRONZE, "ALSO");
-        for side in &config.sides {
-            next = wrapped(
-                painter,
-                next + Vec2::X * 96.0,
-                14.0,
-                palette::PARCHMENT,
-                side.brief(),
-                30,
-            ) - Vec2::new(96.0, -6.0);
+        for line in words {
+            text(next + Vec2::X * 96.0, 14.0, colour, &line);
+            next.y += pitch;
         }
+        next.y += GAP;
     }
+    let next = Pos2::new(left.x, foot);
     widgets::rule(painter, next, width);
 
-    next.y += 24.0;
+    let next = next + Vec2::Y * 22.0;
     text(next, 14.0, palette::BRONZE, "WIN IT AND TAKE HOME");
     let crate_rect = Rect::from_min_size(next + Vec2::new(0.0, 14.0), Vec2::new(width, 78.0));
     painter.rect_filled(crate_rect, 0.0, widgets::color(palette::BLACK));
@@ -756,6 +748,14 @@ fn sheet(painter: &Painter, at: Pos2, offer: &Offer, name: &str, marked: bool) {
         2.0,
     );
     let middle = crate_rect.center();
+    // The daily war and the Heart pay in no weapons.
+    let prize = if offer.daily.is_some() {
+        Some("NOTHING BUT YOUR TIME")
+    } else if offer.heart {
+        Some("THE END OF THE WAR")
+    } else {
+        None
+    };
     let label = match offer.promised {
         Some(frame) => {
             let cell = 8.0;
@@ -773,6 +773,7 @@ fn sheet(painter: &Painter, at: Pos2, offer: &Offer, name: &str, marked: bool) {
             }
             format!("THE {}", frame.spec().name)
         }
+        None if prize.is_some() => String::new(),
         None => {
             for i in 0..3 {
                 let spot = middle + Vec2::new(-92.0 + i as f32 * 74.0, -31.0);
@@ -789,6 +790,7 @@ fn sheet(painter: &Painter, at: Pos2, offer: &Offer, name: &str, marked: bool) {
             "ONE OF THREE NEW WEAPONS".into()
         }
     };
+    let label = prize.map_or(label, String::from);
     widgets::text(
         painter,
         Pos2::new(middle.x, crate_rect.bottom() - 16.0),
@@ -979,7 +981,7 @@ pub(super) fn table(ui: &mut Ui, at: Pos2, campaign: &mut Campaign, sounds: &mut
     // Picking a mission, even the one already shown, opens the gate to it.
     if let Some(picked) = board(ui, at, campaign)
         && choice.is_none()
-        && !(campaign.marked && campaign.chosen == picked)
+        && !(campaign.marked && campaign.chosen == picked && !campaign.daily && !campaign.heart)
     {
         campaign.chosen = picked;
         campaign.marked = true;
@@ -1002,6 +1004,8 @@ pub(super) fn table(ui: &mut Ui, at: Pos2, campaign: &mut Campaign, sounds: &mut
         && campaign.profile.conclude(ending)
     {
         campaign.marked = false;
+        campaign.daily = false;
+        campaign.heart = false;
         campaign.chosen = 0;
         campaign.refresh();
         sounds.0.push(Sfx::Click);
@@ -1011,16 +1015,23 @@ pub(super) fn table(ui: &mut Ui, at: Pos2, campaign: &mut Campaign, sounds: &mut
         && campaign.profile.advance(global)
     {
         campaign.marked = false;
+        campaign.daily = false;
+        campaign.heart = false;
         campaign.chosen = 0;
         campaign.refresh();
         sounds.0.push(Sfx::Click);
     }
-    if let Some(offer) = campaign.offers.get(campaign.chosen) {
-        let name = campaign.profile.regions()[offer.area.0].name.clone();
+    if let Some(offer) = campaign.picked() {
+        // The daily war and the Heart are not areas of the current front.
+        let name = if offer.daily.is_some() || offer.heart {
+            offer.config.region.name().to_string()
+        } else {
+            campaign.profile.regions()[offer.area.0].name.clone()
+        };
         sheet(
             ui.painter(),
             at + Vec2::X * (BOARD.x + 34.0),
-            offer,
+            &offer,
             &name,
             campaign.marked,
         );

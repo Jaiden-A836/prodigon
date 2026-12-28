@@ -8,9 +8,9 @@ use bevy::{
 };
 use prodigon_sim::world;
 use prodigon_sim::{
-    arena::tiles::TILE,
     SimRng, SimTick,
     arena::Arena,
+    arena::tiles::TILE,
     base::Station,
     campaign::Profile,
     director::{Director, DirectorSignal, WAVES},
@@ -114,9 +114,15 @@ const SHOTS: &[(&str, Shot)] = &[
     ("19-duelist-kinds", Shot::Menagerie(1)),
     ("20-bosses", Shot::Menagerie(2)),
     ("76-stairs", Shot::Vista(Region::Foundry, 3, Vista::Stairs)),
-    ("77-gallery", Shot::Vista(Region::Foundry, 3, Vista::Gallery)),
+    (
+        "77-gallery",
+        Shot::Vista(Region::Foundry, 3, Vista::Gallery),
+    ),
     ("78-pool", Shot::Vista(Region::Pumpworks, 4, Vista::Pool)),
-    ("79-underwater", Shot::Vista(Region::Pumpworks, 2, Vista::Under)),
+    (
+        "79-underwater",
+        Shot::Vista(Region::Pumpworks, 2, Vista::Under),
+    ),
     ("21-level-start", Shot::Level(3, 0)),
     ("22-level-room", Shot::Level(3, 2)),
     ("23-level-large", Shot::Level(7, 3)),
@@ -153,7 +159,7 @@ const SHOTS: &[(&str, Shot)] = &[
     ("39-rolled", Shot::Rolled(2)),
     ("40-rolled", Shot::Rolled(3)),
     ("41-base", Shot::Base),
-    ("42-base-armory", Shot::BaseView(Station::Armory, 1.57)),
+    ("42-base-armory", Shot::BaseView(Station::Armory, 2.2)),
     ("43-base-bench", Shot::BaseView(Station::Workbench, 1.57)),
     ("44-base-range", Shot::BaseView(Station::Range, 0.0)),
     ("45-panel-table", Shot::Panel(Station::Table)),

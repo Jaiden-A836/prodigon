@@ -89,11 +89,15 @@ impl Bindings {
     /// The input currently bound to an action.
     pub fn get(&self, action: Action) -> Option<Binding> {
         let own = self.0.iter().find(|(a, _)| *a == action).map(|(_, b)| *b);
-        // Layouts saved before a move existed still get its key.
-        own.or(match action {
-            Action::Dash => Some(Binding::Key(KeyCode::KeyV)),
-            Action::Hook => Some(Binding::Key(KeyCode::KeyG)),
-            _ => None,
+        // Layouts saved before a move existed still get its key, unless it
+        // has since been given to something else.
+        own.or_else(|| {
+            let key = Binding::Key(match action {
+                Action::Dash => KeyCode::KeyV,
+                Action::Hook => KeyCode::KeyG,
+                _ => return None,
+            });
+            self.0.iter().all(|(_, b)| *b != key).then_some(key)
         })
     }
 
@@ -105,6 +109,13 @@ impl Bindings {
 
     /// Binds an action, handing its old binding to whoever held the new one.
     pub fn set(&mut self, action: Action, binding: Binding) {
+        for missing in [Action::Dash, Action::Hook] {
+            if self.0.iter().all(|(a, _)| *a != missing)
+                && let Some(key) = self.get(missing)
+            {
+                self.0.push((missing, key));
+            }
+        }
         let old = self.get(action);
         self.0.retain(|(a, _)| *a != action);
         if let Some(old) = old {
@@ -120,7 +131,10 @@ impl Bindings {
     /// The layout in the form the input library reads.
     fn input_map(&self) -> InputMap<Action> {
         let mut map = InputMap::default();
-        for &(action, binding) in &self.0 {
+        for (action, _) in Self::default().0 {
+            let Some(binding) = self.get(action) else {
+                continue;
+            };
             match binding {
                 Binding::Key(key) => map.insert(action, key),
                 Binding::Mouse(button) => map.insert(action, button),
@@ -216,17 +230,36 @@ fn held(actions: &ActionState<Action>) -> Buttons {
 
 /// Remembers quick taps until the simulation has seen them.
 fn latch(actions: Single<&ActionState<Action>, With<Controls>>, mut latch: ResMut<Latch>) {
-    let now = held(&actions);
-    let l = &mut latch.0;
-    l.fire |= now.fire;
-    l.secondary |= now.secondary;
-    l.melee |= now.melee;
-    l.grenade |= now.grenade;
-    l.jump |= now.jump;
-    l.sprint |= now.sprint;
-    l.crouch |= now.crouch;
-    l.interact |= now.interact;
-    for (slot, down) in l.weapon.iter_mut().zip(now.weapon) {
+    merge(&mut latch.0, held(&actions));
+}
+
+/// Adds every button that is down now to those seen since the last tick.
+fn merge(seen: &mut Buttons, now: Buttons) {
+    // Taken apart so that a new button cannot be left out.
+    let Buttons {
+        fire,
+        secondary,
+        melee,
+        grenade,
+        jump,
+        sprint,
+        crouch,
+        interact,
+        dash,
+        hook,
+        weapon,
+    } = now;
+    seen.fire |= fire;
+    seen.secondary |= secondary;
+    seen.melee |= melee;
+    seen.grenade |= grenade;
+    seen.jump |= jump;
+    seen.sprint |= sprint;
+    seen.crouch |= crouch;
+    seen.interact |= interact;
+    seen.dash |= dash;
+    seen.hook |= hook;
+    for (slot, down) in seen.weapon.iter_mut().zip(weapon) {
         *slot |= down;
     }
 }
@@ -264,6 +297,32 @@ fn simulate(world: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tap between ticks is kept, whichever button it was.
+    #[test]
+    fn taps_of_dash_and_hook_are_latched() {
+        let mut seen = Buttons::default();
+        let tap = Buttons {
+            dash: true,
+            hook: true,
+            ..default()
+        };
+        merge(&mut seen, tap);
+        merge(&mut seen, Buttons::default());
+        assert!(seen.dash && seen.hook);
+    }
+
+    /// A layout saved without Dash and Hook still gets their keys bound.
+    #[test]
+    fn old_layouts_get_the_newer_moves() {
+        let mut old = Bindings::default();
+        old.0
+            .retain(|(a, _)| !matches!(a, Action::Dash | Action::Hook));
+        let key = |k| Some(Binding::Key(k));
+        assert_eq!(old.get(Action::Dash), key(KeyCode::KeyV));
+        old.set(Action::Jump, Binding::Key(KeyCode::KeyG));
+        assert_eq!(old.get(Action::Hook), key(KeyCode::Space));
+    }
 
     /// No input ends up bound to two actions.
     #[test]

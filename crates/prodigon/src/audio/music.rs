@@ -290,10 +290,14 @@ impl Music {
 
     /// Fades what is sounding and starts the new piece from its first bar.
     fn change(&mut self, theme: Theme) {
-        // A new run after the menu or a death starts from quiet; a pause keeps
-        // the fight's level.
-        if matches!(self.theme, Theme::Menu | Theme::Death | Theme::Intro) {
+        // A new run after the menu, a death or a stay at home starts from quiet;
+        // a pause keeps the fight's level.
+        if matches!(
+            self.theme,
+            Theme::Menu | Theme::Death | Theme::Intro | Theme::Base
+        ) {
             self.playing = Intensity::Calm;
+            self.calm_for = 0.0;
         }
         self.theme = theme;
         self.step = 0;
@@ -749,6 +753,14 @@ mod tests {
         music.direct(Theme::Battle, Intensity::Combat, 0);
         assert_eq!(music.playing(), Intensity::Combat);
         music.direct(Theme::Death, Intensity::Calm, 0);
+        play(&mut music, 1.0);
+        music.direct(Theme::Battle, Intensity::Calm, 0);
+        assert_eq!(music.playing(), Intensity::Calm);
+        // The last fight of a mission does not follow the player home.
+        music.direct(Theme::Battle, Intensity::Frenzy, 0);
+        play(&mut music, 3.0);
+        music.direct(Theme::Cleared, Intensity::Calm, 0);
+        music.direct(Theme::Base, Intensity::Calm, 0);
         play(&mut music, 1.0);
         music.direct(Theme::Battle, Intensity::Calm, 0);
         assert_eq!(music.playing(), Intensity::Calm);

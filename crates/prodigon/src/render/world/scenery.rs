@@ -212,7 +212,7 @@ pub fn hang(
     for (room, placed) in arena.rooms.iter().enumerate() {
         let mut spots = faces(&arena, room);
         // The same level is always hung the same way.
-        let mut rng = fastrand::Rng::with_seed(arena.id ^ room as u64);
+        let mut rng = fastrand::Rng::with_seed(mission.config.seed ^ room as u64);
         rng.shuffle(&mut spots);
         let tall = placed.ceil - placed.floor;
         let count = (spots.len() / 6).min(14);

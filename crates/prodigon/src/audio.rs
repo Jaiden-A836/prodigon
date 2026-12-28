@@ -10,9 +10,9 @@ use std::{collections::HashMap, fs, io, path::Path, sync::Arc};
 use bevy::{audio::AddAudioSource, prelude::*};
 use prodigon_sim::{
     arena::Arena,
-    base::Base,
+    base::{Base, Dummy},
     director::{Director, Mutator},
-    enemy::{Attack, Body, Enemy, Role, Species},
+    enemy::{Attack, Body, Enemy, Nap, Role, Species},
     events::SimEvent,
     player::Player,
     region::Region,
@@ -221,7 +221,7 @@ fn from_events(
                 cues.at(sfx, pos, 1.1);
             }
             SimEvent::Hooked { from } => cues.at(Sfx::Shove, from, 1.2),
-            SimEvent::Raised { pos } => cues.at(Sfx::Teleport, pos, 1.0),
+            SimEvent::Raised { pos, .. } => cues.at(Sfx::Teleport, pos, 1.0),
             SimEvent::RoomSealed => {
                 cues.own(Sfx::Gate, 1.0);
                 if bells {
@@ -248,6 +248,7 @@ fn from_events(
             SimEvent::Healed { burst: false, .. } => cues.own(Sfx::Heal, 0.45),
             SimEvent::Melee { hit } => cues.own(if hit { Sfx::Bash } else { Sfx::Swing }, 0.9),
             SimEvent::GrenadeThrown => cues.own(Sfx::Throw, 0.8),
+            SimEvent::BoltCaught => cues.own(Sfx::Bounce, 0.8),
             SimEvent::GrenadeBounced { pos } => cues.at(Sfx::Bounce, pos, 0.8),
             SimEvent::Explosion { pos } => cues.at(Sfx::Explosion, pos, 2.2),
             SimEvent::Ridden { pos, .. } => cues.at(Sfx::Shove, pos, 1.4),
@@ -321,7 +322,8 @@ fn surroundings(
     state: Res<State<Screen>>,
     origin: Res<SettingsOrigin>,
     player: Res<Player>,
-    enemies: Query<(&Enemy, &Body)>,
+    // The range's targets are not alive enough to snarl.
+    enemies: Query<(&Enemy, &Body), Without<Dummy>>,
     mut cues: ResMut<Cues>,
     mut pacing: Local<Pacing>,
 ) {
@@ -354,7 +356,11 @@ fn surroundings(
         pacing.growl = 1.2 + fastrand::f32() * 2.6;
         let near: Vec<_> = enemies
             .iter()
-            .filter(|(e, b)| !e.dead && b.pos.distance(player.pos) < 24.0)
+            .filter(|(e, b)| {
+                !e.dead
+                    && !matches!(e.nap, Some(Nap::Asleep | Nap::Due(_)))
+                    && b.pos.distance(player.pos) < 24.0
+            })
             .collect();
         if !near.is_empty() {
             let (enemy, body) = near[fastrand::usize(..near.len())];
@@ -401,28 +407,53 @@ fn send(
         });
     }
     let dt = time.delta_secs();
-    // Identical sounds starting together would only add loudness.
-    let mut started: Vec<Sfx> = Vec::new();
+    mixer::trim(&mut inbox);
+    // Identical sounds starting together would only add loudness, so only the
+    // loudest of each is played.
+    let mut due: Vec<(Sfx, f32, f32, f32)> = Vec::new();
     cues.0.retain_mut(|cue| {
         cue.delay -= dt;
         if cue.delay > 0.0 {
             return true;
         }
-        if !started.contains(&cue.sfx)
-            && let Some(takes) = bank.0.get(&cue.sfx)
-            && !takes.is_empty()
-        {
-            started.push(cue.sfx);
-            let (left, right) = place(cue.at, &player);
-            inbox.push(Command::Play {
-                data: takes[fastrand::usize(..takes.len())].clone(),
-                left: left * cue.gain,
-                right: right * cue.gain,
-                rate: cue.rate,
-            });
-        }
+        let (left, right) = place(cue.at, &player);
+        keep_loudest(
+            &mut due,
+            (cue.sfx, left * cue.gain, right * cue.gain, cue.rate),
+        );
         false
     });
+    for (sfx, left, right, rate) in due {
+        if let Some(takes) = bank.0.get(&sfx)
+            && !takes.is_empty()
+        {
+            inbox.push(Command::Play {
+                data: takes[fastrand::usize(..takes.len())].clone(),
+                left,
+                right,
+                rate,
+            });
+        }
+    }
+}
+
+/// Adds a sound as (effect, left, right, rate), unless the same effect is
+/// already due at least as loud.
+fn keep_loudest(due: &mut Vec<(Sfx, f32, f32, f32)>, new: (Sfx, f32, f32, f32)) {
+    match due.iter_mut().find(|old| old.0 == new.0) {
+        Some(old) if new.1 + new.2 > old.1 + old.2 => *old = new,
+        Some(_) => {}
+        None => due.push(new),
+    }
+}
+
+/// How hard the film's battle music drives at a moment.
+fn film_intensity(t: f32) -> Intensity {
+    match t {
+        ..48.0 => Intensity::Combat,
+        ..72.0 => Intensity::Alert,
+        _ => Intensity::Frenzy,
+    }
 }
 
 /// The piece that belongs to a screen; Settings keeps that of its origin.
@@ -468,6 +499,9 @@ fn direct(
     }
     let intensity = if theme != Theme::Battle {
         Intensity::Calm
+    } else if *state.get() == Screen::Intro {
+        // The film has no fight of its own to measure.
+        film_intensity(film.t)
     } else {
         let mut alive = 0;
         let mut close = 0;
@@ -632,4 +666,19 @@ pub fn preview(dir: &Path) -> io::Result<()> {
         fight.extend([left, right]);
     }
     write_wav(&dir.join("fight.wav"), 2, &fight)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_loudest_of_one_effect_is_the_one_played() {
+        let mut due = Vec::new();
+        keep_loudest(&mut due, (Sfx::Slam, 0.1, 0.1, 1.0));
+        keep_loudest(&mut due, (Sfx::Slam, 0.6, 0.4, 1.0));
+        keep_loudest(&mut due, (Sfx::Slam, 0.2, 0.2, 1.0));
+        keep_loudest(&mut due, (Sfx::Gib, 0.1, 0.1, 1.0));
+        assert_eq!(due, [(Sfx::Slam, 0.6, 0.4, 1.0), (Sfx::Gib, 0.1, 0.1, 1.0)]);
+    }
 }

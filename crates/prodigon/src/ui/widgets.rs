@@ -31,7 +31,7 @@ pub fn text(
     content: impl ToString,
 ) -> Rect {
     let content = content.to_string();
-    let cell = Vec2::new(size * 0.6 / 8.0, size * 0.1);
+    let cell = cell(size, painter.ctx().pixels_per_point());
     let extent = Vec2::new(content.chars().count() as f32 * 8.0 * cell.x, 8.0 * cell.y);
     let rect = align.anchor_size(pos, extent);
     let drop = (size / 12.0).max(1.0);
@@ -44,6 +44,43 @@ pub fn text(
     );
     glyphs(painter, rect.min, cell, tint, &content);
     rect
+}
+
+/// The size of one bitmap pixel of text. Never under a screen pixel, or thin
+/// strokes vanish.
+fn cell(size: f32, scale: f32) -> Vec2 {
+    Vec2::new(size * 0.6 / 8.0, size * 0.1).max(Vec2::splat(1.0 / scale))
+}
+
+/// How many letters of this size fit across a width.
+pub fn columns(width: f32, size: f32) -> usize {
+    (width / (size * 0.6)) as usize
+}
+
+/// Breaks text into rows of at most so many letters, between words.
+pub fn wrap(text: &str, letters: usize) -> Vec<String> {
+    let mut rows = vec![String::new()];
+    for word in text.split_whitespace() {
+        let row = rows.last_mut().expect("there is always a row");
+        if !row.is_empty() && row.len() + 1 + word.len() > letters {
+            rows.push(word.into());
+        } else {
+            if !row.is_empty() {
+                row.push(' ');
+            }
+            row.push_str(word);
+        }
+    }
+    rows
+}
+
+/// Cuts text short, marked with dots, if it has more than so many letters.
+pub fn clip(text: &str, letters: usize) -> String {
+    if text.chars().count() <= letters {
+        return text.into();
+    }
+    let kept: String = text.chars().take(letters.saturating_sub(2)).collect();
+    format!("{kept}..")
 }
 
 /// Draws a line of 8x8 bitmap characters whose pixels measure `cell`.
@@ -319,4 +356,21 @@ pub fn screen(
             ui.set_clip_rect(rect);
             add(ui, rect);
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn small_text_keeps_every_column() {
+        assert_eq!(cell(8.0, 1.0), Vec2::splat(1.0));
+        assert_eq!(cell(40.0, 1.0), Vec2::new(3.0, 4.0));
+    }
+
+    #[test]
+    fn long_names_are_cut_to_fit() {
+        assert_eq!(clip("SLAG MORTAR", 11), "SLAG MORTAR");
+        assert_eq!(clip("SLAG MORTAR", 8), "SLAG M..");
+    }
 }

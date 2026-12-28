@@ -48,6 +48,8 @@ pub struct Campaign {
     pub marked: bool,
     /// The daily war was picked instead of an area.
     pub daily: bool,
+    /// What the last death cost, where it is not everything carried.
+    pub toll: Option<String>,
     /// Seconds spent in the area being played.
     pub clock: f32,
     /// The Heart was picked instead of an area.
@@ -68,6 +70,7 @@ impl Campaign {
     pub fn new(profile: Profile) -> Self {
         let offers = profile.offers();
         Self {
+            debrief: profile.pending.clone(),
             profile,
             offers,
             ..default()
@@ -78,6 +81,17 @@ impl Campaign {
     pub fn refresh(&mut self) {
         self.offers = self.profile.offers();
         self.chosen = self.chosen.min(self.offers.len().saturating_sub(1));
+    }
+
+    /// The mission the lift leads to, as the table was left.
+    pub fn picked(&self) -> Option<Offer> {
+        if self.heart {
+            Some(self.profile.heart_offer())
+        } else if self.daily {
+            Some(war::daily(today()).0)
+        } else {
+            self.offers.get(self.chosen).cloned()
+        }
     }
 }
 
@@ -93,6 +107,9 @@ pub fn save(world: &mut World) {
     world.resource_scope(|world, mut saves: Mut<Saves>| {
         let profile = &world.resource::<Campaign>().profile;
         saves.write(world.resource::<Store>(), profile);
+        if saves.current.is_none() {
+            return;
+        }
         let current = saves.current.clone();
         let mut data = world.resource_mut::<SaveData>();
         data.last = current;
@@ -101,24 +118,31 @@ pub fn save(world: &mut World) {
     });
 }
 
+/// The weapons carried, with the upgrades that change them.
+fn loadout(profile: &Profile) -> Arsenal {
+    let mut arsenal = profile.arsenal();
+    arsenal.grenade_wait -= profile.owned(Upgrade::Grenade) as f32;
+    arsenal
+}
+
 /// Gives the player their loadout and the upgrades that travel with it.
 fn equip(world: &mut World) {
     let profile = &world.resource::<Campaign>().profile;
-    let arsenal = profile.arsenal();
+    let arsenal = loadout(profile);
     let plate = 10.0 * profile.owned(Upgrade::Plating) as f32;
-    let quick = profile.owned(Upgrade::Grenade) as f32;
     let mut player = world.resource_mut::<Player>();
     player.arsenal = arsenal;
-    player.arsenal.grenade_wait -= quick;
     player.vitals.capacity += plate;
     player.vitals.plating = player.vitals.capacity;
 }
 
 /// Puts what was chosen at a station into the player's hands at once.
 fn rearm(world: &mut World) {
-    let campaign = world.resource::<Campaign>();
+    let mut campaign = world.resource_mut::<Campaign>();
     if campaign.deployed.is_none() {
-        let arsenal = campaign.profile.arsenal();
+        // Suit modules and scouts change what is on offer.
+        campaign.refresh();
+        let arsenal = loadout(&campaign.profile);
         world.resource_mut::<Player>().arsenal = arsenal;
     }
 }
@@ -130,6 +154,9 @@ pub fn go_home(world: &mut World) {
     campaign.station = None;
     campaign.pit = false;
     campaign.marked = false;
+    campaign.daily = false;
+    campaign.heart = false;
+    campaign.radio = None;
     campaign.refresh();
     let profile = &campaign.profile;
     let completed = profile.completed;
@@ -162,13 +189,8 @@ fn face_the_way_out(world: &mut World) {
 /// Rides the lift to the chosen mission.
 pub fn deploy(world: &mut World) {
     let mut campaign = world.resource_mut::<Campaign>();
-    let offer = if campaign.heart {
-        Some(campaign.profile.heart_offer())
-    } else if campaign.daily {
-        Some(war::daily(today()).0)
-    } else {
-        campaign.offers.get(campaign.chosen).cloned()
-    };
+    campaign.refresh();
+    let offer = campaign.picked();
     let Some(offer) = offer else {
         return go_home(world);
     };
@@ -186,6 +208,11 @@ pub fn resume(world: &mut World) -> bool {
     let (Some(checkpoint), Some(offer)) = (profile.checkpoint.clone(), profile.unfinished()) else {
         return false;
     };
+    // A siege keeps no checkpoint, so this one is for some other area.
+    if offer.config.event == Some(EventKind::Siege) {
+        world.resource_mut::<Campaign>().profile.checkpoint = None;
+        return false;
+    }
     world.resource_mut::<Campaign>().chosen = checkpoint.offer;
     enter(world, offer);
     checkpoint.apply(world);
@@ -223,6 +250,7 @@ fn enter(world: &mut World, offer: Offer) {
         equip(world);
         // Facing the gate they come through.
         world.resource_mut::<Player>().yaw = 0.0;
+        face_the_way_out(world);
         return;
     }
     start_mission(world, config);
@@ -230,14 +258,17 @@ fn enter(world: &mut World, offer: Offer) {
     face_the_way_out(world);
 }
 
-/// Keeps a note of the area each time a step of it is finished.
+/// Keeps a note of the area each time a step of it is finished, and of the
+/// recall once it is used.
 fn keep_checkpoint(world: &mut World, mut seen: Local<MessageCursor<SimEvent>>) {
     let messages = world.resource::<Messages<SimEvent>>();
-    let cleared = seen
-        .read(messages)
-        .any(|e| matches!(e, SimEvent::StageCleared));
+    let (mut cleared, mut recalled) = (false, false);
+    for event in seen.read(messages) {
+        cleared |= matches!(event, SimEvent::StageCleared);
+        recalled |= matches!(event, SimEvent::Recalled);
+    }
     let campaign = world.resource::<Campaign>();
-    if !cleared
+    if !(cleared || recalled)
         || campaign
             .deployed
             .as_ref()
@@ -245,8 +276,15 @@ fn keep_checkpoint(world: &mut World, mut seen: Local<MessageCursor<SimEvent>>) 
     {
         return;
     }
-    let checkpoint = Checkpoint::take(world, campaign.chosen);
-    world.resource_mut::<Campaign>().profile.checkpoint = checkpoint;
+    if cleared {
+        let checkpoint = Checkpoint::take(world, campaign.chosen);
+        world.resource_mut::<Campaign>().profile.checkpoint = checkpoint;
+    } else if let Some(checkpoint) = &mut world.resource_mut::<Campaign>().profile.checkpoint {
+        // Once per area: quitting does not give it back.
+        checkpoint.spend_recall();
+    } else {
+        return;
+    }
     save(world);
 }
 
@@ -255,6 +293,7 @@ pub fn enter_pit(world: &mut World) {
     let mut campaign = world.resource_mut::<Campaign>();
     campaign.station = None;
     campaign.pit = true;
+    campaign.radio = None;
     start_run(world, now());
     equip(world);
     face_the_way_out(world);
@@ -279,6 +318,7 @@ pub fn fallen(world: &mut World) {
         .is_some_and(|o| o.daily.is_some())
     {
         campaign.deployed = None;
+        campaign.toll = Some("IT WAS THE DAILY WAR. NOTHING WAS AT STAKE".into());
         return;
     }
     if !campaign.pit && campaign.deployed.take().is_some() {
@@ -287,6 +327,9 @@ pub fn fallen(world: &mut World) {
         }
         campaign.profile.died();
         campaign.profile.iron += banked;
+        // Only an insured weapon is still in a slot.
+        campaign.toll = campaign.profile.loadout[0]
+            .map(|gun| format!("{} WAS RECOVERED. THE REST IS LOST", gun.name()));
     }
     save(world);
 }
@@ -348,6 +391,8 @@ pub fn extracted(world: &mut World) {
     campaign.profile.iron += found;
     campaign.profile.survivors += u32::from(relieved);
     debrief.iron += found;
+    // Kept with the save until a reward is taken or turned down.
+    campaign.profile.pending = (!debrief.choices.is_empty()).then(|| debrief.clone());
     campaign.debrief = Some(debrief);
     campaign.refresh();
     save(world);
@@ -359,6 +404,7 @@ pub fn claim(campaign: &mut Campaign, gun: Option<Gun>) {
         campaign.profile.stash(gun);
     }
     campaign.debrief = None;
+    campaign.profile.pending = None;
 }
 
 /// Opens the slipgate once a mission is marked.
@@ -418,13 +464,29 @@ fn radio(
     mission: Option<Res<Mission>>,
     mut campaign: ResMut<Campaign>,
 ) {
-    let cleared = events.read().any(|e| matches!(e, SimEvent::StageCleared));
+    let (mut cleared, mut complete) = (false, false);
+    for event in events.read() {
+        cleared |= matches!(event, SimEvent::StageCleared);
+        complete |= matches!(event, SimEvent::ObjectiveComplete);
+    }
     if let Some(mission) = mission
-        && cleared
+        && (cleared || complete)
         && campaign.deployed.is_some()
     {
-        let (who, words) = story::radio(campaign.profile.front, mission.done);
+        // The last line sends the player back to the gate.
+        let line = if complete { 3 } else { mission.stage.min(2) };
+        let (who, words) = story::radio(campaign.profile.front, line);
         campaign.radio = Some((who, words, RADIO));
+    }
+}
+
+/// Keeps what was done when the window is closed. A war with no slot yet is
+/// left without one.
+fn save_on_exit(world: &mut World) {
+    if !world.resource::<Messages<AppExit>>().is_empty()
+        && world.resource::<Saves>().current.is_some()
+    {
+        save(world);
     }
 }
 
@@ -439,6 +501,80 @@ impl Plugin for CampaignPlugin {
             (record_kills, power_gate, keep_checkpoint, run_clock),
         )
         .add_systems(PostStartup, go_home)
-        .add_systems(Update, radio);
+        .add_systems(Update, radio)
+        .add_systems(Last, save_on_exit);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use prodigon_sim::SimPlugin;
+
+    /// A headless game with a war that writes to a folder of its own.
+    fn app(name: &str) -> App {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/test-saves")
+            .join(format!("{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut app = App::new();
+        app.add_plugins(SimPlugin)
+            .insert_resource(Campaign::new(Profile::new(7)))
+            .insert_resource(Saves::default())
+            .insert_resource(Store::at(dir))
+            .init_resource::<SaveData>()
+            .init_resource::<Look>();
+        app
+    }
+
+    fn reloaded(world: &World) -> Profile {
+        let mut saves = Saves::read(world.resource::<Store>(), &SaveData::default());
+        let id = saves.list[0].id.clone();
+        saves.open(&id).unwrap()
+    }
+
+    /// Quitting on the report keeps the reward, and taking it is written down.
+    #[test]
+    fn a_reward_survives_until_it_is_claimed() {
+        let mut app = app("reward");
+        let world = app.world_mut();
+        deploy(world);
+        extracted(world);
+        let kept = Campaign::new(reloaded(world));
+        let gun = kept.debrief.as_ref().unwrap().choices[0];
+
+        claim(&mut world.resource_mut::<Campaign>(), Some(gun));
+        save(world);
+        let after = reloaded(world);
+        assert!(after.pending.is_none());
+        assert!(after.armory.contains(&gun));
+    }
+
+    /// An area that was quit comes back as the same mission.
+    #[test]
+    fn resume_returns_to_the_same_area() {
+        let mut app = app("resume");
+        let world = app.world_mut();
+        deploy(world);
+        let offer = world.resource::<Campaign>().deployed.clone().unwrap();
+        let checkpoint = Checkpoint::take(world, 0);
+        world.resource_mut::<Campaign>().profile.checkpoint = checkpoint;
+        save(world);
+
+        let profile = reloaded(world);
+        world.insert_resource(Campaign::new(profile));
+        go_home(world);
+        assert!(resume(world));
+        let deployed = world.resource::<Campaign>().deployed.clone().unwrap();
+        assert_eq!(deployed.config.seed, offer.config.seed);
+    }
+
+    /// The upgrade stays after a visit to a station.
+    #[test]
+    fn rearming_keeps_the_grenade_upgrade() {
+        let mut profile = Profile::new(7);
+        let plain = loadout(&profile).grenade_wait;
+        profile.upgrades.push(Upgrade::Grenade);
+        assert_eq!(loadout(&profile).grenade_wait, plain - 1.0);
     }
 }
