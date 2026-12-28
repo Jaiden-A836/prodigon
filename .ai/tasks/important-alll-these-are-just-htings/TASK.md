@@ -2,7 +2,7 @@
 
 <!-- Rendered from task.json. Change it with `dotfiles ai task`, not by editing this file. -->
 
-Status: active · started 2026-12-27 13:31 · updated 2026-12-27 17:48
+Status: active · started 2026-12-27 13:31 · updated 2026-12-27 18:22
 
 ## Goal
 
@@ -116,3 +116,4 @@ ALL SYTNAXX IS 100% CONSISTENT AND MAKE SENSE! there isnt a symbol that is used 
 - 2026-12-27 16:58 prompt: lets tweak some things: I want you play throuhg the intro, tniced there's lots of issues with it (intro story is good, but there's camera is
 - 2026-12-27 17:19 edited 1: docs/presentation/ui-and-hud.md
 - 2026-12-27 17:48 prompt: Could you watch it in real time and hear the audio? (please open the actual game and test the acutal intro, make sure oyu put it behind all 
+- 2026-12-27 18:22 prompt: commit/push all changes
