@@ -677,10 +677,18 @@ struct Plot<'a> {
     gantry: Option<i32>,
     /// The low corner of a monster closet.
     closet: Option<IVec2>,
+    /// Tiles of an upper floor and the stair to it, which nothing reshapes.
+    upper: Vec<bool>,
+    /// Walkways leaving an upper floor: the row and the columns spanned.
+    bridges: Vec<(i32, i32, i32)>,
 }
 
 /// Steps up to a gantry deck.
 const GANTRY_STEPS: i32 = 7;
+/// Tiles an upper floor reaches out from its wall.
+const TERRACE: i32 = 3;
+/// Tiles a stair takes to reach an upper floor, two steps to each.
+const FLIGHT: i32 = 4;
 /// Tiles a closet covers across, walls and all.
 const CLOSET_WIDE: i32 = 5;
 
@@ -732,6 +740,137 @@ impl Plot<'_> {
             self.gantry = Some(row);
             return;
         }
+    }
+
+    /// A second storey: an upper floor against one end of the room, or both,
+    /// with a stair to each and walkways leading out from them over the floor
+    /// below.
+    fn storeys(&mut self, rng: &mut Rng, both: bool) {
+        let size = self.size();
+        let reach = TERRACE + FLIGHT;
+        // A narrow room has room for one upper floor only.
+        let both = both && size.x > reach * 2;
+        if size.x < reach + 3 || size.y < 8 || self.site.height < 5.5 {
+            return;
+        }
+        let height = GANTRY_STEPS;
+        // Rooms are cut and doored unevenly, so the stairs go where the upper
+        // floors face one another over the most rows, and as far apart as
+        // that allows.
+        let mirrored = |end: usize, x: i32| if end == 0 { x } else { size.x - 1 - x };
+        let run = |end: usize, row: i32| {
+            let edge = mirrored(end, 0);
+            let above = (0..row).rev().take_while(|&y| self.clear_end(edge, y));
+            let below = (row..size.y).take_while(|&y| self.clear_end(edge, y));
+            above.chain(below).collect::<Vec<i32>>()
+        };
+        let stairs = |end: usize| {
+            let flight = mirrored(end, TERRACE).min(mirrored(end, reach - 1));
+            let edge = mirrored(end, 0);
+            (1..size.y - 2)
+                .filter(|&row| {
+                    self.bare(IVec2::new(flight, row), FLIGHT, 2)
+                        && self.clear_end(edge, row)
+                        && self.clear_end(edge, row + 1)
+                })
+                .collect::<Vec<i32>>()
+        };
+        let mut flights: Vec<i32> = Vec::new();
+        if both {
+            let mut best: Option<((i32, i32), i32, i32)> = None;
+            let right = stairs(1);
+            for a in stairs(0) {
+                let left = run(0, a);
+                for &b in &right {
+                    let shared = run(1, b).iter().filter(|y| left.contains(y)).count() as i32;
+                    let score = (shared.min(6), (a - b).abs());
+                    if best.is_none_or(|(top, ..)| score > top) {
+                        best = Some((score, a, b));
+                    }
+                }
+            }
+            let Some((_, a, b)) = best else { return };
+            flights.extend([a, b]);
+        } else {
+            let rows = stairs(0);
+            if rows.is_empty() {
+                return;
+            }
+            flights.push(rows[rng.usize(..rows.len())]);
+        }
+        let runs: Vec<Vec<i32>> = flights
+            .iter()
+            .enumerate()
+            .map(|(end, &row)| run(end, row))
+            .collect();
+        for (end, (&row, rows)) in flights.iter().zip(runs).enumerate() {
+            let mirror = |x: i32| if end == 0 { x } else { size.x - 1 - x };
+            // One unbroken floor about the stair: a doorway ends it, or it
+            // would wall the door in and be cut off from its own stair.
+            for y in rows {
+                for x in (0..TERRACE).map(mirror) {
+                    self.sink(x, y, height, false);
+                    if let Some(i) = self.cell(x, y).filter(|&i| !self.keep[i]) {
+                        self.upper[i] = true;
+                        self.keep[i] = true;
+                    }
+                }
+            }
+            for climb in 0..FLIGHT {
+                let x = mirror(reach - 1 - climb);
+                for y in row..row + 2 {
+                    let up = if end == 0 { (-1, 0) } else { (1, 0) };
+                    self.sink(x, y, (climb * 2).min(height), false);
+                    if let Some(i) = self.cell(x, y) {
+                        self.tiles[i].stair = (climb * 2 < height).then_some(up);
+                        self.upper[i] = true;
+                        self.keep[i] = true;
+                    }
+                }
+            }
+        }
+        let to = if both {
+            size.x - TERRACE
+        } else {
+            size.x / 2 + 1
+        };
+        // A walkway has to meet the upper floor at every end it claims to,
+        // and must not cross a stair, which climbs into it.
+        let meets = |row: i32| {
+            flights.iter().all(|&f| row + 2 <= f || row >= f + 2)
+                && (row..row + 2)
+                    .all(|y| self.storeyed(TERRACE - 1, y) && (!both || self.storeyed(to, y)))
+        };
+        let rows: Vec<i32> = (0..size.y - 1).filter(|&row| meets(row)).collect();
+        let wanted = if size.y >= 15 {
+            vec![size.y / 4, size.y * 3 / 4 - 2]
+        } else {
+            vec![size.y / 2 - 1]
+        };
+        for near in wanted {
+            let Some(&row) = rows.iter().min_by_key(|&&row| (row - near).abs()) else {
+                continue;
+            };
+            if self.bridges.iter().all(|b| (b.0 - row).abs() > 2) {
+                self.bridges.push((row, TERRACE, to));
+            }
+        }
+    }
+
+    /// Whether an upper floor may cross a row at the end whose outermost
+    /// column is `edge`.
+    fn clear_end(&self, edge: i32, y: i32) -> bool {
+        let inward = if edge == 0 { 1 } else { -1 };
+        self.cell(edge + inward * (TERRACE - 1), y).is_some()
+            && (0..TERRACE).all(|k| {
+                self.cell(edge + inward * k, y)
+                    .is_none_or(|i| !self.keep[i])
+            })
+    }
+
+    /// Whether a tile belongs to an upper floor or its stair.
+    fn storeyed(&self, x: i32, y: i32) -> bool {
+        self.cell(x, y).is_some_and(|i| self.upper[i])
     }
 
     /// A walled hut with a sliding front, for monsters to lie in wait.
@@ -826,7 +965,8 @@ impl Plot<'_> {
                 let ring = (x * 2 + 1).abs().max((y * 2 + 1).abs()) / 2;
                 let (px, py) = (c.x + x, c.y + y);
                 // The middle may be raised even though it is kept bare.
-                let built = self.under_gantry(py) || self.closet_ground(px, py);
+                let built =
+                    self.under_gantry(py) || self.closet_ground(px, py) || self.storeyed(px, py);
                 if let Some(i) = self.cell(px, py).filter(|_| !built) {
                     let steps = (half + 1 - ring).clamp(1, 3);
                     let floor = (self.site.level + steps) as f32 * STEP;
@@ -845,7 +985,7 @@ impl Plot<'_> {
             for x in c.x - half..c.x + half {
                 let ring = (x * 2 + 1 - c.x * 2).abs().max((y * 2 + 1 - c.y * 2).abs()) / 2;
                 let steps = (half - ring).clamp(1, 7);
-                let built = self.under_gantry(y) || self.closet_ground(x, y);
+                let built = self.under_gantry(y) || self.closet_ground(x, y) || self.storeyed(x, y);
                 if let Some(i) = self.cell(x, y).filter(|_| !built) {
                     let floor = (self.site.level + steps) as f32 * STEP;
                     self.tiles[i] = Tile::floor(floor, self.ceil());
@@ -1160,6 +1300,8 @@ fn furnish<'a>(
         keep: vec![false; (wide * deep) as usize],
         gantry: None,
         closet: None,
+        upper: vec![false; (wide * deep) as usize],
+        bridges: Vec::new(),
     };
     for y in 0..deep {
         for x in 0..wide {
@@ -1176,8 +1318,12 @@ fn furnish<'a>(
     }
     // The built things claim their ground first.
     let mut built = plot.clone();
-    if site.kind == RoomKind::Large && rng.u32(..3) > 0 {
-        built.gantry(rng);
+    let roll = rng.u32(..6);
+    match site.kind {
+        RoomKind::Large if roll < 2 => built.gantry(rng),
+        RoomKind::Large | RoomKind::Vertical => built.storeys(rng, true),
+        RoomKind::Medium | RoomKind::Objective if roll < 4 => built.storeys(rng, roll < 2),
+        _ => {}
     }
     if matches!(site.kind, RoomKind::Large | RoomKind::Medium) && rng.bool() {
         built.closet(rng);
@@ -1314,6 +1460,50 @@ fn gantry(built: &mut Built, plot: &Plot<'_>, row: i32, origin: Vec2) {
     });
     let pad = at(from + (to - from) / 2, row + 2) + Vec2::new(0.0, TILE / 2.0);
     built.pads.push(Vec3::new(pad.x, floor, pad.y));
+}
+
+/// The walkways leaving an upper floor, with posts under the long ones.
+fn bridges(built: &mut Built, plot: &Plot<'_>, origin: Vec2) {
+    let height = plot.base() + GANTRY_STEPS as f32 * STEP;
+    let at = |x: i32, y: i32| origin + IVec2::new(x, y).as_vec2() * TILE;
+    for &(row, from, to) in &plot.bridges {
+        // Whatever else the room was given, the way beneath has to stay open.
+        let clear = (row..row + 2).all(|y| {
+            (from..to).all(|x| {
+                !plot.closeted(x, y)
+                    && plot.cell(x, y).is_none_or(|i| {
+                        let tile = plot.tiles[i];
+                        let ground = tile.solid.is_none_or(|k| k == BlockKind::Platform);
+                        ground && tile.floor <= plot.base()
+                    })
+            })
+        });
+        if !clear {
+            continue;
+        }
+        let (low, high) = (at(from, row), at(to, row + 2));
+        built.blocks.push(Block {
+            min: Vec3::new(low.x, height - 0.3, low.y),
+            max: Vec3::new(high.x, height, high.y),
+            kind: BlockKind::Deck,
+        });
+        // Never a post in a doorway or a pool.
+        for x in [from + (to - from) / 3, from + (to - from) * 2 / 3] {
+            let footed = plot.cell(x, row).is_some_and(|i| {
+                let tile = plot.tiles[i];
+                !plot.keep[i] && tile.open() && tile.floor == plot.base() && tile.water.is_none()
+            });
+            if to - from < 5 || !footed {
+                continue;
+            }
+            let post = at(x, row);
+            built.blocks.push(Block {
+                min: Vec3::new(post.x, plot.base(), post.y),
+                max: Vec3::new(post.x + 0.4, height - 0.3, post.y + 0.4),
+                kind: BlockKind::Pillar,
+            });
+        }
+    }
 }
 
 /// Draws a whole level. The same seed and size give the same level.
@@ -1460,6 +1650,7 @@ pub fn generate(seed: u64, size: Size, region: Region, stale: &[String]) -> Aren
         if let Some(row) = plot.gantry {
             gantry(&mut built, &plot, row, world(site.at));
         }
+        bridges(&mut built, &plot, world(site.at));
         if let Some(at) = plot.closet {
             let spot = centre(site.at + at + IVec2::new(2, 1), info.floor);
             let low = world(site.at + at + IVec2::new(1, 3)) - Vec2::Y * 0.5;
@@ -1886,6 +2077,8 @@ mod features {
                 .collect(),
             gantry: None,
             closet: None,
+            upper: vec![false; (site.outline.wide * site.outline.deep) as usize],
+            bridges: Vec::new(),
         }
     }
 

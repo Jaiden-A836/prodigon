@@ -71,7 +71,7 @@ pub struct Door {
     pub block: Block,
     /// Whether it is opening or open, as opposed to closing or shut.
     pub open: bool,
-    /// How far it has sunk into the floor, from 0 shut to 1 clear.
+    /// How far it has slid open, from 0 shut to 1 clear.
     pub lift: f32,
     /// Stays shut when the player walks up to it.
     pub locked: bool,
@@ -152,7 +152,7 @@ pub struct Arena {
 pub const DOOR_SECONDS: f32 = 0.8;
 
 impl Door {
-    /// Solid until it is all the way down.
+    /// Solid until it is all the way open.
     pub fn solid(&self) -> bool {
         self.lift < 1.0
     }

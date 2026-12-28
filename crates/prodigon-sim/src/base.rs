@@ -64,6 +64,19 @@ impl Station {
     }
 }
 
+/// Ground spots of the raising tanks along the walls of the vault, where the
+/// dead are brought back.
+pub const PODS: [(f32, f32); 6] = [
+    (-6.9, -22.8),
+    (-6.9, -20.3),
+    (-6.9, -17.8),
+    (6.9, -22.8),
+    (6.9, -20.3),
+    (6.9, -17.8),
+];
+/// The relay that feeds them, behind where a newcomer wakes.
+pub const RELAY: (f32, f32) = (0.0, -23.2);
+
 /// The solid bulk of what stands at the stations: centre across the floor,
 /// width, height and depth.
 fn furniture() -> Vec<Block> {
@@ -96,6 +109,18 @@ fn furniture() -> Vec<Block> {
             .iter()
             .map(move |&(x, z, w, h, d)| Block::new(BlockKind::Unseen, at.x + x, at.z + z, w, h, d))
     })
+    .chain(
+        PODS.iter()
+            .map(|&(x, z)| Block::new(BlockKind::Unseen, x, z, 1.4, 2.8, 1.4)),
+    )
+    .chain([Block::new(
+        BlockKind::Unseen,
+        RELAY.0,
+        RELAY.1,
+        1.6,
+        3.6,
+        1.2,
+    )])
     .collect()
 }
 
@@ -111,7 +136,7 @@ const MAP: &[&str] = &[
     "###########........###########",
     "###########........###########",
     "###########........###########",
-    "##############..##############",
+    "############......############",
     "#C.....#5555......5555#......#",
     "#......#5555......5555#......#",
     "#......#5....P..P....5#......#",
@@ -125,10 +150,10 @@ const MAP: &[&str] = &[
     "#............................#",
     "#...........................C#",
     "#......#..............#.....c#",
-    "#########...######...#########",
+    "######.......####.......######",
     "#..3333......##..............#",
-    "#..3~~3......##..c..c......C.#",
-    "#..3~~3......##..............#",
+    "#..3~~3..........c..c......C.#",
+    "#..3~~3......................#",
     "#..3333......##..c..c....c...#",
     "#............##.............C#",
     "##############################",
@@ -172,6 +197,11 @@ pub fn arena(completed: u32) -> Arena {
         (-9.0, 5.0),
         (9.0, 5.0),
     ];
+    // The vault is always lit: it is where the dead come back.
+    let vault = [(-4.0, -20.0), (4.0, -20.0)].map(|(x, z)| Light {
+        pos: Vec3::new(x, 3.6, z),
+        warm: true,
+    });
     arena.lights = lamps
         .iter()
         .take(powered.min(lamps.len()))
@@ -182,6 +212,7 @@ pub fn arena(completed: u32) -> Arena {
         .collect();
     // A lantern over each station, so that they can be found across the hall.
     let lit = Station::ALL.into_iter().filter(|&s| s != Station::Gate);
+    arena.lights.extend(vault);
     arena.lights.extend(lit.map(|station| Light {
         pos: station.pos() + Vec3::Y * 3.0,
         warm: true,

@@ -51,6 +51,8 @@ pub struct NavField {
     goal: Option<usize>,
     /// Walkways, which the grid sees only the floor beneath.
     decks: Vec<Block>,
+    /// Top of the walkway over each cell, or negative infinity.
+    lid: Vec<f32>,
     /// The walkway the target stands on.
     aloft: Option<Block>,
     /// The next cell toward the goal, per cell.
@@ -84,11 +86,20 @@ impl NavField {
                 .copied()
                 .collect(),
             aloft: None,
+            lid: vec![f32::NEG_INFINITY; count],
             cost: Vec::new(),
             queue: BinaryHeap::new(),
         };
         for cell in 0..count {
-            field.height[cell] = arena.height_at(field.center(cell).xz());
+            let at = field.center(cell);
+            field.height[cell] = arena.height_at(at.xz());
+            field.lid[cell] = field
+                .decks
+                .iter()
+                .filter(|d| on_deck(d, at.with_y(d.max.y)))
+                .map(|d| d.max.y)
+                .filter(|&top| top > field.height[cell] + STEP_HEIGHT)
+                .fold(f32::NEG_INFINITY, f32::max);
         }
         // Reach is judged with every door open, since doors only delay.
         field.block(arena, |_| false);
@@ -155,7 +166,11 @@ impl NavField {
     /// Whether an enemy can go from one cell onto a neighbouring one.
     fn steps(&self, from: usize, to: usize) -> bool {
         let rise = self.height[to] - self.height[from];
-        self.open[to] && (-DROP..=STEP_HEIGHT).contains(&rise)
+        // Dropping onto a walkway lands on it, not on the floor beneath.
+        let caught = rise < -STEP_HEIGHT
+            && self.lid[to].is_finite()
+            && self.height[from] >= self.lid[to] - STEP_HEIGHT;
+        self.open[to] && !caught && (-DROP..=STEP_HEIGHT).contains(&rise)
     }
 
     /// A move in one of the eight directions, never cutting across a corner.
@@ -194,6 +209,20 @@ impl NavField {
         self
     }
 
+    /// The floor cells beside a walkway at its own height.
+    fn landings(&self, deck: &Block) -> impl Iterator<Item = usize> {
+        let (low, high, top) = (deck.min.xz(), deck.max.xz(), deck.max.y);
+        (0..self.open.len()).filter(move |&c| {
+            let at = self.center(c).xz();
+            let off = at.distance(at.clamp(low, high));
+            self.open[c]
+                && self.main[c]
+                && off > 0.0
+                && off <= 1.6
+                && (self.height[c] - top).abs() <= STEP_HEIGHT
+        })
+    }
+
     pub fn update(&mut self, target: Vec3) {
         if self.open.is_empty() {
             return;
@@ -202,20 +231,9 @@ impl NavField {
         self.aloft = self.decks.iter().find(|d| on_deck(d, target)).copied();
         // One on a walkway is reached by way of the stair that meets it.
         let landing = self.aloft.and_then(|deck| {
-            (0..self.open.len())
-                .filter(|&c| {
-                    let at = self.center(c).xz();
-                    let off = at.distance(at.clamp(deck.min.xz(), deck.max.xz()));
-                    self.open[c]
-                        && self.main[c]
-                        && off > 0.0
-                        && off <= 1.6
-                        && (self.height[c] - deck.max.y).abs() <= STEP_HEIGHT
-                })
-                .min_by(|&a, &b| {
-                    let far = |c| self.center(c).xz().distance_squared(target.xz());
-                    far(a).total_cmp(&far(b))
-                })
+            let far = |c| self.center(c).xz().distance_squared(target.xz());
+            self.landings(&deck)
+                .min_by(|&a, &b| far(a).total_cmp(&far(b)))
         });
         if let Some(landing) = landing {
             goal = landing;
@@ -301,6 +319,20 @@ impl NavField {
         // On the walkway with the target there is nothing to route round.
         if self.aloft.is_some_and(|deck| on_deck(&deck, pos)) {
             return None;
+        }
+        // Up on some other walkway, make for where it lets off.
+        if let Some(deck) = self.decks.iter().find(|d| on_deck(d, pos)) {
+            let far = |c: usize| {
+                let walk = self.center(c).xz().distance(pos.xz());
+                let cost = self.cost.get(c).copied().unwrap_or(u32::MAX);
+                walk + cost as f32 / 10.0
+            };
+            let off = self
+                .landings(deck)
+                .min_by(|&a, &b| far(a).total_cmp(&far(b)));
+            if let Some(off) = off {
+                return ((self.center(off) - pos) * Vec3::new(1.0, 0.0, 1.0)).try_normalize();
+            }
         }
         let next = self.next[self.cell_of(pos)]?;
         if Some(next) == self.goal {
