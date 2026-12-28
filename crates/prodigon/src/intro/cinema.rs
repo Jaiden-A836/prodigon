@@ -59,8 +59,8 @@ pub const SCENES: [Scene; 8] = [
         0.0,
         11.0,
         "EARTH. THE YEAR THE DIGGERS WENT TOO DEEP.",
-        [v(-7.0, 5.0, 11.0), v(3.0, 2.0, 8.0)],
-        [v(0.0, 1.0, -2.0), v(0.0, 0.8, -2.0)],
+        [v(-5.0, 2.8, 4.5), v(2.0, 1.9, 2.6)],
+        [v(0.0, 1.0, -3.5), v(0.0, 1.1, -3.5)],
     ),
     scene(
         11.0,
@@ -73,42 +73,42 @@ pub const SCENES: [Scene; 8] = [
         23.0,
         35.0,
         "THEY WOKE IT. IT HAS NEVER STOPPED.",
-        [v(5.0, 0.6, 7.0), v(-2.0, 2.4, 7.5)],
-        [v(0.0, 0.8, 0.0), v(0.0, 1.4, -1.0)],
+        [v(4.0, 0.7, 4.0), v(-2.0, 2.2, 5.0)],
+        [v(0.0, 0.8, -2.0), v(0.0, 1.5, -3.0)],
     ),
     scene(
         35.0,
         48.0,
         "IN ONE WINTER THE CITIES FELL. EVERY BODY IT REACHED GOT UP AGAIN.",
-        [v(2.5, 1.4, 9.0), v(1.0, 2.2, 14.0)],
-        [v(0.0, 1.3, -6.0), v(0.0, 1.3, 0.0)],
+        [v(2.5, 1.8, 9.0), v(1.0, 2.8, 13.0)],
+        [v(0.0, 1.2, -5.0), v(0.0, 1.0, -1.0)],
     ),
     scene(
         48.0,
         61.0,
         "THE LAST OF US BUILT THE BASTION ON THE LID OF THE PIT.",
-        [v(8.0, 3.0, 8.0), v(5.0, 1.8, 3.0)],
-        [v(0.0, 1.2, -3.0), v(-1.0, 1.3, -6.0)],
+        [v(4.8, 3.4, 7.0), v(2.8, 2.6, 5.0)],
+        [v(-0.5, 1.0, -3.0), v(-1.0, 1.1, -5.0)],
     ),
     scene(
         61.0,
         72.0,
         "AND IT FORGED THE VANGUARDS TO GO DOWN AND TAKE THE DARK BACK.",
-        [v(-6.0, 1.5, -2.0), v(-3.0, 1.8, 3.0)],
-        [v(1.0, 1.4, -6.0), v(0.0, 1.8, -8.0)],
+        [v(-4.6, 2.2, 3.5), v(-1.6, 2.1, 4.0)],
+        [v(0.5, 1.3, -5.0), v(0.0, 1.5, -7.0)],
     ),
     scene(
         72.0,
         82.0,
         "DOWN THERE, SOMETHING HAS LEARNED TO FIGHT THEM.",
-        [v(0.0, 0.7, 6.0), v(0.0, 1.0, 3.0)],
-        [v(0.0, 2.4, -4.0), v(0.0, 3.0, -4.0)],
+        [v(1.2, 0.8, 6.5), v(-0.4, 1.1, 4.0)],
+        [v(0.0, 2.2, -4.0), v(0.0, 2.6, -4.0)],
     ),
     scene(
         82.0,
         LENGTH,
         "TONIGHT THE GATE IS STIRRING. WAKE UP.",
-        [v(0.0, 1.6, 9.0), v(0.0, 1.7, 3.0)],
+        [v(0.0, 1.9, 7.5), v(0.0, 1.7, 3.0)],
         [v(0.0, 2.2, -4.0), v(0.0, 2.0, -4.0)],
     ),
 ];
@@ -134,13 +134,13 @@ enum Act {
     Dig,
     /// The dead getting up after this long.
     Rise(f32),
-    /// Coming toward the camera at this pace.
+    /// Shambling toward the camera at this pace, never up to it.
     March(f32),
     /// A person running at this pace.
     Flee(f32),
     /// A soldier firing down the set.
     Fire(f32),
-    /// Charges, then is cut down at this time.
+    /// Charges, and is cut down at this depth at this time.
     Charge(f32, f32),
     /// Standing its ground, rearing to strike.
     Loom,
@@ -158,6 +158,43 @@ struct Actor {
     home: Vec3,
     yaw: f32,
     drawn: Option<u32>,
+}
+
+/// Where someone stands a while into their shot.
+fn spot(act: Act, home: Vec3, local: f32) -> Vec3 {
+    let mut at = home;
+    match act {
+        // The front of the crowd stops further forward than the back.
+        Act::March(pace) => at.z = (home.z + pace * local).min(3.5 + home.z * 0.25),
+        // Slow enough to still be ahead of the camera when the shot ends.
+        Act::Flee(pace) => at.z += pace * local,
+        Act::Charge(end, fall) => at.z += (end - home.z) * (local / fall).min(1.0),
+        Act::Fire(_) | Act::Dig | Act::Rise(_) | Act::Loom => {}
+    }
+    at
+}
+
+/// What can still be shot at, relative to the set.
+fn marks<'a>(actors: impl Iterator<Item = &'a Actor>, scene: usize, local: f32) -> Vec<Vec3> {
+    actors
+        .filter(|a| a.scene == scene && a.kind.is_some())
+        .filter_map(|a| {
+            let height = match a.act {
+                Act::Charge(_, fall) if local < fall => 1.0,
+                Act::Loom => 2.4,
+                _ => return None,
+            };
+            Some(spot(a.act, a.home, local) + Vec3::Y * height)
+        })
+        .collect()
+}
+
+/// The mark nearest to a shooter.
+fn nearest(marks: &[Vec3], from: Vec3) -> Option<Vec3> {
+    marks
+        .iter()
+        .copied()
+        .min_by(|a, b| a.distance(from).total_cmp(&b.distance(from)))
 }
 
 /// A part of the machine that turns or strokes.
@@ -255,7 +292,7 @@ pub fn build(
             i,
             &ground,
             glow,
-            &[(v(0.0, -0.5, 0.0), v(44.0, 1.0, 50.0))],
+            &[(v(0.0, -0.5, 0.0), v(110.0, 1.0, 110.0))],
         );
     }
 
@@ -282,6 +319,24 @@ pub fn build(
         );
         let glow = [(v(0.0, 3.0, -41.0), v(90.0, 6.0, 0.5))];
         boxed(&mut commands, &mut meshes, scene, &sky, Vec3::ZERO, &glow);
+    }
+
+    let flanks: Vec<(Vec3, Vec3)> = (0..24)
+        .map(|i| {
+            let side = if i % 2 == 0 { -1.0 } else { 1.0 };
+            let tall = 6.0 + ((i * 7) % 9) as f32 * 1.6;
+            let z = 26.0 - (i / 2) as f32 * 5.6;
+            (v(side * 21.0, tall / 2.0, z), v(3.0, tall, 5.8))
+        })
+        .collect();
+    // Rock underground, iron about the machine, dead towers above.
+    for (i, _) in SCENES.iter().enumerate() {
+        let skin = match i {
+            0 => &ground,
+            1 => &iron,
+            _ => &far,
+        };
+        boxed(&mut commands, &mut meshes, i, skin, Vec3::ZERO, &flanks);
     }
 
     // The dig: walls of broken rock round a glowing crack.
@@ -600,7 +655,7 @@ pub fn build(
         let species = [S::Gnasher, S::Warden, S::Gnasher, S::Retcher, S::Skitter][i % 5];
         let (model, kind, skin) = monster(species, &mut materials);
         let home = v(((i * 7) % 11) as f32 - 5.0, 0.0, -3.0 - (i as f32 * 1.3));
-        let pace = 1.5 + (i % 3) as f32 * 0.25;
+        let pace = 0.9 + (i % 3) as f32 * 0.2;
         cast(
             &mut commands,
             &mut meshes,
@@ -620,7 +675,7 @@ pub fn build(
             &mut commands,
             &mut meshes,
             3,
-            Act::Flee(1.9),
+            Act::Flee(0.7),
             model,
             None,
             look.clone(),
@@ -648,7 +703,7 @@ pub fn build(
         let species = [S::Gnasher, S::Gnasher, S::Warden][i % 3];
         let (model, kind, skin) = monster(species, &mut materials);
         let home = v(((i * 5) % 9) as f32 - 4.0, 0.0, -10.0 - i as f32 * 0.9);
-        let act = Act::Charge(3.2, 1.6 + i as f32 * 1.15);
+        let act = Act::Charge(-3.0 - (i % 3) as f32 * 1.4, 1.6 + i as f32 * 1.15);
         cast(
             &mut commands,
             &mut meshes,
@@ -685,14 +740,14 @@ pub fn build(
         marshal,
         None,
         looks[2].clone(),
-        v(-3.0, 0.0, -3.0),
-        0.0,
+        v(-2.6, 0.0, -0.8),
+        toward * 0.8,
     );
     for i in 0..6 {
         let species = [S::Warden, S::Gnasher, S::Hulk][i % 3];
         let (model, kind, skin) = monster(species, &mut materials);
         let home = v(((i * 4) % 7) as f32 - 3.0, 0.0, -11.0 - i as f32);
-        let act = Act::Charge(2.0, 2.5 + i as f32 * 1.4);
+        let act = Act::Charge(-6.0 - (i % 2) as f32 * 1.6, 2.0 + i as f32 * 1.5);
         cast(
             &mut commands,
             &mut meshes,
@@ -717,7 +772,7 @@ pub fn build(
         v(0.0, 0.0, -4.5),
         toward,
     );
-    for (i, x) in [-2.6f32, 2.6].into_iter().enumerate() {
+    for (i, x) in [-2.3f32, 2.3].into_iter().enumerate() {
         let model = person(Speaker::Vanguard, true, true);
         let act = Act::Fire(i as f32 * 0.3);
         cast(
@@ -728,7 +783,7 @@ pub fn build(
             model,
             None,
             looks[i].clone(),
-            v(x, 0.0, 1.0),
+            v(x, 0.0, -0.4),
             0.0,
         );
     }
@@ -790,13 +845,16 @@ fn perform(
             }
         }
     }
+    let targets = marks(actors.iter().map(|(a, _)| a), index, local);
     for (mut actor, mut transform) in &mut actors {
         if actor.scene != index || actor.drawn == Some(step) {
             continue;
         }
         actor.drawn = Some(step);
         let origin = set_origin(index);
-        let mut at = actor.home;
+        let at = spot(actor.act, actor.home, local);
+        let moving = spot(actor.act, actor.home, local + 0.1).distance(at) > 0.01;
+        let mut yaw = actor.yaw;
         let odd = actor.home.x * 0.37;
         let clock_now = step as f32 / 10.0;
         let pose = match actor.kind {
@@ -812,12 +870,14 @@ fn perform(
                             (Anim::Idle, frame)
                         }
                     }
-                    Act::March(pace) => {
-                        at.z += pace * local;
-                        (Anim::Walk, frame)
+                    Act::March(_) => {
+                        if moving {
+                            (Anim::Walk, frame)
+                        } else {
+                            (Anim::Idle, frame)
+                        }
                     }
-                    Act::Charge(pace, fall) => {
-                        at.z += pace * local.min(fall);
+                    Act::Charge(_, fall) => {
                         if local < fall {
                             (Anim::Walk, frame)
                         } else {
@@ -838,15 +898,20 @@ fn perform(
             None => {
                 let duty = match actor.act {
                     Act::Dig => Duty::Spar,
-                    Act::Flee(pace) => {
-                        at.z += pace * local;
-                        Duty::Walk
-                    }
-                    Act::Fire(_) => Duty::Shoot,
+                    Act::Flee(_) => Duty::Walk,
+                    // Aims at what is there, and lowers the gun when nothing is.
+                    Act::Fire(_) => match nearest(&targets, at) {
+                        Some(mark) => {
+                            let to = mark - at;
+                            yaw = (-to.x).atan2(-to.z);
+                            Duty::Shoot
+                        }
+                        None => Duty::Stand,
+                    },
                     _ => Duty::Stand,
                 };
                 let speed = if matches!(actor.act, Act::Flee(_)) {
-                    1.7
+                    1.3
                 } else {
                     1.0
                 };
@@ -854,7 +919,7 @@ fn perform(
             }
         };
         transform.translation = origin + at;
-        transform.rotation = Quat::from_rotation_y(actor.yaw);
+        transform.rotation = Quat::from_rotation_y(yaw);
         if let Some(mut mesh) = meshes.get_mut(&actor.mesh) {
             actor.model.repose(&mut mesh, &pose, Vec3::ONE);
         }
@@ -942,24 +1007,20 @@ fn effects(
             play.write(Play(Sfx::Explosion));
         }
     }
-    let mut targets: Vec<Vec3> = Vec::new();
+    let targets: Vec<Vec3> = marks(actors.iter().map(|(a, _)| a), index, local)
+        .into_iter()
+        .map(|at| origin + at)
+        .collect();
     for (actor, transform) in &actors {
         if actor.scene != index {
             continue;
         }
-        match actor.act {
-            Act::Charge(_, fall) => {
-                if local < fall {
-                    targets.push(transform.translation + Vec3::Y * 1.0);
-                } else if ((local - fall) * 10.0) as u32 == 0 {
-                    particles.wound(transform.translation + Vec3::Y, v(0.0, 2.0, -2.0));
-                    play.write(Play(Sfx::Gib));
-                }
-            }
-            Act::Loom if actor.kind.is_some() => {
-                targets.push(transform.translation + Vec3::Y * 2.4)
-            }
-            _ => {}
+        if let Act::Charge(_, fall) = actor.act
+            && local >= fall
+            && ((local - fall) * 10.0) as u32 == 0
+        {
+            particles.wound(transform.translation + Vec3::Y, v(0.0, 2.0, -2.0));
+            play.write(Play(Sfx::Gib));
         }
     }
     for (actor, transform) in &actors {
@@ -970,15 +1031,11 @@ fn effects(
             continue;
         }
         let muzzle = transform.translation + transform.rotation * v(0.18, 1.45, -0.75);
-        let aim = targets
-            .iter()
-            .min_by(|a, b| a.distance(muzzle).total_cmp(&b.distance(muzzle)))
-            .copied()
-            .unwrap_or(muzzle + transform.rotation * v(0.0, 0.0, -14.0));
+        let Some(aim) = nearest(&targets, muzzle) else {
+            continue;
+        };
         particles.gunshot(&mut flashes, muzzle, aim);
-        if !targets.is_empty() {
-            particles.wound(aim, v(0.0, 1.0, -1.0));
-        }
+        particles.wound(aim, v(0.0, 1.0, -1.0));
         if offset < 0.2 {
             play.write(Play(Sfx::Gun(Frame::Stub)));
         }
