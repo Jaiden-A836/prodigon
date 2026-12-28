@@ -2,7 +2,7 @@
 
 <!-- Rendered from task.json. Change it with `dotfiles ai task`, not by editing this file. -->
 
-Status: active · started 2026-12-27 13:31 · updated 2026-12-27 18:34
+Status: active · started 2026-12-27 13:31 · updated 2026-12-27 20:59
 
 ## Goal
 
@@ -126,3 +126,6 @@ ALL SYTNAXX IS 100% CONSISTENT AND MAKE SENSE! there isnt a symbol that is used 
 - 2026-12-27 18:32 prompt: <agent-message from="aec8667bfcfa4bd59"> [Subagent hand-back] The text below is the final report of a subagent this session delegated to. It
 - 2026-12-27 18:33 edited 2: README.md, docs/README.md
 - 2026-12-27 18:34 prompt: Commit the working tree changes with a sensible message.
+- 2026-12-27 18:38 prompt: ok, now I need you to send as man agents as possible and have them all find bugs in teh game, see litmations of the code, and find issues ov
+- 2026-12-27 19:22 prompt: <task-notification> <task-id>wnrwwr4fe</task-id> <tool-use-id>toolu_012d5wHFguk4XAHKiXaetDM8</tool-use-id> <output-file>/private/tmp/claude-
+- 2026-12-27 20:59 prompt: <task-notification> <task-id>wylms7k7y</task-id> <tool-use-id>toolu_01HJCnR1Cj5UcETp914Krabe</tool-use-id> <output-file>/private/tmp/claude-
