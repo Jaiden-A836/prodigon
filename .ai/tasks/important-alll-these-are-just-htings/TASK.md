@@ -2,7 +2,7 @@
 
 <!-- Rendered from task.json. Change it with `dotfiles ai task`, not by editing this file. -->
 
-Status: active · started 2026-12-27 13:31 · updated 2026-12-27 18:22
+Status: active · started 2026-12-27 13:31 · updated 2026-12-27 18:27
 
 ## Goal
 
@@ -117,3 +117,5 @@ ALL SYTNAXX IS 100% CONSISTENT AND MAKE SENSE! there isnt a symbol that is used 
 - 2026-12-27 17:19 edited 1: docs/presentation/ui-and-hud.md
 - 2026-12-27 17:48 prompt: Could you watch it in real time and hear the audio? (please open the actual game and test the acutal intro, make sure oyu put it behind all 
 - 2026-12-27 18:22 prompt: commit/push all changes
+- 2026-12-27 18:23 prompt: next: you are going to be updating andgrealty epxanding the docs and doign a full reorngaizaiotn of all docs. yes, you will need to verify e
+- 2026-12-27 18:27 prompt: <agent-message from="ae6cf77298516b973"> [Subagent hand-back] The text below is the final report of a subagent this session delegated to. It
