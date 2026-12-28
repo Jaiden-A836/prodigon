@@ -160,7 +160,7 @@ interface.
 
 | Setting | Options | Default |
 |---|---|---|
-| Display mode | windowed, borderless, fullscreen | windowed |
+| Display mode | windowed, fullscreen (borderless) | windowed |
 | Resolution (windowed) | 1280x720, 1600x900, 1920x1080, 2560x1440, 3840x2160 | 1280x720 |
 | Field of view | 60..120 | 90 |
 | V-Sync | on, off | on |

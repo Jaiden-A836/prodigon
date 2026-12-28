@@ -71,9 +71,22 @@ Over the view:
 
 ### Face
 
-A 24 x 24 pixel portrait of the Vanguard's sealed helmet between health and the
-weapons. It gains damage at 75%, 50% and 25% health, reacts to being hurt and to
-a kill, and otherwise its eyes wander. The rules behind health and plating are in
+A 32 x 32 pixel portrait of the Vanguard between health and the weapons: the
+player's own head and shoulders, scarred, heavy-necked and broad, under an open
+iron helm, in the same skin, leather and riveted plate as
+[the hands](../quake-style-guide.md#the-players-hands).
+
+| Animation | When |
+|-----------|------|
+| Breathing | Always; quicker below 50% health |
+| Eyes sweep, blink | Always |
+| Lip curls | Every 7 s while calm |
+| Head ducks, teeth clench | Firing |
+| Head snaps aside, eyes shut | Hurt |
+| Open snarl, eyes wide | Kill |
+
+It bleeds more at 75%, 50% and 25% health; below 25% the helm splits and the eyes
+redden. The rules behind health and plating are in
 [combat](../game/combat.md).
 
 ### Arena runs

@@ -33,7 +33,7 @@ hidden.
 
 | Time (s) | Caption | On screen |
 |---|---|---|
-| 0..11 | EARTH. THE YEAR THE DIGGERS WENT TOO DEEP. | four survivors digging by a glowing crack under a timber frame |
+| 0..11 | EARTH. THE YEAR THE DIGGERS WENT TOO DEEP. | four survivors swinging pickaxes at rock beside a glowing crack under a timber frame |
 | 11..23 | UNDER THE ROCK THEY FOUND PRODIGON, A MACHINE MADE TO RAISE THE DEAD. | a fire heart in an iron frame, with turning gears and pumping pistons |
 | 23..35 | THEY WOKE IT. IT HAS NEVER STOPPED. | six monsters get up one after another |
 | 35..48 | IN ONE WINTER THE CITIES FELL. EVERY BODY IT REACHED GOT UP AGAIN. | 22 monsters advance down a street while four survivors run |

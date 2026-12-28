@@ -119,7 +119,9 @@ turret spins.
 ## Weapons and arms
 
 Each of the 31 weapon frames is a fixed body, one moving part and a muzzle point,
-sharing one atlas; the hands are part of the model. Riveter, Boiler and Lance are
+sharing one atlas; the hands are part of the model, and match the
+Vanguards' as the [style guide](../quake-style-guide.md#the-players-hands) sets
+out. Riveter, Boiler and Lance are
 in `render/guns.rs`, the rest in `guns/frames.rs` and `guns/arsenal.rs`, which
 also holds the melee weapons. The armory wall shows stored weapons 1.7 times
 larger (`render/arms.rs`).
@@ -157,6 +159,14 @@ The moving part strokes after each shot:
 | Breath | always | slight vertical drift |
 | Lag | turning | trails behind quick looks |
 | Roll | sliding | tilts |
+| Draw | weapon switch | swings up into the hands |
+| Parts | firing | drills and saws spin, drums index, breeches break open |
+| Blows | melee | chop, backhand and thrust in turn |
+| Carriage | running, jumping, strafing | sways, lifts and leans with the body |
+| Fidget | 5 s idle | one of three handling moves |
+
+Idle monsters also look about, roar or shake themselves now and then. Monsters
+out of view hold their last pose.
 
 The weapon is hidden while zoomed and after death.
 
