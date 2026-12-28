@@ -3,7 +3,7 @@
 The standing art, animation, combat-feel and audio direction for Prodigon. Read
 this before adding or changing anything the player sees or hears. Quake (1996) is
 the reference for the feel; where this guide and
-[designs-and-ideas](designs-and-ideas/README.md) disagree, this guide wins.
+[design](design/README.md) disagree, this guide wins.
 
 ## Rules
 
@@ -44,6 +44,10 @@ the reference for the feel; where this guide and
 - Forward hunch, bent knees, long arms, oversized hands and weapons, small sunken
   heads. Never a plain box.
 - Each one has its own silhouette, colour, voice and death.
+
+The four base monsters set the pattern. The other species are built on their
+four body rigs and voices (see
+[models and animation](presentation/models-and-animation.md#monsters)).
 
 | Monster | Role | Silhouette |
 |---|---|---|

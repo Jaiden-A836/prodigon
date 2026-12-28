@@ -27,55 +27,81 @@ driven, given a reverb tail and normalised.
 | `grunt` | the player's voice |
 | `hall` | stereo reverb folded to mono |
 
-Sounds that repeat often have several takes, picked at random.
+Every weapon has its own report, with a low thump sized by its
+[weight](effects.md#weight). Sounds that repeat often have several takes, picked
+at random.
 
 | Takes | Effects |
 |---|---|
-| 5 | Riveter, Hit, Step |
-| 3 | Boiler, Ricochet, Gib, PlatingHit, HealthHit, Explosion, Pain, Die |
+| 5 | Riveter, Furnace Hose and Arc Coil reports, Hit, Step |
+| 3 | other weapon reports, Ricochet, Gib, PlatingHit, HealthHit, Explosion, Pain, Die |
 | 2 | Sight, Windup, Drip |
 | 1 | the rest |
 
-Every play also varies pitch by up to 5%.
+Every cue also varies pitch by up to 5%.
 
 ## Monster voices
 
-| Kind | Base pitch (Hz) | Character |
+Four voices, one per body rig, each with Sight, Windup, Pain and Die cries. Many
+species shift the pitch up or down.
+
+| Voice | Base pitch (Hz) | Character |
 |---|---|---|
 | Gnasher | 190 | high, breathy snarl |
 | Retcher | 118 | low formants, heavy gurgle |
 | Warden | 96 | dry and flat; windup adds a charging whine |
 | Hulk | 56 | very deep, long |
 
-Each has four cries: Sight, Windup, Pain and Die.
-
 ## Effects and their triggers
 
 | Effect | Trigger |
 |---|---|
-| Riveter, Boiler, Lance | shot |
-| Ricochet | shot hits a surface (30% / 15% / 100% by weapon) |
-| Teleport | enemy spawned |
-| Sight | 60% of spawns, delayed 0.25..0.65 s; also idle growls from nearby monsters |
+| Weapon report | firing |
+| Ricochet | shot hits a surface (15% Boiler, 100% Lance, 30% others); lightning arc (25%) |
+| Teleport | enemy spawned or raised |
+| Sight | 60% of spawns, delayed 0.25..0.65 s; idle growls |
 | Hit | enemy hit |
 | Pain | hit that causes a flinch |
 | Kill, Die, Gib | enemy killed (Gib only when gibbed) |
+| Gib | also a corpse gibbed, a limb lost, a slam into something |
 | Windup | attack windup |
-| Bite, Spit, Cannon, Slash, Slam | attack executes (Cannon covers bolt and barrage) |
 | PlatingHit, HealthHit | damage taken |
-| RegenStart, Chime | plating regeneration starts and completes |
-| Heal, Burst | healing, and burst healing |
+| RegenStart | plating regeneration starts |
+| Chime | regeneration complete, objective step, stage cleared, side work, key, iron, arrival |
+| Heal, Burst | healing, burst healing |
 | Swing, Bash | melee miss or hit |
-| Throw, Bounce, Explosion | grenade and barrels |
-| Shove | barrel shoved |
-| Alarm | sector starts |
-| Clear, Gate | sector cleared, gate opened |
-| Jump, Land, Slide | movement (Land volume follows fall speed) |
-| Click | weapon switch and menu clicks |
+| Throw, Bounce, Explosion | grenade and blasts |
+| Shove | barrel shoved, hooked, ridden |
+| Door | a door moves |
+| Clunk | door stopped, room cleared, prop worked, station used |
+| Gate | room sealed, arena gate opened, jump pad, recall, key |
+| Alarm | sector start; room sealed and objective complete (not under the Silence mutator) |
+| Clear | sector cleared, objective complete, gate entered, extraction |
+| Jump, Land, Slide, Splash | movement (Land volume follows fall speed) |
+| Click | weapon switch, iron found, spoken lines, menu clicks |
 | Hover | menu hover |
 | Death | player died |
 | Impact | game over screen |
-| Drip, Clunk, Gate, Hiss, Rise, Alarm, Groan, Slam, Breath | [intro](ui-and-hud.md#intro) cues |
+
+[Intro](intro.md#sound) cues also use Drip, Groan, Hiss, Rise and Breath.
+
+A weapon reaction plays the Frost Bellows report. Grenades that burst use a
+weapon report (Toll for the bell, Frost Bellows for cold and ward, Arc Coil for
+web and blink, Slag Mortar for the slag pot) or Explosion.
+
+### Monster attacks
+
+| Sound | Attacks |
+|---|---|
+| Bite | bite |
+| Spit | spit, glob |
+| Cannon | bolt, barrage, volley, spiral, sweep |
+| Lance report | snipe |
+| Slash | lunge, hook |
+| Slam | shockwave, slam, charge, leap |
+| Explosion | rain, flood, burst |
+| Rise | summon, raise |
+| Gib | hatch |
 
 ## World sounds
 
@@ -83,7 +109,7 @@ Each has four cries: Sight, Windup, Pain and Die.
 |---|---|
 | Footsteps | every 2.3 units walked on the ground |
 | Heartbeat | below 35 health; faster as health falls |
-| Ambience | a drip, groan, hiss or clunk every 2.5..8.5 s, placed 5..14 units away |
+| Ambience | a drip, groan, hiss or clunk every 2.5..8.5 s, placed 5..14 units away; silent while paused |
 | Idle growl | every 1.2..3.8 s, a random living monster within 24 units |
 
 ## Placement and mixing
@@ -108,14 +134,14 @@ with `try_lock` every 128 frames, so it never blocks.
 |---|---|
 | Master | everything |
 | SFX / Combat | effects |
-| Music | the soundtrack (saved as `music` in settings) |
+| Music | the soundtrack |
 | Mute | everything |
 
 ## Listening without playing
 
-`cargo run --release -- --render-audio <dir>` writes every effect to `sfx/`, a
-tour of the music to `music.wav` and a scripted fight to `fight.wav`, without
-opening an audio device.
+`cargo run --release -- --render-audio <dir>` writes every effect to `sfx/`, the
+[music](music.md#hearing-and-testing-it) and a scripted fight to `fight.wav`,
+without opening an audio device.
 
 ## Adding a sound
 

@@ -3,7 +3,7 @@
 Where to change code for each kind of addition. Read the
 [style guide](../quake-style-guide.md) before adding anything seen or heard.
 After any of these, run `cargo test`, then look with `--capture` or listen with
-`--render-audio` ([development](development.md)).
+`--render-audio` ([command line](command-line.md)).
 
 ## Monster
 
@@ -52,18 +52,17 @@ See [sectors](../game/sectors.md).
    layouts; keep them clear.
 
 The level mesh and lighting are built from the data, so `render/world.rs` needs
-no change unless there is a new `BlockKind` (then also `texture_of`).
+no change unless there is a new `BlockKind` (then also `Theme::texture` in `render/world/theme.rs`).
 `spawn_points_are_clear_of_blocks` and the playtest bot check the result.
 
 ## Mutator
 
-1. Add a variant to `Mutator` in `prodigon-sim/src/director.rs` and its `name`.
-2. Include it in the random choice in `Director::new`, which currently picks
-   between two with one coin toss.
-3. Gameplay effect: in `director::run`, as venting does.
+1. Add a variant to `Mutator` in `prodigon-sim/src/director.rs`, list it in
+   `Mutator::ALL` and give it a `name`. Missions draw from `ALL`.
+2. Numbered sectors only choose between venting and blackout, in `Director::new`.
+3. Gameplay effect: where it acts, for example in `director::run`,
+   `mission.rs` or `start_mission`.
 4. Visual effect: `light_mood` in `render/world.rs`, as blackout does.
-
-The HUD shows the name automatically.
 
 ## Effect
 

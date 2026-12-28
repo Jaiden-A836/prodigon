@@ -1,9 +1,13 @@
-# Sectors
+# Sectors (the Pit)
 
-Sectors are the endless mode of the Pit. Campaign levels are [missions](missions.md).
+Sectors are the endless wave mode. They are still in the game: in
+[the Bastion](base-and-story.md), use The Pit and press Drop In. Campaign levels
+are [missions](missions.md). Source: `crates/prodigon-sim/src/director.rs`,
+`arena.rs` and `hazards.rs`.
 
-A sector is one arena and three waves of enemies. Source:
-`crates/prodigon-sim/src/director.rs`, `arena.rs` and `hazards.rs`.
+A run starts at sector 1 with your current loadout and plating. No iron is
+earned and nothing is lost on death. Kills still count toward your records and
+the firing range. There is no recall.
 
 ## Flow
 
@@ -12,9 +16,7 @@ sequenceDiagram
     participant D as Director
     participant P as Player
     D->>P: Wave 1
-    Note over D: at most 2 alive
     D->>P: Wave 2
-    Note over D: at most 2 alive
     D->>P: Wave 3, from behind
     P->>D: last enemy dies
     D->>P: Sector cleared
@@ -24,15 +26,15 @@ sequenceDiagram
 
 - Enemies of a wave appear 0.22 s apart, and no more than 16 are alive at once.
 - Each enemy waits 0.6 to 1.1 s after appearing before it acts.
-- The next wave opens when two or fewer enemies remain, 1.2 s later.
-- A spawn uses the farther of two random points of its wave. Hulks appear on
-  anchor posts.
+- The next wave opens 1.2 s after two or fewer enemies remain.
+- A spawn uses the farther of two random points of its wave. Hulks take anchor
+  posts, preferring one at least 6 m from you.
 - Wave 1 enters from the far side, wave 2 from the sides, wave 3 mostly from
   behind the start.
 
 ## Wave sizes
 
-Listed as biters / spitters / Duelists / Anchors.
+Listed as Gnashers / Retchers / Wardens / Hulks.
 
 | Sector | Wave 1 | Wave 2 | Wave 3 | Total |
 | --- | --- | --- | --- | --- |
@@ -45,8 +47,8 @@ Listed as biters / spitters / Duelists / Anchors.
 
 ## Arenas
 
-Every arena is a 40 m square with 7 m walls. Three layouts repeat in order,
-each drawn as a map of 2 m tiles.
+Every arena is a 40 m square with 7 m walls. Three hand-drawn layouts repeat in
+order.
 
 | Sectors | Name | Shape | Slag pools | Barrels |
 | --- | --- | --- | --- | --- |
@@ -59,53 +61,47 @@ Platforms rise in 0.4 m steps, and steps up to 0.45 m are walked up. Crates
 
 ## Barrels
 
-- Shooting, blasting or ramming sets one off; 20 damage lights a 0.12 s fuse.
+- 20 damage lights a 0.12 s fuse.
 - The blast has a 5 m radius and 110 damage, and follows the
   [explosion rules](combat.md#explosions).
 - Press interact or bash near one you are facing to roll it at 15 m/s. A fast
   barrel explodes on the first enemy or wall it meets.
-- Barrels return only when a new sector starts.
+- Barrels return when a new sector starts.
 
 ## Slag
 
 Standing in a pool burns for 16 damage per second. Jumping over it is safe.
-Enemies are not harmed by it. Where several ground hazards overlap, only the
-strongest one applies.
+Enemies are not harmed. Where ground hazards overlap, only the strongest one
+applies.
 
 ## Mutators
 
-From sector 2 on, each sector rolls one mutator with equal odds. Both stop when
-the sector is cleared.
+From sector 2, each sector rolls one of two with equal odds. Both stop when the
+sector is cleared.
 
 | Mutator | Effect |
 | --- | --- |
 | Atmospheric Venting | Every 8.5 s, three floor vents flood a 3 m circle: 0.8 s warning, then 2.5 s at 6 damage per second |
 | Blackout | The hall loses most of its light (visual only) |
 
-Anchors spawn at a post at least 6 m from you when one is free.
-
 ## Terminal
 
 Once the sector is cleared, walk to the terminal on the far wall and press
-interact within 2.8 m. This moves you to the next sector's start, removes all
-projectiles and hazards, and sets out fresh barrels. Health, plating, kills and
-cooldowns carry over.
+interact within 2.8 m. You move to the next sector's start, and projectiles and
+hazards are removed. Health, plating, kills and cooldowns carry over.
 
-## Difficulty scaling
+## Difficulty
 
-Besides larger waves and mutators, all damage to the player is multiplied by the
-sector's threat: `1 + 0.12 × (sector − 1)`, capped at 2.4 from sector 13.
+Besides larger waves and mutators, damage to you is multiplied by
+`1 + 0.12 × (sector − 1)`, capped at 2.4 from sector 13. Enemy health and speed
+do not change.
 
 | Sector | 1 | 3 | 5 | 8 | 10 | 13+ |
 | --- | --- | --- | --- | --- | --- | --- |
 | Threat | 1.00 | 1.24 | 1.48 | 1.84 | 2.08 | 2.40 |
 
-Enemy health and speed do not change.
-
 ## See also
 
-[Monsters](monsters.md) · [Combat](combat.md) · [Tuning](tuning.md) ·
-[Rendering](../presentation/rendering.md) ·
-[Music](../presentation/music.md) ·
-[Testing](../engineering/testing.md) ·
-[Adding content](../engineering/adding-content.md)
+[Base and story](base-and-story.md) · [Missions](missions.md) ·
+[Monsters](monsters/README.md) · [Combat](combat.md) · [Tuning](tuning.md) ·
+[Music](../presentation/music.md) · [Testing](../engineering/testing.md)

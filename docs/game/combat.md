@@ -6,105 +6,110 @@ How damage, healing and killing work. Numbers are collected in
 ## Health and plating
 
 | Pool | Size | Refills by |
-| --- | --- | --- |
-| Health | 100 | Killing enemies |
-| Plating | 25 | Waiting |
+|---|---|---|
+| Health | 100 | Killing |
+| Plating | 25 (35 with Thicker Plate) | Waiting |
 
 - Plating takes damage first; the overflow reaches health.
-- Plating starts refilling after 3.5 s without damage of any size, and fills from
-  empty in 0.8 s.
-- Every incoming hit is multiplied by the sector's
-  [threat](sectors.md#difficulty-scaling) before it is applied. That includes
-  slag, vents and your own blasts.
+- Plating starts refilling after 3.5 s without damage and fills in 0.8 s.
+- Incoming damage is multiplied by the mission's harm rules, by 1.35 for a
+  Brittle [curse](gear.md#curses), and by the
+  [threat](sectors.md#difficulty) of a terminal sector or the Brittle
+  mutator. This includes slag and your own blasts.
+- In a mission, the suit returns you once to the start at full health instead of
+  dying, unless the war's rules forbid it.
 
 ## Healing
 
-A kill restores health at once. It never restores plating and never goes above
-100.
+A kill heals at once, never above 100 and never plating.
 
-| Killed | Health restored |
-| --- | --- |
-| Fodder | 5 |
-| Duelist | 30 |
+| Killed | Health |
+|---|---|
+| Fodder | 5 (Skitters and parasites 2) |
+| Duelist, Support, Nest | 30 |
 | Anchor | 40 |
+| Ruler | 100 |
 
-## Hit reactions
+Elites heal double. Mission rules change the amount; a Gluttonous gun stops it.
+Every kill also makes you 15% faster for 1.5 s.
 
-Every hit pushes the target along the shot and counts toward a flinch.
+## How a hit is worked out
 
-| Role | Knockback divisor | Damage to flinch | Flinch |
-| --- | --- | --- | --- |
-| Fodder | 1 | 8 | 0.18 s |
-| Duelist | 2 | 45 | 0.28 s |
-| Anchor | 7 | 140 | 0.30 s |
+For a direct weapon hit, in order: the twist, head and sight bonuses, mission
+damage rules, powers, curse, Wrath, and a [shatter](monsters/README.md#status-effects).
+Then the target's protection: ward, ruler guard, shields, weakness, the
+Bulwark's front, plate and any strain shell.
 
-A flinch freezes movement and wind-up only while the enemy is idle or
-approaching. A committed attack and its recovery play out regardless. All pellets
-of one Boiler blast land as a single blow.
+Head hits count double for the precision types (see [weapons](weapons.md)). All
+pellets of one shot land as a single blow.
 
-## Stagger
+## Stagger and stun
 
-A stagger cancels the current phase and sends the enemy into recovery.
+A **stagger** cancels the attack and sends the enemy into recovery. It also
+breaks a ward.
 
-| Source | Fodder | Duelist | Anchor |
-| --- | --- | --- | --- |
-| Bash | Any time except recovery | While approaching or winding up | Never |
-| Boiler shove | Same | Same | Never |
+| Source | Fodder | Duelist, Support | Anchor |
+|---|---|---|---|
+| Melee, Toll's Peal, Bell grenade | Any time except recovery | While approaching or winding up | Never |
 | Sliding into it | While approaching or attacking | No effect | No effect |
 
-Pausing or losing the run freezes monsters, gore and effects in place.
+A **stun** (Boiler shove, Toll, Ram, pinned by a spike, Shock and others) is a
+long flinch: it stalls an idle or approaching enemy of any role except rulers.
 
-## Bash
+Pausing freezes the whole fight.
+
+## Melee
 
 | Property | Value |
-| --- | --- |
-| Damage | 45, doubled (90) against a target in recovery |
-| Reach | 2.4 m beyond the target's body, within a forward cone |
-| Cooldown | 0.6 s |
+|---|---|
+| Damage | By [weapon](gear.md#melee-weapons); doubled against a target in recovery |
+| Reach | By weapon, past the target's body, in a forward cone |
+| Cooldown | By weapon |
 
-The bash hits every enemy in the cone that is in sight. Firing is blocked for the
-first 0.36 s of its cooldown. The same key press shoves a
-[barrel](sectors.md#barrels) in front of you.
+It hits everything in the cone that is in sight. Firing is blocked for the first
+60% of the cooldown. The same press shoves a [barrel](sectors.md#barrels).
 
 ## Grenade
 
 | Property | Value |
-| --- | --- |
-| Cooldown | 5 s |
+|---|---|
+| Cooldown | By [kind](gear.md#grenades): 6 to 20 s |
 | Fuse | 1.4 s, or on touching an enemy |
-| Radius | 6.5 m |
-| Damage | 150 at the centre |
 
-Grenades fall, bounce off level geometry and lose speed on each bounce.
+Grenades fall and bounce, losing speed. The values below are the Frag's.
 
 ## Explosions
 
-Grenades and barrels share one rule:
+| | Grenades and barrels | Weapon explosions |
+|---|---|---|
+| Damage at the edge | 40% | 50% |
+| Damage to you at the centre | 20% | 10% |
 
-- Damage and push fall from 100% at the centre to 40% at the edge of the radius.
-- Walls block them.
-- They damage other barrels, so blasts chain.
-- A player caught in one takes 20% of the damage and is thrown, which can be used
-  to gain height.
+- Walls block them. They set off barrels, so blasts chain.
+- They throw whoever is caught, including you, which can be used to gain height.
+- A monster's own blast (Bloater, Gasbag, Volatile) does half its damage to you.
 
 ## Gibs
 
-An enemy comes apart when the killing blow exceeds its remaining health by the
-limit below. Explosions need only a quarter of it.
+A body comes apart when the final blow exceeds its remaining health by the limit.
+Blasts need a quarter of it.
 
-| Role | Overkill to gib | From a blast |
-| --- | --- | --- |
-| Fodder | 14 | 3.5 |
-| Duelist | 45 | 11.25 |
-| Anchor | 80 | 20 |
+| Species | Overkill to gib |
+|---|---|
+| Most Fodder | 14 |
+| Skitter, Cinderwasp, parasites | 6 |
+| Leechling | 8 |
+| Duelist, Support | 45 |
+| Anchor | 80 |
+| Bloater, Gasbag, Nest, Keystone | 1 |
+| Ruler | Never |
 
-A body left lying can also be burst by a shot, a blast or a bash. It can then no
-longer be raised. A body is safe for the first 0.4 s, so the killing volley does
-not burst it.
+A body left lying can be burst by a shot, a blast or melee, and then cannot be
+raised. It is safe for the first 0.4 s.
 
 ## See also
 
-[Weapons](weapons.md) · [Monsters](monsters.md) ·
-[Effects](../presentation/effects.md) ·
+[Weapons](weapons.md) · [Gear](gear.md) · [Monsters](monsters/README.md) ·
+[Levels](levels.md) · [Effects](../presentation/effects.md) ·
 [Sound effects](../presentation/sound-effects.md) ·
 [Simulation events](../engineering/simulation-events.md)

@@ -1,66 +1,83 @@
-# Tuning Reference
+# Tuning reference
 
 Where each gameplay number lives. Paths are under `crates/prodigon-sim/src/`.
 After changing one, run the tests and the pacing report
 (see [testing](../engineering/testing.md)) and update these docs.
 
-## Simulation — `tuning.rs`
+## `tuning.rs`
 
 | Constant | Value |
-| --- | --- |
-| Tick rate | 60 Hz |
-| Distance polling | every 5 ticks (12 Hz) |
+|---|---|
+| `TICK_HZ` | 60 |
+| `POLL_EVERY` (distance checks) | 5 ticks |
 
-## Player — `tuning.rs`, `player`
-
-| Constant | Value |
-| --- | --- |
-| Health / plating | 100 / 25 |
-| Regen delay / fill time | 3.5 s / 0.8 s |
-| Radius, height, crouch height | 0.35, 1.8, 1.0 m |
-| Walk / sprint / crouch | 7.6 / 10.8 / 3.2 m/s |
-| Slide speed / duration | 14.5 m/s / 0.7 s |
-| Ground / air acceleration | 90 / 30 m/s² |
-| Jump speed / gravity | 7.4 m/s / 20 m/s² |
-| Step height | 0.45 m |
-
-## Actions — `tuning.rs`
-
-| Group | Values |
-| --- | --- |
-| `melee` | range 2.4, cone cosine 0.55, damage 45, punish ×2, cooldown 0.6 s |
-| `grenade` | cooldown 5 s, fuse 1.4 s, speed 18, lift 4, radius 6.5, damage 150 |
-| `blast` | self damage 0.2, push 13 |
-| `barrel` | health 20, radius 0.45, height 1.2, blast 5, damage 110, shove 15, fuse 0.12 s |
-| `slag` | 16 damage per second |
-| `heal` | Fodder 5, Duelist 30, Anchor 40 |
-
-## Director — `tuning.rs`, `director`
+### `player`
 
 | Constant | Value |
-| --- | --- |
-| Spawn interval | 0.22 s |
-| Enemies left when the next wave comes | 2 |
-| Most alive at once | 16 |
-| Venting off / on | 6 s / 2.5 s |
-| Venting damage | 6 per second |
-| Interact range | 2.8 m |
+|---|---|
+| `HEALTH`, `PLATING` | 100, 25 |
+| `REGEN_DELAY`, `REGEN_FILL` | 3.5 s, 0.8 s |
+| `RADIUS`, `HEIGHT`, `CROUCH_HEIGHT` | 0.35, 1.8, 1.0 m |
+| `EYE_DROP` | 0.18 m |
+| `WALK`, `SPRINT`, `CROUCH` | 7.6, 10.8, 3.2 m/s |
+| `SLIDE`, `SLIDE_TIME` | 14.5 m/s, 0.7 s |
+| `DASH`, `DASH_TIME` | 19 m/s, 0.16 s |
+| `RUSH_TIME`, `RUSH_PACE` | 1.5 s, ×1.15 |
+| `GROUND_ACCEL`, `AIR_ACCEL` | 90, 30 m/s² |
+| `JUMP_SPEED`, `GRAVITY` | 7.4 m/s, 20 m/s² |
+| `PAD_SPEED` (jump pad) | 13.4 m/s |
+| `STEP_HEIGHT` | 0.45 m |
+| `PITCH_LIMIT` | 1.54 rad |
 
-## Outside `tuning.rs`
+### Actions and world
+
+| Module | Values |
+|---|---|
+| `melee` | `CONE_COS` 0.55, `PUNISH` ×2; `RANGE` 2.4, `DAMAGE` 45, `COOLDOWN` 0.6 are unused (see `weapons/kit.rs`) |
+| `grenade` | `FUSE` 1.4 s, `SPEED` 18, `LIFT` 4, `RADIUS` 6.5 m, `DAMAGE` 150; `COOLDOWN` 5 s is only the base the Quick Bandolier upgrade counts from |
+| `blast` | `SELF_DAMAGE` 0.2, `PUSH` 13 |
+| `barrel` | `HEALTH` 20, `RADIUS` 0.45, `HEIGHT` 1.2, `BLAST` 5 m, `DAMAGE` 110, `SHOVE` 15, `FUSE` 0.12 s |
+| `water` | `WADE` 0.3 m, `SWIM` 1.3 m, `WADE_PACE` 0.72, `SWIM_PACE` 0.55, `SINK` 1.4, `STROKE` 3.6, `LEAP` 6.2 m/s |
+| `slag` | `DPS` 16 |
+| `heal` | `FODDER` 5, `DUELIST` 30, `ANCHOR` 40 |
+
+### `director`
+
+| Constant | Value |
+|---|---|
+| `SPAWN_INTERVAL` | 0.22 s |
+| `WAVE_OVERLAP` (enemies left when the next wave comes) | 2 |
+| `MAX_ALIVE` (awake at once) | 16 |
+| `VENT_OFF`, `VENT_ON`, `VENT_DPS` | 6 s, 2.5 s, 6/s |
+| `INTERACT_RANGE` | 2.8 m |
+
+## Elsewhere
 
 | What | Where |
-| --- | --- |
-| Weapon stats | `weapons.rs`, `Weapon::spec` |
-| Enemy body and cooldown | `enemy.rs`, `Role::spec` |
-| Attack timing and damage | `enemy.rs`, `Attack::spec` |
-| Flinch and knockback | `enemy.rs`, `Enemy::react` |
-| Gib limits | `enemy.rs`, `damage` |
-| Duelist distance band, Anchor patience | `enemy.rs`, constants |
-| Projectile speeds, lunge speeds, barrage layout | `enemy.rs`, `execute` |
-| Wave composition, threat, wave count | `director.rs` |
-| Arena layouts, barrels, pools, spawn points | `arena.rs`, `Arena::for_sector` |
+|---|---|
+| Weapon types, parts, named guns | `weapons/gun.rs` |
+| Grades, stats, sights, stocks, part prices | `weapons/items.rs` |
+| Primary and secondary fire | `weapons/fire.rs` |
+| Damage bonuses and status effects | `weapons/resolve.rs` |
+| Projectile speeds and blasts | `weapons/shots.rs` |
+| Melee weapons and grenade kinds | `weapons/kit.rs` |
+| Grenade effects | `burst.rs` |
+| Powers, curses, modules, relics | `gear.rs` |
+| Dash cooldown, grapple | `player.rs` |
+| Species | `enemy/species.rs` |
+| Attacks | `enemy/attacks.rs`, `enemy.rs` (`execute`) |
+| Traits, limbs, strains, auras | `enemy/traits.rs`, `limbs.rs`, `support.rs` |
+| Duelist band, Anchor patience, senses | `enemy.rs` |
+| Rulers | `boss.rs` |
+| Roster, room budgets, elite odds | `mission.rs` |
+| Upgrades, rewards, shop | `campaign.rs` |
+| War rules | `world.rs`, `turmoil.rs` |
+| Terminal sector waves and threat | `director.rs` |
+| Arena layouts | `arena.rs` |
+| Slam damage | `shove.rs` |
 
 ## See also
 
-[Combat](combat.md) · [Weapons](weapons.md) · [Monsters](monsters.md) ·
-[Sectors](sectors.md) · [Development](../engineering/development.md)
+[Combat](combat.md) · [Weapons](weapons.md) · [Gear](gear.md) ·
+[Monsters](monsters/README.md) · [Sectors](sectors.md) ·
+[Development](../engineering/development.md)

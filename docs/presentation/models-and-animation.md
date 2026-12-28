@@ -1,8 +1,9 @@
 # Models and animation
 
 Every model is built in code; there are no mesh files. Code: `render/model.rs`,
-`monsters.rs`, `actors.rs`, `guns.rs`, `viewmodel.rs`. Gameplay behaviour is in
-[monsters](../game/monsters.md).
+`monsters.rs` and `monsters/`, `actors.rs`, `guns.rs` and `guns/`,
+`viewmodel.rs`, `vanguards.rs`, `props.rs`. Gameplay behaviour is in
+[monsters](../game/monsters/README.md).
 
 ## Model system
 
@@ -37,35 +38,38 @@ Hips ─┬─ Chest ─┬─ Head ── Jaw
 
 A `Pose` is one rotation per bone plus an offset of the hips.
 
-## The monsters
+## Monsters
 
-| Kind | Role | Height | Shape | Eye colour |
-|---|---|---|---|---|
-| Gnasher | melee fodder | about 1.1 | Galloping quadruped: long snout, dropping jaw, spine ridge, horns, tail | yellow |
-| Retcher | ranged fodder | about 1.1 | Squat swollen belly with glowing sores, four eyes, thin arms | green |
-| Warden | duelist | about 2.1 | Armoured soldier: helmet slit, power pack and vents, serrated left blade, right arm cannon | red |
-| Hulk | anchor | about 2.6 | Huge torso with a furnace grate, smoke stacks, small sunken head, tusks, great fists | orange |
+There are 51 species. Apart from the Nest and the Keystone, which have bodies of
+their own, each is built on one of four rigs, then dressed with its own parts,
+scale, skin and voice pitch (`monsters/species.rs`). Elite traits add marks to
+the body.
 
-Each kind has its own skin atlas with painted muscle fibre, veins, scars, riveted
-plate, rust and dried blood.
+| Rig | Base height | Shape | Eye colour |
+|---|---|---|---|
+| Gnasher | about 1.1 | galloping quadruped: long snout, dropping jaw, spine ridge, horns, tail | yellow |
+| Retcher | about 1.1 | squat swollen belly with glowing sores, four eyes, thin arms | green |
+| Warden | about 2.1 | armoured soldier: helmet slit, power pack and vents, serrated left blade, right arm cannon | red |
+| Hulk | about 2.6 | huge torso with a furnace grate, smoke stacks, small sunken head, tusks, great fists | orange |
 
 ## Animation
 
 Monster animation steps at 10 frames per second on purpose, as the style guide
 asks.
 
-| State | Chosen when | What it looks like |
+| State | Chosen when (first match) | What it looks like |
 |---|---|---|
-| Strike | the attack is executing | a held attack pose per kind and attack |
+| Strike | the attack is executing | a held attack pose per rig and attack |
 | Recover | after an attack | slumped and heaving, open to punishment |
 | Pain | flinching | recoil that jerks side to side |
 | Windup | winding up an attack | a telling pose that trembles harder toward release |
 | Walk | moving faster than 0.6 | eight-frame cycle paced by ground speed |
 | Idle | otherwise | breathing and an occasional glance, offset per monster |
 
-The first matching row wins.
+A sleeper is slumped, a perched monster hangs upside down from the ceiling, and
+one that lost a leg sinks and leans.
 
-### Attack tells
+### Attack tells of the base four
 
 | Kind and attack | Windup | Strike |
 |---|---|---|
@@ -83,6 +87,7 @@ Ground [telegraphs](effects.md#telegraphs-hazards-and-projectiles) go with these
 | Event | Result |
 |---|---|
 | Hit | the body flashes warm for 0.09 s; pain pose if it flinches |
+| Limb lost | the part leaves the body and flies off |
 | Death | 8-frame fall with a small bounce; the variant depends on where the blow came from |
 | Gib | the body vanishes and ten pieces fly: head, two forearms, seven meat chunks |
 
@@ -92,40 +97,61 @@ Ground [telegraphs](effects.md#telegraphs-hazards-and-projectiles) go with these
 | from behind | onto its face |
 | from the side | spins onto its side |
 
-Corpses slide with the killing blow, darken, and stay; the oldest go once there
-are more than 18. Gibs tumble with gravity, bounce off walls, stain the floor on
-hard landings, trail blood while fast, and last 25 s (70 at most). A new arena
-clears both.
+Corpses slide with the killing blow, darken and stay; the oldest go once there
+are more than 18. A corpse can itself be gibbed. Gibs tumble with gravity,
+bounce off walls, stain the floor on hard landings, trail blood while fast, last
+25 s and are capped at 70. A new sector or extraction clears them.
 
 ## Props and projectiles
 
 | Object | Model |
 |---|---|
-| Warden and Hulk bolt | three crossed glowing spikes, spinning |
-| Retcher spit | glowing teardrop |
+| Monster bolt | three crossed glowing spikes, spinning |
+| Spit and glob | glowing teardrop |
 | Grenade | banded drum with a glowing seam |
-| Barrel | banded drum with a glowing cap |
 | Meat chunk | lumpy tube with a bone sticking out |
+
+`render/props.rs` shapes the 15 room props: barrel, crates, gas bottle, steam
+pipe, coolant, fuse box, crucible, rack, crusher, jump plate, turret, locker,
+cache, corpses and spikes. The crusher rises slowly and drops at once; an armed
+turret spins.
 
 ## Weapons and arms
 
-Each weapon is a fixed body, one moving part, and a muzzle point, sharing one
-atlas. Both arms are part of the model.
+Each of the 31 weapon frames is a fixed body, one moving part and a muzzle point,
+sharing one atlas; the hands are part of the model. Riveter, Boiler and Lance are
+in `render/guns.rs`, the rest in `guns/frames.rs` and `guns/arsenal.rs`, which
+also holds the melee weapons. The armory wall shows stored weapons 1.7 times
+larger (`render/arms.rs`).
 
-| Weapon | Body | Moving part and motion |
+The moving part strokes after each shot:
+
+| Weapons | Travel | Time after firing (s) |
 |---|---|---|
-| 1 Riveter | steel receiver, under-barrel, hazard magazine | barrel assembly, short 0.1 s stroke |
-| 2 Boiler | brass boiler, twin barrels, pressure gauge | pump with the left hand, racks 0.3 to 0.68 s after firing |
-| 3 Lance | twin prongs around a glowing rod, sight | brass coils, slow 0.9 s stroke |
+| Riveter, Spiker | 0.07 | 0..0.1 |
+| Boiler | 0.13 | 0.3..0.68 (pumped) |
+| Lance | 0.09 | 0..0.9 |
+| Stub | 0.05 | 0..0.2 |
+| Piston Ram | 0.22, forward | 0..0.35 |
+| Harpoon | 0.2 | 0..0.8 |
+| Toll | 0.06 | 0..0.5 |
+| Slag Mortar, Limpet, Choir | 0.06 | 0..0.4 |
+| Ripsaw, Lodestone, Crucible | 0.1 | 0..0.6 |
+| Arc Coil, Furnace Hose | 0.02 | 0..0.1 |
+| Twinspit, Ticket Punch, Flare Pistol | 0.05 | 0..0.16 |
+| Thresher, Steam Drill, Frost Bellows, Split Prism | 0.03 | 0..0.1 |
+| Coachlock, Arbalest | 0.14 | 0.4..1.1 |
+| Doorknocker, Shrapnel Fan, Gib Hopper | 0.12 | 0.15..0.5 |
+| Longnail, Stovepipe, Anvil | 0.08 | 0..0.8 |
 
 ### Viewmodel motion
 
 | Motion | Trigger | Behaviour |
 |---|---|---|
-| Recoil | firing | kick of 0.65 to 3.4 by [weight](effects.md#weight), settling fast |
+| Recoil | firing | kick of 0.65 to 3.4 by [weight](effects.md#weight), settling fast; heavy ones twist |
 | Muzzle flash | firing | 0.07 s, random roll and size |
 | Raise | weapon switch | rises from below |
-| Bash | melee | thrusts forward and across |
+| Bash | melee | thrusts forward and across while the melee weapon chops |
 | Dip | landing or grenade throw | drops and recovers |
 | Bob | walking | side and down sway scaled by speed |
 | Breath | always | slight vertical drift |
@@ -137,6 +163,5 @@ The weapon is hidden while zoomed and after death.
 ## People
 
 `render/vanguards.rs` builds the garrison and survivors on the same skeleton as
-the monsters: armour or a coat over a jointed body, a painted face in one of
-four looks, hair or an open helm. Duties (stand, walk, spar, shoot, sit) are
-poses stepped ten times a second.
+the monsters: armour or a coat over a jointed body, a painted face in one of four
+looks, hair or an open helm. Duties are poses stepped ten times a second.
