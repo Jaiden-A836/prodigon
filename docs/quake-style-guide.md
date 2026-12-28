@@ -37,6 +37,12 @@ the reference for the feel; where this guide and
 - Short dynamic lights for muzzle flashes (0.1 s) and explosions (0.5 s,
   shrinking). Liquids glow and warp with a sine on the texture coordinates.
 
+## The player's hands
+
+The player is a Vanguard and must look like one: bare skin hands, a leather
+upper sleeve and a riveted plate forearm, the same colours as the Vanguards
+standing in the Bastion. A change to one is made to both.
+
 ## Monsters
 
 - Low polygon (roughly 200 to 800 triangles), angular, with a readable
